@@ -43,6 +43,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 라이브러리 목록은 `librarySongState`를 구독한다. Room 관찰은 `appScope`에서 계속해 화면 밖의 추가·삭제·분리 상태 변경도 반영한다. 화면 수명에 목록 캐시 갱신을 묶지 않는다.
 - 시작 화면은 `setSplashScreenTheme(Theme.BandMR.*)`로 설정한다. 기존 스타일 이름을 유지하고 배경색은 `Theme.kt`와 맞춘다. 아이콘은 따로 지정하지 않는다.
 - 시스템 바 아이콘은 `SideEffect`에서 앱 테마로 재설정한다. 구성 변경 시에도 적용해야 한다.
+- 설정의 라이선스 화면은 빌드가 assets로 복사한 루트 `THIRD_PARTY_NOTICES.md`·`LICENSE`를 읽는다. 고지는 루트 문서만 고치고 앱 안에 사본을 두지 않는다.
 
 ## 재생
 
@@ -112,6 +113,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 스템 개별 저장은 열기·복사·close 실패 시 현재 문서만 삭제하고 앞서 완료한 파일은 보존한다. 성공 개수는 close 후 올린다.
 - `ModelConfig.stemOrder`는 `Tier.stemOrder`와 일치시킨다. 모델 규격·경로는 ModelCatalog/Tier를 기준으로 한다.
 - 모델 재업로드 시 `ModelCatalog.kt`의 SHA-256 핀을 갱신한다. [라이선스 고지](THIRD_PARTY_NOTICES.md)는 유지한다.
+- 모델을 추가하면 고지에 가중치 출처·라이선스와 학습 데이터 조건을 적는다. 코드가 MIT여도 가중치는 따로 확인한다(Demucs 가중치는 연구용, MoisesDB는 비상업).
 - 기존 모델의 핀 검증은 IO에서 수행하고, 검증 전에는 분리에 공개하지 않는다. 다운로드 완료는 그동안의 수동 모델 선택을 덮지 않는다.
 - 다른 모델의 다운로드 버튼 잠금은 `ModelState.Downloading`도 확인해 설정 화면 재진입 후에도 유지한다.
 - 플레이어는 모델 `Checking`을 미다운로드 오류로 처리하지 않는다. 확인 중에는 재생을 해제하지 않고 분리 버튼을 비활성화하며, 검증 완료를 관찰해 갱신한다.
