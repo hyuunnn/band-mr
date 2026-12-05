@@ -2,7 +2,7 @@
 
 보컬·드럼·베이스·기타·피아노·그 외 소리를 줄여 합주용 반주를 만드는 Android 앱입니다.
 
-[APK 다운로드](https://github.com/hyuunnn/band-mr/releases/latest) · [그림으로 보기](docs/index.html) · [라이선스 고지](THIRD_PARTY_NOTICES.md)
+[APK 다운로드](https://github.com/hyuunnn/band-mr/releases/latest) · [라이선스 고지](THIRD_PARTY_NOTICES.md)
 
 GPL-3.0 오픈소스로 비상업적으로 배포합니다. 분리 모델 가중치는 연구·비상업 목적으로만 쓸 수 있습니다([이용 조건](THIRD_PARTY_NOTICES.md#배포-방식과-이용-조건)).
 
@@ -13,7 +13,7 @@ GPL-3.0 오픈소스로 비상업적으로 배포합니다. 분리 모델 가중
 3. 악기별 볼륨·키·배속·반복 구간을 조절합니다.
 4. 필요하면 믹스 또는 스템별 WAV를 저장합니다.
 
-![라이브러리 · 플레이어 · 설정](docs/images/ui-mockup.svg)
+![라이브러리 · 플레이어 · 설정](images/ui-mockup.svg)
 
 ## 주요 기능
 
