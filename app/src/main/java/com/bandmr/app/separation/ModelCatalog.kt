@@ -46,7 +46,7 @@ enum class ModelFamily(
     ),
     HTDEMUCS_6(
         "Demucs 6스템",
-        "기타 · 피아노 추가, 나머지 품질은 4스템보다 조금 낮아요",
+        "기타 · 피아노 추가, 품질은 4스템보다 조금 낮아요",
     ),
     SCNET_ROFORMER(
         "SCNet-Roformer",
