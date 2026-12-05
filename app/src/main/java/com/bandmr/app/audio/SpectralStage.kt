@@ -42,9 +42,9 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
 
     // ---------- 빈별 고정 테이블 ----------
 
-    /** 시간축 중간값 반폭(프레임). 저역은 0.6초, 500Hz 위는 0.2초 */
+    /** 시간축 중간값 반폭(프레임). 저역은 ±12프레임(창 0.6초), 500Hz 위는 ±4프레임(창 0.2초) */
     private val halfT = IntArray(bins)
-    /** 주파수축 중간값 반폭(빈). 저역은 ±3빈(75Hz), 800Hz 위는 ±15빈(330Hz) */
+    /** 주파수축 중간값 반폭(빈). 저역은 ±3빈(창 75Hz), 800Hz 위는 ±15빈(창 330Hz) */
     private val halfF = IntArray(bins)
     /** 드럼 세기 β². 타악 추정에 곱해 감쇠량을 정한다 */
     private val drumBeta2 = FloatArray(bins)
