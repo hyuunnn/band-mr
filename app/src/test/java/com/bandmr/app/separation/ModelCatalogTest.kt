@@ -17,19 +17,20 @@ class ModelCatalogTest {
         assertEquals(Tier.S6_QUALITY, Tier.fromId("quality"))
         assertEquals(Tier.S4_BALANCED, Tier.fromId("4s-balanced"))
         assertEquals(Tier.S4_QUALITY, Tier.fromId("4s-quality"))
+        assertEquals(Tier.S4_SCNET_ROFORMER, Tier.fromId("scnet-roformer"))
         assertEquals(Tier.S4_SCNET_XL, Tier.fromId("scnet-xl"))
         assertEquals(Tier.S4_SCNET_XL_IHF, Tier.fromId("scnet-xl-ihf"))
     }
 
     @Test
-    fun `카탈로그는 Demucs 4_6과 SCNet XL_XL IHF를 갖는다`() {
-        assertEquals(6, Tier.entries.size)
+    fun `카탈로그는 Demucs 4_6과 SCNet-Roformer_XL_XL IHF를 갖는다`() {
+        assertEquals(7, Tier.entries.size)
         assertEquals(setOf(StemLayout.FOUR, StemLayout.SIX), Tier.entries.map { it.layout }.toSet())
         assertEquals(setOf(Quality.BALANCED, Quality.QUALITY), Tier.entries.map { it.quality }.toSet())
         assertEquals(
             setOf(
                 ModelFamily.HTDEMUCS_4, ModelFamily.HTDEMUCS_6,
-                ModelFamily.SCNET_XL, ModelFamily.SCNET_XL_IHF,
+                ModelFamily.SCNET_ROFORMER, ModelFamily.SCNET_XL, ModelFamily.SCNET_XL_IHF,
             ),
             Tier.entries.map { it.family }.toSet(),
         )
@@ -38,6 +39,7 @@ class ModelCatalogTest {
         assertEquals(ModelFamily.HTDEMUCS_4, Tier.S4_BALANCED.family)
         assertEquals(Quality.QUALITY, Tier.S6_QUALITY.quality)
         assertEquals(ModelFamily.HTDEMUCS_6, Tier.S6_QUALITY.family)
+        assertEquals(Tier.S4_SCNET_ROFORMER, Tier.entries.single { it.family == ModelFamily.SCNET_ROFORMER })
         assertEquals(Tier.S4_SCNET_XL, Tier.entries.single { it.family == ModelFamily.SCNET_XL })
         assertEquals(Tier.S4_SCNET_XL_IHF, Tier.entries.single { it.family == ModelFamily.SCNET_XL_IHF })
     }
@@ -59,6 +61,7 @@ class ModelCatalogTest {
         )
         assertEquals(StemLayout.FOUR.stemOrder, Tier.S4_BALANCED.stemOrder)
         assertEquals(StemLayout.SIX.stemOrder, Tier.S6_QUALITY.stemOrder)
+        assertEquals(StemLayout.FOUR.stemOrder, Tier.S4_SCNET_ROFORMER.stemOrder)
     }
 
     @Test
@@ -79,11 +82,15 @@ class ModelCatalogTest {
         assertEquals("balanced", Tier.S6_BALANCED.id)
         assertEquals("quality", Tier.S6_QUALITY.id)
         assertEquals("model-4s.onnx", Tier.S4_BALANCED.fileName)
+        assertEquals("model-scnet-roformer.onnx", Tier.S4_SCNET_ROFORMER.fileName)
         assertEquals("model-scnet-xl.onnx", Tier.S4_SCNET_XL.fileName)
         assertEquals("model-scnet-xl-ihf.onnx", Tier.S4_SCNET_XL_IHF.fileName)
+        assertEquals(Quality.BALANCED.segmentSamples, Tier.S4_SCNET_ROFORMER.segmentSamples)
         assertEquals(Quality.BALANCED.segmentSamples, Tier.S4_SCNET_XL.segmentSamples)
         assertEquals(Quality.BALANCED.segmentSamples, Tier.S4_SCNET_XL_IHF.segmentSamples)
         assertEquals(StemLayout.FOUR, Tier.S4_SCNET_XL.layout)
+        assertEquals("Roformer", Tier.S4_SCNET_ROFORMER.cardTitle)
+        assertEquals("SCNet-Roformer", Tier.S4_SCNET_ROFORMER.chipLabel)
         assertEquals("XL", Tier.S4_SCNET_XL.cardTitle)
         assertEquals("XL IHF", Tier.S4_SCNET_XL_IHF.cardTitle)
         assertEquals("SCNet XL", Tier.S4_SCNET_XL.chipLabel)

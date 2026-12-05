@@ -6,8 +6,8 @@ import com.bandmr.app.data.Stem
 /**
  * 온디바이스 분리 모델의 스템 구성.
  *
- * 4스템은 공식 `htdemucs` 또는 SCNet XL/XL IHF, 6스템은 `htdemucs_6s`. 출력 순서는
- * export 로그의 `model.sources`와 일치해야 한다.
+ * 4스템은 공식 `htdemucs` 또는 SCNet-Roformer·SCNet XL/XL IHF, 6스템은 `htdemucs_6s`.
+ * 출력 순서는 export 로그의 `model.sources`(SCNet-Roformer는 export에서 바꾼 순서)와 일치해야 한다.
  */
 enum class StemLayout(
     val label: String,
@@ -48,6 +48,10 @@ enum class ModelFamily(
         "Demucs 6스템",
         "4개 파트에 기타와 피아노를 더 세밀하게",
     ),
+    SCNET_ROFORMER(
+        "SCNet-Roformer",
+        "빠르게 분리하는 4파트 모델",
+    ),
     SCNET_XL(
         "SCNet XL",
         "악기 분리에 집중한 4파트 모델",
@@ -57,7 +61,7 @@ enum class ModelFamily(
         "보컬과 고음역을 개선한 4파트 모델",
     );
 
-    val isScnet: Boolean get() = this == SCNET_XL || this == SCNET_XL_IHF
+    val isScnet: Boolean get() = this == SCNET_ROFORMER || this == SCNET_XL || this == SCNET_XL_IHF
 }
 
 /** 세그먼트 길이로만 나눈 품질 등급. Demucs 가중치는 레이아웃마다 하나다. */
@@ -81,7 +85,7 @@ enum class Quality(
 /**
  * 다운로드 가능한 온디바이스 분리 모델.
  *
- * Demucs 4스템(`htdemucs`)·6스템(`htdemucs_6s`)·SCNet XL/XL IHF는 모두
+ * Demucs 4스템(`htdemucs`)·6스템(`htdemucs_6s`)·SCNet-Roformer·SCNet XL/XL IHF는 모두
  * GitHub Releases `model-v3`. 6스템 균형형/품질 id는 예전 `balanced`/`quality`를
  * 그대로 써서, 이미 받은 파일과 DB `separatedTier`가 살아 있게 한다.
  *
@@ -124,6 +128,18 @@ enum class Tier(
         "f743870066a9ea71656df9acddc8988f17f97b7056994eac3aa0221d7b44c71e",
     ),
     /**
+     * ZFTurbo SCNet-Roformer (MUSDB18HQ + MoisesDB). 학습은 8초지만 온디바이스는 6초(262144).
+     * 모델 출력(vocals, bass, drums, other)은 export에서 [StemLayout.FOUR] 순서로 바꾼다.
+     * SHA는 `tools/export_scnet_roformer_onnx.py`가 출력한 값을 핀한다.
+     */
+    S4_SCNET_ROFORMER(
+        "scnet-roformer", ModelFamily.SCNET_ROFORMER, StemLayout.FOUR, Quality.BALANCED,
+        "https://github.com/hyuunnn/band-mr/releases/download/model-v3/scnet-roformer-fp32.onnx",
+        "7777822fe7728fda31ef71202004ada28997a056997b48c7b31542e258c4d620",
+        approxSizeMb = 152,
+        fileNameOverride = "model-scnet-roformer.onnx",
+    ),
+    /**
      * ZFTurbo SCNet XL (MUSDB-only). 온디바이스는 IHF와 같은 6초(262144).
      * SHA는 `tools/export_scnet_onnx.py xl`이 출력한 값을 핀한다.
      */
@@ -149,11 +165,13 @@ enum class Tier(
 
     val label: String get() = if (family.isScnet) family.label else "${layout.label} ${quality.label}"
     val description: String get() = when (family) {
+        ModelFamily.SCNET_ROFORMER -> "SCNet XL과 비슷한 품질로 더 빠르게 분리해요."
         ModelFamily.SCNET_XL -> "악기 분리에 집중한 모델이에요. Demucs보다 처리 시간이 길어요."
         ModelFamily.SCNET_XL_IHF -> "보컬과 높은 음역을 더 정교하게 분리해요. XL보다 약 1.5~2배 느려요."
         else -> quality.description
     }
     val cardTitle: String get() = when (family) {
+        ModelFamily.SCNET_ROFORMER -> "Roformer"
         ModelFamily.SCNET_XL -> "XL"
         ModelFamily.SCNET_XL_IHF -> "XL IHF"
         else -> quality.label
