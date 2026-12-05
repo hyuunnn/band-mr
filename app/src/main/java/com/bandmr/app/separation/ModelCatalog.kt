@@ -64,7 +64,7 @@ enum class ModelFamily(
     val isScnet: Boolean get() = this == SCNET_ROFORMER || this == SCNET_XL || this == SCNET_XL_IHF
 }
 
-/** 세그먼트 길이로만 나눈 품질 등급. Demucs 가중치는 레이아웃마다 하나다. */
+/** 세그먼트 길이로만 나눈 품질 등급. Demucs 가중치는 레이아웃마다 하나다. 곡 전체 분리 시간은 비슷하고 메모리만 다르다. */
 enum class Quality(
     val label: String,
     val description: String,
@@ -72,12 +72,12 @@ enum class Quality(
 ) {
     BALANCED(
         "균형형",
-        "처리 속도와 분리 품질의 균형을 맞췄어요.",
+        "약 6초씩 나눠 분리해요. 메모리를 조금 덜 써요.",
         262_144,
     ),
     QUALITY(
         "품질 우선",
-        "더 정교하게 분리해요. 시간과 메모리가 더 필요해요.",
+        "학습과 같은 7.8초씩 분리해요. 메모리를 조금 더 써요.",
         344_064,
     ),
 }
