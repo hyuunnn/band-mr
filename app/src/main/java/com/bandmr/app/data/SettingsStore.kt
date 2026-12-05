@@ -27,6 +27,7 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     private val tierKey = stringPreferencesKey("model_tier")
     private val vocalStrengthKey = floatPreferencesKey("vocal_strength")
     private val designKey = stringPreferencesKey("app_design")
+    private val gpuAccelerationKey = booleanPreferencesKey("gpu_acceleration")
 
     val design: Flow<AppDesign> = dataStore.data.map { AppDesign.fromId(it[designKey]) }
 
@@ -45,8 +46,16 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     val vocalStrength: Flow<Float> =
         dataStore.data.map { it[vocalStrengthKey] ?: 1f }
 
+    /** AI 분리 시 WebGPU(Vulkan) 가속 사용 여부 (기본 켜짐, 오류 시 CPU 자동 폴백) */
+    val gpuAcceleration: Flow<Boolean> =
+        dataStore.data.map { it[gpuAccelerationKey] ?: true }
+
     suspend fun setAiEnabled(value: Boolean) {
         dataStore.edit { it[aiKey] = value }
+    }
+
+    suspend fun setGpuAcceleration(value: Boolean) {
+        dataStore.edit { it[gpuAccelerationKey] = value }
     }
 
     suspend fun setModelTier(id: String) {

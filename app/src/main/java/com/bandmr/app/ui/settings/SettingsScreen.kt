@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
@@ -25,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,6 +68,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     val scope = rememberCoroutineScope()
     val currentTierId by Locator.settings.modelTier.collectAsState(initial = Tier.DEMUCS_6.id)
     val currentTier = Tier.fromId(currentTierId)
+    val gpuAcceleration by Locator.settings.gpuAcceleration.collectAsState(initial = true)
     val modelStates by Locator.modelManager.states.collectAsState()
     var busyTier by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<Tier?>(null) }
@@ -112,6 +115,32 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                     },
                     onDelete = { pendingDelete = tier },
                 )
+            }
+        }
+
+        StudioPanel {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = gpuAcceleration,
+                        role = Role.Switch,
+                        onValueChange = { enabled ->
+                            scope.launch { Locator.settings.setGpuAcceleration(enabled) }
+                        },
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("GPU 가속", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "지원 기기에서 GPU로 스템을 더 빠르게 분리해요. 오류가 나면 자동으로 CPU로 전환돼요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = gpuAcceleration, onCheckedChange = null)
             }
         }
 

@@ -100,6 +100,7 @@ class SeparationService : Service() {
             acquireWakeLock()
             val song = dao.get(songId) ?: error("곡을 찾을 수 없습니다")
             val tier = Tier.fromId(Locator.settings.modelTier.first())
+            val preferGpu = Locator.settings.gpuAcceleration.first()
             val modelFile = Locator.modelManager.requireModel(tier)
 
             setState(SepState.Running(songId, "입력 준비 중…", 0f))
@@ -116,6 +117,7 @@ class SeparationService : Service() {
                 val stems = DemucsSeparator().separate(
                     modelFile, ModelConfig(stemOrder = tier.stemOrder), wav, partDir,
                     segmentSamples = tier.segmentSamples,
+                    preferGpu = preferGpu,
                     onProgress = { p, stage ->
                         // 추론 후 취소 확인과 이 콜백 사이에 취소돼도 상태를 되살리지 않는다.
                         if (self?.isActive == true) setState(SepState.Running(songId, stage, p))

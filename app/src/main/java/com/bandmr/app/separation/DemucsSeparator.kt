@@ -2,7 +2,9 @@ package com.bandmr.app.separation
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtProvider
 import ai.onnxruntime.OrtSession
+import android.util.Log
 import com.bandmr.app.audio.DspChain
 import com.bandmr.app.audio.WavReader
 import com.bandmr.app.audio.WavWriter
@@ -10,6 +12,7 @@ import com.bandmr.app.data.Stem
 import java.io.Closeable
 import java.io.File
 import java.nio.FloatBuffer
+import java.util.concurrent.CancellationException
 
 /**
  * Demucs ONNX 모델로 스템 분리.
@@ -22,8 +25,16 @@ import java.nio.FloatBuffer
  * ONNX 세션은 [separate] 호출마다 열고 닫는다(캐시 금지). ORT 아레나가 수 GB 네이티브 힙을
  * 잡고 OS에 반환하지 않아서, 세션을 살려두면 분리 후에도 메모리가 그대로 유지된다.
  * 세션 오픈은 1초 남짓이고 분리는 곡당 수 분이므로 재사용 이득이 없다.
+ *
+ * [preferGpu]=true이고 기기에서 WebGPU(Vulkan) EP가 지원되면 GPU를 먼저 시도한다.
+ * 세션 생성·추론 오류나 출력 비정상(NaN/Inf) 시 GPU 세션을 닫고 부분 파일을 지운 뒤 CPU로 폴백한다.
  */
 class DemucsSeparator {
+
+    internal enum class ExecutionBackend(val stageSuffix: String) {
+        CPU(""),
+        GPU(" (GPU)"),
+    }
 
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
 
@@ -33,18 +44,46 @@ class DemucsSeparator {
         inputWav: File,
         outDir: File,
         segmentSamples: Int,
+        preferGpu: Boolean = true,
         onProgress: (Float, String) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
+    ): Map<Stem, File> = runWithGpuFallback(
+        preferGpu = preferGpu,
+        gpuAvailable = isWebGpuAvailable(),
+        isCancelled = isCancelled,
+        onFallback = { error ->
+            Log.w(TAG, "WebGPU 분리 실패, CPU로 폴백합니다: ${error.message}", error)
+            outDir.deleteRecursively()
+            onProgress(0f, "CPU로 전환 중…")
+        },
+        runOn = { backend ->
+            runWithSession(backend, modelFile, config, inputWav, outDir, segmentSamples, onProgress, isCancelled)
+        },
+    )
+
+    private fun runWithSession(
+        backend: ExecutionBackend,
+        modelFile: File,
+        config: ModelConfig,
+        inputWav: File,
+        outDir: File,
+        segmentSamples: Int,
+        onProgress: (Float, String) -> Unit,
+        isCancelled: () -> Boolean,
     ): Map<Stem, File> =
         OrtSession.SessionOptions().use { opts ->
             opts.setIntraOpNumThreads(INTRA_OP_THREADS)
+            if (backend == ExecutionBackend.GPU) {
+                opts.addWebGPU(emptyMap())
+            }
             env.createSession(modelFile.absolutePath, opts).use { session ->
-                runSeparation(session, config, inputWav, outDir, segmentSamples, onProgress, isCancelled)
+                runSeparation(session, backend, config, inputWav, outDir, segmentSamples, onProgress, isCancelled)
             }
         }
 
     private fun runSeparation(
         session: OrtSession,
+        backend: ExecutionBackend,
         config: ModelConfig,
         inputWav: File,
         outDir: File,
@@ -101,6 +140,7 @@ class DemucsSeparator {
                     interleavedS16ToPlanar(readShorts, len, seg, inPlanar)
 
                     // ---- 추론 ----
+                    var outCount = 0
                     OnnxTensor.createTensor(
                         env, FloatBuffer.wrap(inPlanar), longArrayOf(1, 2, seg.toLong())
                     ).use { tensor ->
@@ -108,12 +148,16 @@ class DemucsSeparator {
                             val outTensor = results.get(0) as OnnxTensor
                             val fb = outTensor.floatBuffer
                             fb.rewind()
-                            fb.get(outArr, 0, minOf(outArr.size, fb.remaining()))
+                            outCount = minOf(outArr.size, fb.remaining())
+                            fb.get(outArr, 0, outCount)
                         }
                     }
 
                     // 마지막 추론 중 취소되면 다음 청크의 시작 검사가 없다.
-                    if (isCancelled()) throw java.util.concurrent.CancellationException("사용자가 취소했습니다")
+                    if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
+                    if (backend == ExecutionBackend.GPU && (outCount < outArr.size || !isAllFinite(outArr, outCount))) {
+                        throw IllegalStateException("GPU 추론 출력이 비정상입니다 (count=$outCount/${outArr.size})")
+                    }
 
                     // ---- 오버랩-애드 기록 ----
                     // 출력 텐서 레이아웃은 [stem][channel][seg] 이므로 stride는 len이 아니라 seg.
@@ -157,7 +201,7 @@ class DemucsSeparator {
 
                     written += writable
                     chunkIdx++
-                    onProgress((written.toFloat() / totalFrames).coerceIn(0f, 1f), "분리 중… ${chunkIdx}구간")
+                    onProgress((written.toFloat() / totalFrames).coerceIn(0f, 1f), "분리 중${backend.stageSuffix}… ${chunkIdx}구간")
                     if (truncated) break
                 }
             }
@@ -170,8 +214,46 @@ class DemucsSeparator {
     }
 
     internal companion object {
+        private const val TAG = "DemucsSeparator"
         internal const val FADE_DIVISOR = 4
         private const val INTRA_OP_THREADS = 4
+
+        internal fun isWebGpuAvailable(): Boolean = runCatching {
+            OrtProvider.WEBGPU in OrtEnvironment.getAvailableProviders()
+        }.getOrDefault(false)
+
+        /**
+         * GPU 실행이 가능하면 먼저 시도하고, 취소 외의 오류가 나면 GPU 리소스가 닫힌 뒤 CPU로 재실행한다.
+         * GPU·CPU 세션을 동시에 열지 않기 위해 [runOn]은 호출이 끝날 때 자체 세션을 닫아야 한다.
+         */
+        internal fun <T> runWithGpuFallback(
+            preferGpu: Boolean,
+            gpuAvailable: Boolean,
+            isCancelled: () -> Boolean,
+            onFallback: (Throwable) -> Unit,
+            runOn: (ExecutionBackend) -> T,
+        ): T {
+            if (!preferGpu || !gpuAvailable) return runOn(ExecutionBackend.CPU)
+            return try {
+                runOn(ExecutionBackend.GPU)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                if (t !is Exception && t !is UnsatisfiedLinkError) throw t
+                if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
+                onFallback(t)
+                runOn(ExecutionBackend.CPU)
+            }
+        }
+
+        internal fun isAllFinite(values: FloatArray, count: Int = values.size): Boolean {
+            var i = 0
+            while (i < count) {
+                if (!values[i].isFinite()) return false
+                i++
+            }
+            return true
+        }
 
         /**
          * 전부 닫은 뒤 첫 닫기 실패를 던진다. 닫기 실패(남은 버퍼 flush·헤더 패치)를 삼키면

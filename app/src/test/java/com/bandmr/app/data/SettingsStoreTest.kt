@@ -7,6 +7,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -72,6 +74,16 @@ class SettingsStoreTest {
         settings.setModelTier("scnet-roformer")
         settings.migrateModelTier("old-4s", "demucs-4s")
         assertEquals("scnet-roformer", settings.modelTier.first())
+    }
+
+    @Test
+    fun `GPU 가속은 기본 켜짐이고 토글 값을 저장한다`() = runTest {
+        val settings = settings()
+        assertTrue(settings.gpuAcceleration.first())
+        settings.setGpuAcceleration(false)
+        assertFalse(settings.gpuAcceleration.first())
+        settings.setGpuAcceleration(true)
+        assertTrue(settings.gpuAcceleration.first())
     }
 
     private fun TestScope.settings() = SettingsStore(
