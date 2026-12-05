@@ -2,12 +2,23 @@
 
 이 프로젝트에 포함되거나 사용된 서드파티 저작물과 라이선스입니다.
 
+## 배포 방식과 이용 조건
+
+밴드 MR은 GPL-3.0 오픈소스로 공개하며 비상업적으로 배포합니다. 앱 판매·광고·유료 기능이 없습니다.
+
+앱이 내려받는 분리 모델 가중치는 아래 항목별 조건을 따릅니다. 코드 라이선스(MIT)와 별개로
+Demucs 가중치는 연구 목적으로만 제공되고, 학습 데이터 MUSDB18HQ는 연구용, MoisesDB는
+비상업 연구용(CC BY-NC-SA 4.0)입니다. 따라서 이 앱이 내려받는 모델과 분리 결과를
+상업적으로 이용하거나 재배포하지 마세요.
+
 ## Demucs 모델 가중치 (ONNX 변환 포함)
 
 `htdemucs`(4스템)·`htdemucs_6s`(6스템) 사전학습 가중치를 ONNX로 변환한 모델 파일
-(이 저장소 GitHub Releases의 `*.onnx`)은 Meta Platforms가 MIT 라이선스로
-배포하는 [facebookresearch/demucs](https://github.com/facebookresearch/demucs)의
-가중치에서 파생되었습니다.
+(이 저장소 GitHub Releases의 `*.onnx`)은
+[facebookresearch/demucs](https://github.com/facebookresearch/demucs)의 사전학습 가중치에서
+파생되었습니다. 아래 MIT 라이선스는 Demucs 코드에 적용됩니다. 가중치는 MIT 대상이 아니며
+연구 목적으로만 제공된다고 저자가 밝혔습니다([facebookresearch/demucs#327](https://github.com/facebookresearch/demucs/issues/327)).
+학습 데이터는 MUSDB18HQ(연구용 라이선스)와 Meta 내부 추가 곡입니다.
 
 ```
 MIT License

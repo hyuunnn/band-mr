@@ -4,6 +4,8 @@
 
 [APK 다운로드](https://github.com/hyuunnn/band-mr/releases/latest) · [그림으로 보기](docs/index.html) · [라이선스 고지](THIRD_PARTY_NOTICES.md)
 
+GPL-3.0 오픈소스로 비상업적으로 배포합니다. 분리 모델 가중치는 연구·비상업 목적으로만 쓸 수 있습니다([이용 조건](THIRD_PARTY_NOTICES.md#배포-방식과-이용-조건)).
+
 ## 사용법
 
 1. 음악 파일이나 유튜브 링크로 곡을 추가합니다.
