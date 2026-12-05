@@ -176,7 +176,7 @@ abstract class AudioTrackEngine(
     /** 보유 오디오 소스(WAV 리더 등)를 닫는다. [release]에서 stopEngine 뒤에 호출된다. */
     protected abstract fun closeSources()
 
-    /** 곡 끝 처리. 종료 전에 잔여 DSP flush가 필요하면 확장한다 */
+    /** 곡 끝 처리. 종료 전에 할 일이 있으면 확장한다 */
     protected open fun finish() {
         synchronized(stateLock) { isPlaying = false }
         track?.pause()
@@ -207,6 +207,14 @@ abstract class AudioTrackEngine(
     /** interleaved shorts [frames]프레임 → 피치 적용해 [outShort]에 기록 */
     protected fun pitchShortToOut(src: ShortArray, frames: Int) {
         shifter.renderTo(src, frames, outShort)
+    }
+
+    /**
+     * 피치 시프터의 지연 버퍼를 비운다. 서브클래스가 시크 없이 읽는 위치를 옮길 때 쓴다
+     * (시크는 [consumeResetRequest]가 이미 비운다). 오디오 스레드에서만 호출할 것.
+     */
+    protected fun resetPitch() {
+        shifter.reset()
     }
 
     /** interleaved floats [frames]프레임 → 피치 적용해 [outShort]에 기록 */

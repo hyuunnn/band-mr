@@ -13,8 +13,8 @@ enum class Stem(
 ) {
     VOCAL("vocals", "보컬", "목소리를 줄이고 반주에 집중해요"),
     DRUMS("drums", "드럼", "드럼과 타악기 소리를 줄여요"),
-    BASS("bass", "베이스", "낮은 음역의 소리를 줄여요"),
-    GUITAR("guitar", "기타", "기타가 있는 중음역을 줄여요"),
+    BASS("bass", "베이스", "길게 이어지는 저음을 줄이고 킥은 남겨요"),
+    GUITAR("guitar", "기타", "좌우로 넓게 깔린 기타·반주를 줄여요"),
     PIANO("piano", "피아노/키보드", "AI 분리 후 조절할 수 있어요", aiOnly = true),
     OTHER("other", "그 외 반주 (신스 등)", "AI 분리 후 조절할 수 있어요", aiOnly = true);
 

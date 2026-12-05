@@ -31,7 +31,7 @@ class DspChainResetTest {
 
     @Test
     fun `청크 크기가 달라도 리셋 출력은 새 체인과 동일`() {
-        // 블록(1024)의 배수/비배수, 블록보다 작은 값을 섞어 FIFO 경계를 흔든다
+        // 홉(1024)의 배수/비배수, 홉보다 작은 값을 섞어 FIFO 경계를 흔든다
         intArrayOf(512, 700, 1024, 4096).forEach { chunk ->
             assertResetMatchesFresh(channels = 2, chunk = chunk)
         }
@@ -57,7 +57,10 @@ class DspChainResetTest {
     fun `체인은 실제로 신호를 바꾼다`() {
         val test = signal(FRAMES, 2, seed = 2)
         val processed = render(newChain(2), test, chunk = 2048)
-        assertFalse("체인이 패스스루면 비교 자체가 무의미하다", processed.contentEquals(test))
+        // 출력은 고정 지연만큼 밀려 나온다 — 밀린 원본과 같다면 체인이 아무 일도 하지 않은 것이다
+        val latency = SpectralStage.LATENCY_FRAMES * 2
+        val delayed = ShortArray(test.size) { if (it < latency) 0 else test[it - latency] }
+        assertFalse("체인이 패스스루면 비교 자체가 무의미하다", processed.contentEquals(delayed))
 
         // 마스크가 0이면 반대로 완전 패스스루여야 한다
         val bypass = render(DspChain(sr, 2), test, chunk = 2048)
@@ -84,7 +87,7 @@ class DspChainResetTest {
         val fresh = render(newChain(channels), test, chunk)
 
         val reused = newChain(channels)
-        // 다른 신호로 FIFO·필터·magHist를 충분히 더럽힌다
+        // 다른 신호로 FIFO·OLA·크기 히스토리를 충분히 더럽힌다
         render(reused, signal(FRAMES, channels, seed = 1), chunk)
         reused.reset()
         val afterReset = render(reused, test, chunk)
@@ -140,7 +143,7 @@ class DspChainResetTest {
     }
 
     private companion object {
-        /** magHist(9블록) 워밍업을 넘기고 FIFO 경계를 여러 번 지나도록 충분히 길게 */
-        const val FRAMES = 12_000
+        /** 고정 지연(16384프레임)을 넘겨 실제 출력이 나오고 FIFO 경계를 여러 번 지나도록 충분히 길게 */
+        const val FRAMES = 40_000
     }
 }

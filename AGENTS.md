@@ -33,7 +33,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 | `youtube/` | NewPipeExtractor → 원본 파일 → Song → MixCache |
 | `data/`, `ui/` | Room·DataStore, 라이브러리·플레이어·설정 |
 
-모델 변환은 [tools/README.md](tools/README.md), 라이선스는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+모델 변환과 AI OFF 제거 평가는 [tools/README.md](tools/README.md), 라이선스는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## 패키징·화면
 
@@ -67,8 +67,12 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 
 - 시크는 `processorsDirty`만 세운다. 오디오 스레드가 `framePos`·곡끝 판정·렌더 전에 제자리 리셋한다. UI 스레드에서 DSP를 리셋하지 않는다.
 - 체인 객체 교체는 muteMask 변경 시에만 한다. `chain`은 `@Volatile`을 유지한다.
-- `SpectralStage.reset()`은 `magHist`까지 비운다. 리셋 출력은 새 체인 출력과 같아야 한다.
-- 스펙트럼 단계의 지연은 리셋 직후 한 블록의 고정 무음으로 둔다. 청크 끝을 무음으로 채우지 않으며, 전체 출력은 청크 크기와 무관해야 한다.
+- `SpectralStage.reset()`은 크기·스펙트럼·통계 링과 OLA까지 비운다. 리셋 출력은 새 체인 출력과 같아야 한다.
+- 스펙트럼 단계의 지연은 리셋 직후 `DspChain.latencyFrames` 길이의 고정 무음으로 둔다. 청크 끝을 무음으로 채우지 않으며, 전체 출력은 청크 크기와 무관해야 한다.
+- AI OFF 재생은 `latencyFrames`만큼 앞서 읽어 출력을 재생 위치에 맞춘다. 시크·마스크 변경 뒤에는 `prerollFrames` 앞의 홉 격자에서 다시 채운다. 같은 위치의 출력은 시크 경로와 무관하게 같아야 한다.
+- 원본 믹스 내보내기는 지연 무음을 버리고 `drain`으로 꼬리를 받아 원본과 길이·위치를 맞춘다. 재생 출력과 바이트가 같아야 하므로, 곡 끝 뒤에는 피치 시프터를 거치지 않은 무음을 체인에 넣는다.
+- AI OFF 제거는 빈마다 실수 게인 하나를 좌우에 똑같이 건다. 대역별 창·세기를 바꾸면 [기준 구현](tools/ai_off_dsp_reference.py)과 `DspChainReferenceTest` 기준값을 함께 고치고, MUSDB18 발췌 평가에서 나빠지지 않았는지 확인한다.
+- AI OFF 경로에는 데이터로 학습한 가중치·조회표를 싣지 않는다. MUSDB18은 평가·조정에만 쓴다(트랙 대부분이 비상업 조건).
 - 0반음 피치는 패스스루. 기본 형식은 interleaved stereo PCM16이며 모노는 `chCount=1`을 처리한다.
 - WAV·FOURCC는 little-endian. 파이프라인과 ms↔프레임 수학은 `PIPELINE_SAMPLE_RATE`(44.1kHz) 고정이며 불일치 스템은 제외한다.
 

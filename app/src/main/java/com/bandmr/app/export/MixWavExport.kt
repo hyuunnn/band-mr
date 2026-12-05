@@ -1,6 +1,9 @@
 package com.bandmr.app.export
 
+import com.bandmr.app.audio.DspChain
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
+import com.bandmr.app.audio.PitchShifter
+import com.bandmr.app.audio.WavReader
 import com.bandmr.app.audio.WavWriter
 import kotlinx.coroutines.ensureActive
 import java.io.File
@@ -25,3 +28,38 @@ internal suspend fun writeMixWav(
         tmp.delete()
     }
 }
+
+/**
+ * 원본 믹스에 키와 제거 체인을 적용해 [writer]에 쓴다. 결과는 원본과 길이·위치가 같다:
+ * 체인이 앞에 붙이는 지연 무음([DspChain.latencyFrames])은 버리고, 그만큼의 꼬리를 [DspChain.drain]으로 받는다.
+ */
+internal suspend fun renderOriginalMix(
+    reader: WavReader,
+    chain: DspChain,
+    shifter: PitchShifter,
+    writer: WavWriter,
+) {
+    var skip = chain.latencyFrames * 2
+    fun write(buf: ShortArray, count: Int) {
+        val drop = minOf(skip, count)
+        skip -= drop
+        if (drop == 0) writer.writeShorts(buf, count)
+        else if (drop < count) writer.writeShorts(buf.copyOfRange(drop, count), count - drop)
+    }
+    val totalFrames = reader.totalFrames
+    val buf = ShortArray(RENDER_CHUNK * 2)
+    var pos = 0L
+    while (pos < totalFrames) {
+        coroutineContext.ensureActive()
+        val frames = reader.read(pos, buf, RENDER_CHUNK)
+        if (frames == 0) break
+        // 재생 경로(SourceWavPlayer)와 동일한 순서: 피치시프트 → 제거 체인
+        shifter.renderTo(buf, frames, buf)
+        chain.processInPlace(buf, frames * 2)
+        write(buf, frames * 2)
+        pos += frames
+    }
+    chain.drain(::write)
+}
+
+private const val RENDER_CHUNK = 8192

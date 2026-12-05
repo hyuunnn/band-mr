@@ -1,19 +1,34 @@
 package com.bandmr.app.audio
 
 /**
- * STFT 기반 스펙트럼 처리 스테이지.
- *  - 보컬 제거: 패닝 인덱스 기반 중앙 성분 마스킹 (Avendano 2003 계열)
- *  - 드럼 제거: 주파수축 중간값 필터링(HPSS)으로 타악 성분 억제
- *  - 베이스 제거: f0 검출 후 배음 콤 노칭
+ * AI OFF 제거용 STFT 마스킹 단계. 빈마다 실수 게인 하나를 구해 좌우에 똑같이 건다(스테레오 상은 그대로).
  *
- * 블록 지연(block=1024, hop=512 프레임)이 있으며 출력 FIFO로 흡수한다.
- * 분석/합성 모두 sqrt-Hann을 쓰며 hop=block/2에서 COLA 조건(합=1)을 만족한다.
+ *  - 보컬: 좌우 유사도(Avendano의 패닝 지수 계열)가 높은 중앙 성분을 감쇠한다. 유사도는 빈 하나가
+ *    아니라 주파수 5빈·시간 3프레임으로 모은 통계에서 구한다 — 빈 단위 순간값은 넓게 벌린 반주에서도
+ *    우연히 1에 가까워져 반주를 깎는다. 150Hz 아래는 손대지 않고 420Hz부터 전부 적용한다.
+ *  - 드럼: 중간값 필터 HPSS(FitzGerald 2010). 시간축 중간값(지속 성분)과 주파수축 중간값(타악 성분)의
+ *    비로 타악 쪽 비율만큼 감쇠한다.
+ *  - 베이스: 200Hz 부근 아래에서 지속 성분만 감쇠한다. 같은 대역의 킥은 순간 성분이라 남는다.
+ *  - 기타: 중앙에서 벗어난 지속 성분을 감쇠한다. 좌우로 벌려 녹음한 반주에만 통하고, 중앙에 놓인
+ *    기타는 보컬·베이스와 구분할 단서가 없어 그대로 남는다.
+ *
+ * 시간축 중간값은 현재 프레임의 앞뒤를 함께 본다. 과거만 보면 음이 시작되는 순간마다 지속 성분을
+ * 타악으로 오인한다. 그래서 [LOOKAHEAD]프레임을 먼저 받아 두고, 출력은 입력보다 [LATENCY_FRAMES]
+ * 늦게 나온다. 출력 스트림 자체는 입력과 같은 인덱스로 정렬돼 있다(지연 보상은 [DspChain] 호출 쪽).
+ *
+ * 대역별 창 길이와 세기는 정답 스템이 있는 MUSDB18 발췌(조정 94곡, 확인 50곡)에서 "지운 스템의
+ * 잔류량"과 "나머지 반주의 보존 SDR"을 재서 정했다. 반주 SDR이 최고점에서 0.5dB 안쪽인 설정 중 감쇠가
+ * 가장 큰 쪽이다. 같은 계산의 numpy 기준 구현과 채점 도구는 `tools/ai_off_dsp_reference.py`에 있다.
+ * 대역마다 값이 다른 이유:
+ *  - 120Hz 아래는 킥과 베이스가 겹친다. 시간 창을 0.6초로 길게, 주파수 창을 75Hz로 좁게 잡아야 갈린다.
+ *  - 250Hz~4kHz는 보컬·기타의 어택이 타악으로 잡히기 쉬워 드럼 세기를 낮춘다.
+ *  - 4kHz 위는 대부분 심벌·하이햇이라 다시 세게 건다.
  */
-class SpectralStage(private val sampleRate: Int, channels: Int = 2) {
+class SpectralStage(sampleRate: Int, channels: Int = 2) {
 
     private val n = BLOCK
     private val bins = n / 2 + 1
-    private val hop = n / 2
+    private val hop = HOP
     /** 1=모노, 2=스테레오 (인터리브 처리) */
     private val chCount = if (channels >= 2) 2 else 1
 
@@ -21,58 +36,99 @@ class SpectralStage(private val sampleRate: Int, channels: Int = 2) {
     private val window = FloatArray(n).also { w ->
         for (i in 0 until n) {
             val hann = 0.5 - 0.5 * kotlin.math.cos(2.0 * Math.PI * i / n)
-            w[i] = kotlin.math.sqrt(hann).toFloat() // sqrt-Hann ×2 = COLA (hop=n/2)
+            w[i] = kotlin.math.sqrt(hann).toFloat() // sqrt-Hann 분석·합성 → 홉 n/4에서 합이 2
         }
     }
 
-    // 입력 프레임 버퍼 (interleaved)
-    private var pending = FloatArray(n * chCount)
+    // ---------- 빈별 고정 테이블 ----------
+
+    /** 시간축 중간값 반폭(프레임). 저역은 0.6초, 500Hz 위는 0.2초 */
+    private val halfT = IntArray(bins)
+    /** 주파수축 중간값 반폭(빈). 저역은 ±3빈(75Hz), 800Hz 위는 ±15빈(330Hz) */
+    private val halfF = IntArray(bins)
+    /** 드럼 세기 β². 타악 추정에 곱해 감쇠량을 정한다 */
+    private val drumBeta2 = FloatArray(bins)
+    private val bassBeta2 = FloatArray(bins)
+    /** 베이스가 있는 대역 가중: 141Hz 아래 1, 283Hz 위 0 */
+    private val bassBand = FloatArray(bins)
+    /** 보컬 대역 가중: 149Hz 아래 0(킥·베이스 보존), 420Hz 위 1 */
+    private val vocalBand = FloatArray(bins)
+    private val guitarBand = FloatArray(bins)
+
+    init {
+        for (j in 0 until bins) {
+            val log = log2(maxOf(j * sampleRate.toDouble() / n, 1e-3))
+            halfT[j] = Math.rint(lerp(log, HALF_T)).toInt()
+            halfF[j] = Math.rint(lerp(log, HALF_F)).toInt()
+            drumBeta2[j] = lerp(log, DRUM_BETA).let { (it * it).toFloat() }
+            bassBeta2[j] = lerp(log, BASS_BETA).let { (it * it).toFloat() }
+            bassBand[j] = (1.0 - smoothstep(log - log2(BASS_HZ), -0.5, 0.5)).toFloat()
+            vocalBand[j] = smoothstep(log - log2(VOCAL_LOW_HZ), -0.75, 0.75).toFloat()
+            guitarBand[j] = (smoothstep(log - log2(GUITAR_LOW_HZ), -0.25, 0.25) *
+                (1.0 - smoothstep(log - log2(GUITAR_HIGH_HZ), -0.25, 0.25))).toFloat()
+        }
+    }
+
+    // ---------- 스트림 상태 ----------
+
+    // 입력 프레임 버퍼 (interleaved). 스트림 앞에 n-hop개의 0이 있는 것으로 시작해
+    // 첫 샘플부터 창 4개가 온전히 겹친다
+    private val pending = FloatArray(n * chCount)
     private var pendingLen = 0
+    /** 지금까지 분석한 프레임 수 */
+    private var frames = 0
 
-    // 시간축 중간값용 크기 스펙트럼 히스토리 (채널별)
-    private val histDepth = MEDIAN_TIME
-    private val magHist = Array(2) { Array(histDepth) { FloatArray(bins) } }
-    private var histFill = 0
-    private var histPos = 0
+    // 프레임 번호를 링 크기로 나눈 자리에 둔다. 아직 오지 않은 자리는 리셋 때 0으로 비워 두므로
+    // 스트림 시작 전(음수 번호) 프레임을 읽으면 0이 나온다
+    private val magRing = Array(MAG_RING) { FloatArray(bins) }
+    private val specRe = Array(chCount) { Array(SPEC_RING) { FloatArray(bins) } }
+    private val specIm = Array(chCount) { Array(SPEC_RING) { FloatArray(bins) } }
+    // 주파수 방향으로 미리 합쳐 둔 좌우 통계 (|L|², |R|², Re(L·R*))
+    private val statL = Array(STAT_RING) { FloatArray(if (chCount == 2) bins else 0) }
+    private val statR = Array(STAT_RING) { FloatArray(if (chCount == 2) bins else 0) }
+    private val statC = Array(STAT_RING) { FloatArray(if (chCount == 2) bins else 0) }
 
-    // 채널별 OLA 상태와 역변환 결과
-    private val olaTail = Array(2) { FloatArray(n) }
-    private val specCh = Array(2) { FloatArray(n) }
+    // 채널별 OLA 누적
+    private val ola = Array(chCount) { FloatArray(n) }
 
-    // 출력 FIFO (상대 인덱스 관리)
-    private var outBuf = FloatArray(BLOCK * 8)
+    // 출력 FIFO
+    private var outBuf = FloatArray(BLOCK * 4)
     private var fifoHead = 0
     private var fifoSize = 0
 
-    private val histScratch = FloatArray(MEDIAN_TIME)
-    // 채널별 스펙트럼 워크스페이스 (보컬 마스킹은 L/R을 함께 봐야 함)
-    private val chRe = Array(2) { FloatArray(n) }
-    private val chIm = Array(2) { FloatArray(n) }
-    private val mags = FloatArray(bins)
-    private val medV = FloatArray(bins)
-    private val ilace = FloatArray(hop * chCount)
-    private val scratch = FloatArray(MEDIAN_FREQ)
+    // ---------- 작업 버퍼 ----------
 
-    /** 이 빈 미만의 저역은 보컬 마스킹에서 보존 (킥/베이스 중앙 성분) */
-    private val vocalKeepBins =
-        kotlin.math.ceil(VOCAL_KEEP_HZ * n / sampleRate.toDouble()).toInt().coerceAtLeast(1)
+    private val workRe = FloatArray(n)
+    private val workIm = FloatArray(n)
+    private val rawL = FloatArray(bins)
+    private val rawR = FloatArray(bins)
+    private val rawC = FloatArray(bins)
+    private val medH = FloatArray(bins)
+    private val medP = FloatArray(bins)
+    private val sim = FloatArray(bins)
+    private val gain = FloatArray(bins)
+    private val sortT = FloatArray(2 * LOOKAHEAD + 1)
+    /** 현재 프레임 앞뒤 [LOOKAHEAD]프레임의 크기 배열(시간 중간값용) */
+    private val around = Array(MAG_RING) { magRing[it] }
+    private val sortF = FloatArray(2 * MAX_HALF_F + 1)
+    private val ilace = FloatArray(hop * chCount)
 
     /**
      * 보컬 제거 강도 0..1. 감쇠 시작 유사도와 최대 감쇠 깊이를 함께 조절한다.
-     *  0 = 부드럽게 (시작 0.8, 최대 -12dB → 보컬이 작게 들리는 수준)
-     *  1 = 강하게 (시작 0.45, 최대 -40dB → 사실상 제거)
+     *  0 = 부드럽게 (시작 0.6, 최대 -12dB)
+     *  1 = 강하게 (시작 -0.4, 최대 -40dB)
      * 재생 중 변경해도 안전하다 (프레임 단위로 읽는 무상태 파라미터).
      */
     @Volatile
     var vocalStrength: Float = 1f
 
-    /** 베이스 f0 검출용 저역 통과 상태 */
-    private var lpState = 0f
-    private val detBuf = FloatArray(n)
+    init {
+        reset()
+    }
 
     /**
-     * interleaved float 입력을 받아 처리 후 내부 FIFO에 적산.
-     * 세 뮤트가 모두 false면 순수 패스스루.
+     * interleaved float 입력을 받아 처리 후 내부 FIFO에 적산한다.
+     * 한 스트림 안에서는 같은 뮤트 조합으로 호출할 것(바꾸려면 [reset] 후 다시 시작).
      */
     fun feed(
         input: FloatArray,
@@ -81,24 +137,26 @@ class SpectralStage(private val sampleRate: Int, channels: Int = 2) {
         muteDrums: Boolean,
         muteBass: Boolean,
         muteVocal: Boolean = false,
+        muteGuitar: Boolean = false,
     ) {
-        if (!muteDrums && !muteBass && !muteVocal) {
-            appendOut(input, offset, count)
-            return
-        }
+        // 모노에는 좌우 단서가 없다
+        val vocal = muteVocal && chCount == 2
+        val guitar = muteGuitar && chCount == 2
         var pos = offset
         var remaining = count
         val blockSamples = n * chCount
         while (remaining > 0) {
-            val space = blockSamples - pendingLen
-            val take = minOf(space, remaining)
+            val take = minOf(blockSamples - pendingLen, remaining)
             System.arraycopy(input, pos, pending, pendingLen, take)
             pendingLen += take
             pos += take
             remaining -= take
             if (pendingLen == blockSamples) {
-                processFrame(muteDrums, muteBass, muteVocal)
-                shiftPending()
+                analyzeFrame(vocal || guitar)
+                val center = frames - 1 - LOOKAHEAD
+                if (center >= 0) processFrame(center, muteDrums, muteBass, vocal, guitar)
+                System.arraycopy(pending, hop * chCount, pending, 0, blockSamples - hop * chCount)
+                pendingLen = blockSamples - hop * chCount
             }
         }
     }
@@ -106,9 +164,9 @@ class SpectralStage(private val sampleRate: Int, channels: Int = 2) {
     /** FIFO에서 최대 [count] 샘플을 [dest]의 [destOffset]부터 기록. 실제 읽은 수 반환 */
     fun read(dest: FloatArray, destOffset: Int, count: Int): Int {
         val toRead = minOf(count, fifoSize)
-        for (i in 0 until toRead) {
-            dest[destOffset + i] = outBuf[(fifoHead + i) % outBuf.size]
-        }
+        val first = minOf(toRead, outBuf.size - fifoHead)
+        System.arraycopy(outBuf, fifoHead, dest, destOffset, first)
+        System.arraycopy(outBuf, 0, dest, destOffset + first, toRead - first)
         fifoHead = (fifoHead + toRead) % outBuf.size
         fifoSize -= toRead
         return toRead
@@ -119,270 +177,290 @@ class SpectralStage(private val sampleRate: Int, channels: Int = 2) {
      * 히스토리·OLA·FIFO를 함께 비워 시크 이전 신호가 다음 출력에 섞이지 않게 한다.
      */
     fun reset() {
-        pendingLen = 0
-        histFill = 0
-        histPos = 0
-        magHist.forEach { ch -> ch.forEach { it.fill(0f) } }
-        olaTail.forEach { it.fill(0f) }
+        java.util.Arrays.fill(pending, 0f)
+        pendingLen = (n - hop) * chCount
+        frames = 0
+        magRing.forEach { it.fill(0f) }
+        for (ch in 0 until chCount) {
+            specRe[ch].forEach { it.fill(0f) }
+            specIm[ch].forEach { it.fill(0f) }
+            ola[ch].fill(0f)
+        }
+        statL.forEach { it.fill(0f) }
+        statR.forEach { it.fill(0f) }
+        statC.forEach { it.fill(0f) }
         fifoHead = 0; fifoSize = 0
-        lpState = 0f
     }
 
     // ---------- 내부 ----------
 
-    private fun shiftPending() {
-        val keep = n * chCount - hop * chCount
-        System.arraycopy(pending, hop * chCount, pending, 0, keep)
-        pendingLen = keep
+    /** pending의 한 블록을 변환해 링에 넣는다 */
+    private fun analyzeFrame(needStats: Boolean) {
+        val k = frames
+        val mag = magRing[k % MAG_RING]
+        for (ch in 0 until chCount) {
+            for (i in 0 until n) {
+                workRe[i] = pending[i * chCount + ch] * window[i]
+                workIm[i] = 0f
+            }
+            fft.run(workRe, workIm, inverse = false)
+            System.arraycopy(workRe, 0, specRe[ch][k % SPEC_RING], 0, bins)
+            System.arraycopy(workIm, 0, specIm[ch][k % SPEC_RING], 0, bins)
+        }
+        val reL = specRe[0][k % SPEC_RING]
+        val imL = specIm[0][k % SPEC_RING]
+        if (chCount == 1) {
+            for (j in 0 until bins) mag[j] = kotlin.math.sqrt(reL[j] * reL[j] + imL[j] * imL[j])
+        } else {
+            val reR = specRe[1][k % SPEC_RING]
+            val imR = specIm[1][k % SPEC_RING]
+            for (j in 0 until bins) {
+                val pl = reL[j] * reL[j] + imL[j] * imL[j]
+                val pr = reR[j] * reR[j] + imR[j] * imR[j]
+                rawL[j] = pl
+                rawR[j] = pr
+                rawC[j] = reL[j] * reR[j] + imL[j] * imR[j]
+                mag[j] = kotlin.math.sqrt(pl + pr)
+            }
+            if (needStats) {
+                boxFreq(rawL, statL[k % STAT_RING])
+                boxFreq(rawR, statR[k % STAT_RING])
+                boxFreq(rawC, statC[k % STAT_RING])
+            }
+        }
+        frames = k + 1
     }
 
-    private fun processFrame(muteDrums: Boolean, muteBass: Boolean, muteVocal: Boolean) {
-        val bassF0 = if (muteBass) detectBassF0() else -1f
-        if (muteDrums && histFill < histDepth) histFill++
-
-        for (ch in 0 until chCount) {
-            val re = chRe[ch]
-            val im = chIm[ch]
-            // 창 적용 + FFT
-            for (i in 0 until n) {
-                re[i] = pending[i * chCount + ch] * window[i]
-                im[i] = 0f
-            }
-            fft.run(re, im, inverse = false)
-
-            if (muteDrums) applyPercussiveSuppression(ch, re, im)
-
-            if (muteBass && bassF0 > 0f) applyBassNotch(bassF0, re, im)
+    /** 앞뒤 [STAT_HALF_F]빈 합 (가장자리는 있는 빈만) */
+    private fun boxFreq(src: FloatArray, dst: FloatArray) {
+        for (j in 0 until bins) {
+            var sum = 0f
+            for (i in maxOf(0, j - STAT_HALF_F)..minOf(bins - 1, j + STAT_HALF_F)) sum += src[i]
+            dst[j] = sum
         }
-        // 좌우는 같은 시점의 한 슬롯을 쓴다. 양 채널을 채운 뒤 한 번만 전진한다.
-        if (muteDrums) histPos = (histPos + 1) % histDepth
+    }
 
-        // 보컬(중앙) 마스킹은 L/R 스펙트럼을 함께 봐야 하므로 채널 루프 밖에서 적용
-        if (muteVocal && chCount == 2) applyCenterSuppression()
-
-        for (ch in 0 until chCount) {
-            val re = chRe[ch]
-            val im = chIm[ch]
-            fft.run(re, im, inverse = true)
-            System.arraycopy(re, 0, specCh[ch], 0, n)
+    /** 프레임 [c]의 게인을 구해 합성하고 한 홉을 내보낸다 */
+    private fun processFrame(c: Int, drums: Boolean, bass: Boolean, vocal: Boolean, guitar: Boolean) {
+        val hp = drums || bass || guitar
+        if (hp) {
+            medianTime(c)
+            medianFreq(magRing[c % MAG_RING])
         }
+        if (vocal || guitar) similarity(c)
 
-        // OLA: 합성창 적산 후 앞쪽 hop만큼 방출, 꼬리는 다음 프레임으로 이월
-        for (i in 0 until hop) {
-            for (ch in 0 until chCount) {
-                ilace[i * chCount + ch] =
-                    olaTail[ch][i] + specCh[ch][i] * window[i]
+        val s = vocalStrength.coerceIn(0f, 1f)
+        val thr = (VOCAL_THR_SOFT + (VOCAL_THR_HARD - VOCAL_THR_SOFT) * s).toFloat()
+        val depthDb = VOCAL_DEPTH_SOFT_DB + (VOCAL_DEPTH_HARD_DB - VOCAL_DEPTH_SOFT_DB) * s
+        val maxSuppress = (1.0 - Math.pow(10.0, -depthDb / 20.0)).toFloat() // dB → 선형 배율
+
+        for (j in 0 until bins) {
+            var g = 1f
+            if (hp) {
+                val h2 = medH[j] * medH[j]
+                val p2 = medP[j] * medP[j]
+                if (drums) g *= (h2 + EPS) / (h2 + drumBeta2[j] * p2 + EPS)
+                if (bass) g *= 1f - bassBand[j] * h2 / (h2 + bassBeta2[j] * p2 + EPS)
+                if (guitar) {
+                    val u = ((sim[j] - GUITAR_SIM_LO) / (GUITAR_SIM_HI - GUITAR_SIM_LO)).coerceIn(0f, 1f)
+                    val side = 1f - u * u * (3f - 2f * u)
+                    g *= 1f - side * (h2 / (h2 + GUITAR_BETA2 * p2 + EPS)) * guitarBand[j]
+                }
             }
+            if (vocal) {
+                val t = ((sim[j] - thr) / (1f - thr)).coerceIn(0f, 1f)
+                g *= 1f - maxSuppress * t * t * vocalBand[j] // 소프트 램프 (뮤지컬 노이즈 완화)
+            }
+            gain[j] = g
         }
-        appendOut(ilace, 0, hop * chCount)
-        for (ch in 0 until chCount) {
-            val tail = olaTail[ch]
-            val sp = specCh[ch]
-            for (j in 0 until n - hop) {
-                tail[j] = tail[j + hop] + sp[j + hop] * window[j + hop]
+        synthesize(c)
+    }
+
+    /** 빈마다 프레임 c-h..c+h의 크기 중간값(지속 성분 추정) */
+    private fun medianTime(c: Int) {
+        // 음수 프레임은 아직 쓰지 않은 자리(0)를 가리킨다
+        for (d in -LOOKAHEAD..LOOKAHEAD) around[d + LOOKAHEAD] = magRing[(c + d + MAG_RING) % MAG_RING]
+        for (j in 0 until bins) {
+            val h = halfT[j]
+            var cnt = 0
+            for (d in -h..h) {
+                val v = around[d + LOOKAHEAD][j]
+                var b = cnt - 1
+                while (b >= 0 && sortT[b] > v) {
+                    sortT[b + 1] = sortT[b]; b--
+                }
+                sortT[b + 1] = v
+                cnt++
             }
-            java.util.Arrays.fill(tail, n - hop, n, 0f)
+            medH[j] = sortT[h]
         }
     }
 
     /**
-     * 패닝 인덱스 기반 중앙 성분(보컬) 억제.
-     * 빈 단위 정규화 상호상관 sim = 2·Re(X_L·X_R*) / (|X_L|²+|X_R|²) ∈ [-1,1]이
-     * 1에 가까울수록(=진폭·위상이 같은 중앙 패닝) 강하게 감쇠한다.
-     * 시간영역 L-R 상쇄 대비: 스테레오 이미지가 보존되고, 위상이 어긋난
-     * 사이드 성분(리버브·스테레오 악기)은 sim이 낮아 건드리지 않는다.
-     * 저역(vocalKeepBins 미만)은 킥/베이스 중앙 성분 보존을 위해 통과.
+     * 프레임 안에서 빈 j-h..j+h의 크기 중간값(타악 성분 추정). 가장자리는 있는 빈만 쓴다.
+     * 창이 한 빈씩 밀리므로 정렬된 창에 넣고 빼기만 한다.
      */
-    private fun applyCenterSuppression() {
-        val s = vocalStrength.coerceIn(0f, 1f)
-        val simThr = CENTER_THR_SOFT + (CENTER_THR_HARD - CENTER_THR_SOFT) * s
-        val depthDb = CENTER_DEPTH_SOFT_DB + (CENTER_DEPTH_HARD_DB - CENTER_DEPTH_SOFT_DB) * s
-        val maxSuppress = 1f - Math.pow(10.0, -depthDb / 20.0).toFloat() // dB → 선형 배율
-
-        val reL = chRe[0]; val imL = chIm[0]
-        val reR = chRe[1]; val imR = chIm[1]
-        val half = n / 2
-        for (j in vocalKeepBins..half) {
-            val crossRe = reL[j] * reR[j] + imL[j] * imR[j]
-            val pwr = reL[j] * reL[j] + imL[j] * imL[j] + reR[j] * reR[j] + imR[j] * imR[j]
-            val sim = 2f * crossRe / (pwr + 1e-12f)
-            if (sim <= simThr) continue
-            val t = (sim - simThr) / (1f - simThr)
-            val keep = 1f - maxSuppress * t * t // 소프트 램프 (뮤지컬 노이즈 완화)
-            reL[j] *= keep; imL[j] *= keep
-            reR[j] *= keep; imR[j] *= keep
-            if (j in 1 until half) {
-                reL[n - j] *= keep; imL[n - j] *= keep
-                reR[n - j] *= keep; imR[n - j] *= keep
+    private fun medianFreq(mag: FloatArray) {
+        var lo = 0
+        var hi = -1
+        var cnt = 0
+        for (j in 0 until bins) {
+            val h = halfF[j]
+            val wantHi = minOf(bins - 1, j + h)
+            val wantLo = maxOf(0, j - h)
+            // 빼기를 먼저 해야 창이 가득 찬 채로 밀릴 때 버퍼를 넘지 않는다
+            while (lo < wantLo) {
+                val v = mag[lo++]
+                var b = 0
+                while (b < cnt - 1 && sortF[b] != v) b++
+                System.arraycopy(sortF, b + 1, sortF, b, cnt - b - 1)
+                cnt--
             }
-        }
-    }
-
-    /** 주파수축 중간값(타악 추정) 대비 시간축 중간값(화성 추정) 소프트 마스크로 타악 억제 */
-    private fun applyPercussiveSuppression(ch: Int, re: FloatArray, im: FloatArray) {
-        val half = n / 2
-        for (j in 0..half) {
-            mags[j] = kotlin.math.hypot(re[j].toDouble(), im[j].toDouble()).toFloat()
-        }
-        // 수직(주파수축) 중간값 → 타악 추정
-        medianFreq(mags, medV, scratch)
-        // 히스토리 저장 후 수평(시간축) 중간값 → 화성 추정
-        val cur = magHist[ch][histPos]
-        System.arraycopy(mags, 0, cur, 0, bins)
-
-        for (j in 0..half) {
-            val h = medianOverHist(ch, j)
-            val p = medV[j]
-            val denom = h * h + p * p + 1e-9f
-            val percRatio = (p * p) / denom
-            val suppress = percRatio * percRatio // 소프트 마스크 제곱
-            val keep = 1f - suppress.coerceIn(0f, 1f)
-            re[j] *= keep
-            im[j] *= keep
-            if (j in 1 until half) {
-                re[n - j] *= keep
-                im[n - j] *= keep
-            }
-        }
-    }
-
-    private fun medianOverHist(ch: Int, bin: Int): Float {
-        val cnt = histFill
-        if (cnt == 1) {
-            return magHist[ch][histPos][bin]
-        }
-        for (t in 0 until cnt) histScratch[t] = magHist[ch][t][bin]
-        for (a in 1 until cnt) {
-            val v = histScratch[a]
-            var b = a - 1
-            while (b >= 0 && histScratch[b] > v) {
-                histScratch[b + 1] = histScratch[b]; b--
-            }
-            histScratch[b + 1] = v
-        }
-        return histScratch[cnt / 2]
-    }
-
-    /** 베이스 f0와 그 배음들을 가우시안 노치로 감쇠 */
-    private fun applyBassNotch(f0: Float, re: FloatArray, im: FloatArray) {
-        val binHz = sampleRate.toFloat() / n
-        val f0Bin = f0 / binHz
-        val maxHarm = ((LOW_CUTOFF_HZ / f0).toInt()).coerceAtMost(8)
-        var k = 1
-        while (k <= maxHarm) {
-            val center = f0Bin * k
-            val sigma = (center * 0.35f).coerceAtLeast(1.2f)
-            val lo = (center - 2.5f * sigma).toInt().coerceAtLeast(1)
-            val hi = (center + 2.5f * sigma).toInt().coerceAtMost(n / 2)
-            for (j in lo..hi) {
-                val d = j - center
-                val g = NOTCH_GAIN * kotlin.math.exp(-(d * d) / (2f * sigma * sigma))
-                val keep = 1f - g
-                re[j] *= keep; im[j] *= keep
-                if (j < n / 2) {
-                    re[n - j] *= keep; im[n - j] *= keep
+            while (hi < wantHi) {
+                val v = mag[++hi]
+                var b = cnt - 1
+                while (b >= 0 && sortF[b] > v) {
+                    sortF[b + 1] = sortF[b]; b--
                 }
+                sortF[b + 1] = v
+                cnt++
             }
-            k++
+            medP[j] = sortF[cnt / 2]
         }
     }
 
-    /** 저역 통과 후 자기상관으로 베이스 f0 검출 */
-    private fun detectBassF0(): Float {
-        var e = 0f
-        for (i in 0 until n) {
-            val x = if (chCount == 1) pending[i]
-            else (pending[i * 2] + pending[i * 2 + 1]) * 0.5f
-            lpState += LP_COEF * (x - lpState)
-            detBuf[i] = lpState
-            e += lpState * lpState
+    /**
+     * 좌우 유사도 sim = 2·Re(L·R*) / (|L|²+|R|²) ∈ [-1,1]. 세 프레임의 통계를 합쳐 구한다.
+     * 1에 가까우면 진폭·위상이 같은 중앙, 0 근처는 한쪽으로 치우쳤거나 좌우가 무관한 성분이다.
+     */
+    private fun similarity(c: Int) {
+        val a = (c - 1 + STAT_RING) % STAT_RING
+        val b = c % STAT_RING
+        val d = (c + 1) % STAT_RING
+        for (j in 0 until bins) {
+            val cross = statC[a][j] + statC[b][j] + statC[d][j]
+            val power = statL[a][j] + statL[b][j] + statL[d][j] + statR[a][j] + statR[b][j] + statR[d][j]
+            sim[j] = 2f * cross / (power + EPS)
         }
-        if (e < 1e-6f * n) return -1f
-
-        val minLag = (sampleRate / F0_MAX_HZ).toInt()
-        val maxLag = (sampleRate / F0_MIN_HZ).toInt().coerceAtMost(n / 2)
-        var bestLag = -1
-        var bestVal = 0f
-        var lag = minLag
-        while (lag <= maxLag) {
-            var sum = 0f
-            for (i in 0 until n - lag) sum += detBuf[i] * detBuf[i + lag]
-            sum /= (n - lag)
-            if (sum > bestVal) {
-                bestVal = sum
-                bestLag = lag
-            }
-            lag++
-        }
-        val energy = e / n
-        if (bestLag < 0 || bestVal < energy * CONFIDENCE_THR) return -1f
-        return sampleRate.toFloat() / bestLag
     }
 
-    private fun ensureOutCapacity(need: Int) {
-        while (need > outBuf.size) {
-            val bigger = FloatArray(outBuf.size * 2)
-            for (i in 0 until fifoSize) {
-                bigger[i] = outBuf[(fifoHead + i) % outBuf.size]
+    private fun synthesize(c: Int) {
+        val half = n / 2
+        for (ch in 0 until chCount) {
+            val re = specRe[ch][c % SPEC_RING]
+            val im = specIm[ch][c % SPEC_RING]
+            for (j in 0..half) {
+                workRe[j] = re[j] * gain[j]
+                workIm[j] = im[j] * gain[j]
             }
+            // 실수 신호의 스펙트럼은 켤레 대칭
+            for (j in 1 until half) {
+                workRe[n - j] = workRe[j]
+                workIm[n - j] = -workIm[j]
+            }
+            fft.run(workRe, workIm, inverse = true)
+            val acc = ola[ch]
+            for (i in 0 until n) acc[i] += workRe[i] * window[i]
+        }
+        // 앞 세 홉은 스트림 시작 전의 0 구간이라 내보내지 않는다
+        if (c >= BLOCK / HOP - 1) {
+            for (ch in 0 until chCount) {
+                val acc = ola[ch]
+                for (i in 0 until hop) ilace[i * chCount + ch] = acc[i] * OLA_SCALE
+            }
+            appendOut(ilace, hop * chCount)
+        }
+        for (ch in 0 until chCount) {
+            val acc = ola[ch]
+            System.arraycopy(acc, hop, acc, 0, n - hop)
+            java.util.Arrays.fill(acc, n - hop, n, 0f)
+        }
+    }
+
+    private fun appendOut(src: FloatArray, count: Int) {
+        if (fifoSize + count > outBuf.size) {
+            var size = outBuf.size
+            while (size < fifoSize + count) size *= 2
+            val bigger = FloatArray(size)
+            val first = minOf(fifoSize, outBuf.size - fifoHead)
+            System.arraycopy(outBuf, fifoHead, bigger, 0, first)
+            System.arraycopy(outBuf, 0, bigger, first, fifoSize - first)
             outBuf = bigger
             fifoHead = 0
         }
-    }
-
-    private fun appendOut(src: FloatArray, offset: Int, count: Int) {
-        ensureOutCapacity(fifoSize + count)
-        for (i in 0 until count) {
-            outBuf[(fifoHead + fifoSize + i) % outBuf.size] = src[offset + i]
-        }
+        val tail = (fifoHead + fifoSize) % outBuf.size
+        val first = minOf(count, outBuf.size - tail)
+        System.arraycopy(src, 0, outBuf, tail, first)
+        System.arraycopy(src, first, outBuf, 0, count - first)
         fifoSize += count
     }
 
     companion object {
-        const val BLOCK = 1024
-        const val HOP = 512
-        private const val MEDIAN_FREQ = 17
-        private const val MEDIAN_TIME = 9
-        private const val F0_MIN_HZ = 41f
-        private const val F0_MAX_HZ = 260f
-        private const val LOW_CUTOFF_HZ = 320f
-        private const val CONFIDENCE_THR = 0.30f
-        private const val NOTCH_GAIN = 0.85f
+        const val BLOCK = 4096
+        const val HOP = 1024
+        /** 시간축 중간값이 현재 프레임 뒤로 보는 프레임 수 */
+        const val LOOKAHEAD = 12
+        /**
+         * 넣은 프레임 수보다 출력이 늦는 양. 선읽기 [LOOKAHEAD]홉에 한 블록을 더한 값이며,
+         * 이만큼 넣은 뒤로는 넣은 만큼 항상 꺼낼 수 있다.
+         */
+        const val LATENCY_FRAMES = LOOKAHEAD * HOP + BLOCK
+        /**
+         * 스트림을 곡 중간에서 시작할 때 원하는 지점보다 이만큼 앞에서부터 넣으면, 그 지점의 출력이
+         * 처음부터 이어서 처리한 것과 같아진다(시간 중간값과 OLA가 모두 실제 신호로 채워진다).
+         * 시작점은 [HOP]의 배수로 맞출 것 — 프레임 격자가 달라지면 값도 달라진다.
+         */
+        const val PREROLL_FRAMES = (LOOKAHEAD + BLOCK / HOP - 1) * HOP
 
-        /** 보컬 마스킹에서 보존할 저역 상한 */
-        private const val VOCAL_KEEP_HZ = 150f
+        private const val MAG_RING = 2 * LOOKAHEAD + 1
+        private const val SPEC_RING = LOOKAHEAD + 1
+        private const val STAT_RING = LOOKAHEAD + 2
+        private const val MAX_HALF_F = 15
+        private const val STAT_HALF_F = 2
+        private const val OLA_SCALE = 0.5f
+        private const val EPS = 1e-20f
+
+        // (Hz, 값) 쌍. 로그 주파수축에서 선형 보간하고 양끝 바깥은 끝값을 쓴다
+        private val HALF_T = doubleArrayOf(250.0, 12.0, 500.0, 4.0)
+        private val HALF_F = doubleArrayOf(150.0, 3.0, 800.0, MAX_HALF_F.toDouble())
+        private val DRUM_BETA = doubleArrayOf(100.0, 1.4, 180.0, 0.8, 500.0, 0.5, 1500.0, 0.4, 3000.0, 0.5, 6000.0, 1.2)
+        private val BASS_BETA = doubleArrayOf(120.0, 0.6, 250.0, 1.0)
+        private const val BASS_HZ = 200.0
+        private const val VOCAL_LOW_HZ = 250.0
+        private const val GUITAR_LOW_HZ = 150.0
+        private const val GUITAR_HIGH_HZ = 8000.0
+
         /** 감쇠 램프 시작 유사도: 강도 0(부드럽게) ~ 1(강하게) */
-        private const val CENTER_THR_SOFT = 0.8f
-        private const val CENTER_THR_HARD = 0.45f
+        private const val VOCAL_THR_SOFT = 0.6
+        private const val VOCAL_THR_HARD = -0.4
         /** 완전 중앙(sim=1)에서의 최대 감쇠 깊이(dB): 강도 0 ~ 1 */
-        private const val CENTER_DEPTH_SOFT_DB = 12.0
-        private const val CENTER_DEPTH_HARD_DB = 40.0
+        private const val VOCAL_DEPTH_SOFT_DB = 12.0
+        private const val VOCAL_DEPTH_HARD_DB = 40.0
 
-        /** ~280Hz 1차 저역통과 계수 (44.1k 기준) */
-        private val LP_COEF = 0.04f
+        /** 이 유사도 아래는 전부 사이드로 보고, 위쪽 값부터는 중앙으로 보고 남긴다 */
+        private const val GUITAR_SIM_LO = 0.75f
+        private const val GUITAR_SIM_HI = 0.98f
+        private const val GUITAR_BETA2 = 0.36f
 
-        private fun medianFreq(mags: FloatArray, out: FloatArray, scratch: FloatArray) {
-            val bins = out.size
-            val halfK = MEDIAN_FREQ / 2
-            for (j in 0 until bins) {
-                var cnt = 0
-                for (d in -halfK..halfK) {
-                    val idx = j + d
-                    if (idx in 0 until bins) {
-                        scratch[cnt++] = mags[idx]
-                    }
+        private fun log2(x: Double) = kotlin.math.ln(x) / kotlin.math.ln(2.0)
+
+        private fun smoothstep(x: Double, lo: Double, hi: Double): Double {
+            val t = ((x - lo) / (hi - lo)).coerceIn(0.0, 1.0)
+            return t * t * (3.0 - 2.0 * t)
+        }
+
+        private fun lerp(log: Double, points: DoubleArray): Double {
+            if (log <= log2(points[0])) return points[1]
+            var i = 2
+            while (i < points.size) {
+                val x1 = log2(points[i])
+                if (log <= x1) {
+                    val x0 = log2(points[i - 2])
+                    return points[i - 1] + (points[i + 1] - points[i - 1]) * (log - x0) / (x1 - x0)
                 }
-                // 부분 정렬 없이 단순 정렬 (커널 작음)
-                for (a in 1 until cnt) {
-                    val v = scratch[a]
-                    var b = a - 1
-                    while (b >= 0 && scratch[b] > v) {
-                        scratch[b + 1] = scratch[b]; b--
-                    }
-                    scratch[b + 1] = v
-                }
-                out[j] = scratch[cnt / 2]
+                i += 2
             }
+            return points[points.size - 1]
         }
     }
 }

@@ -1,6 +1,5 @@
 package com.bandmr.app.audio
 
-import android.media.AudioTrack
 import java.io.File
 
 /**
@@ -10,6 +9,10 @@ import java.io.File
  *
  * 기기의 MediaCodec 비동기 디코딩 경로가 불안정한 환경이 있어(일부 Android 16 펌웨어),
  * 압축 원본을 스트리밍하지 않고 가져온 시점에 디코딩해 둔 WAV 캐시([MixCache])를 재생한다.
+ *
+ * 제거 체인은 출력이 입력보다 [DspChain.latencyFrames](약 0.37초) 늦다. 파일을 통째로 갖고 있으므로
+ * 그만큼 앞서 읽어 넣어, 내보내는 소리가 항상 재생 위치와 맞는다. 시크·마스크 변경 뒤에는
+ * 원하는 지점 앞에서부터 다시 넣어 채운다([prime]) — 그 구간의 출력은 버린다.
  */
 class SourceWavPlayer(
     file: File,
@@ -45,46 +48,94 @@ class SourceWavPlayer(
     @Volatile
     private var chain = newChain()
 
+    // ---------- 앞서 읽기 상태 (오디오 스레드 전용) ----------
+
+    /** 지금 채워져 있는 체인. 교체됐거나 시크로 비워졌으면 다시 채운다 */
+    private var primed: DspChain? = null
+    /** 다음에 체인에 넣을 원본 프레임 */
+    private var feedFrame = 0L
+    /** 체인이 다음에 내놓을 출력의 원본 프레임 */
+    private var nextOutFrame = 0L
+
     // ---------- AudioTrackEngine 훅 ----------
 
     private val srcShort = ShortArray(CHUNK * 2)
 
     override fun renderChunk(posFrames: Long, request: Int): Int {
-        val got = try {
-            reader.read(posFrames, srcShort, request)
+        val c = chain
+        if (c.latencyFrames == 0) {
+            primed = null
+            val got = try {
+                reader.read(posFrames, srcShort, request)
+            } catch (_: Exception) {
+                -1
+            }
+            if (got <= 0) return got
+            pitchShortToOut(srcShort, got)
+            return got
+        }
+        val frames = minOf(request.toLong(), totalFrames - posFrames).toInt()
+        if (frames <= 0) return 0
+        return try {
+            if (primed !== c || nextOutFrame != posFrames) prime(c, posFrames)
+            feed(c, frames)
+            nextOutFrame = posFrames + frames
+            frames
         } catch (_: Exception) {
+            primed = null
             -1
         }
-        if (got <= 0) return got
-        // 내보내기(Exporter)가 재생 경로와 같은 순서를 유지한다: 피치시프트 → 제거 체인
-        // (스펙트럼 단계 지연 ~23ms는 내부 FIFO가 흡수)
-        pitchShortToOut(srcShort, got)
-        chain.processInPlace(outShort, got * 2)
-        return got
     }
 
     /** 시크마다 호출된다(스크럽 시 초당 10회) — 재할당 없이 제자리 리셋 */
     override fun resetProcessors() {
         chain.reset()
+        primed = null
     }
 
     override fun closeSources() {
         runCatching { reader.close() }
     }
 
-    /** 트랙 종료 처리: DSP 파이프라인 잔여분(약 1블록)을 밀어낸 뒤 끝난다 */
+    /** 앞서 읽은 덕에 곡 끝까지의 출력이 이미 나와 있다 — 밀어낼 잔여분이 없다 */
     override fun finish() {
-        val c = chain // @Volatile — 락 불필요
-        if (c.muteMask != 0) {
-            c.drain { arr, n ->
-                track?.write(arr, 0, n, AudioTrack.WRITE_BLOCKING)
-            }
-        }
         framePos = totalFrames
         super.finish()
     }
 
     // ---------- 내부 ----------
+
+    /**
+     * [pos]부터의 출력이 곡 처음부터 이어 재생한 것과 같아지도록 체인을 채운다.
+     * 시작점을 홉 격자에 맞추므로 같은 위치는 시크 경로와 무관하게 같은 소리가 난다.
+     */
+    private fun prime(c: DspChain, pos: Long) {
+        c.reset()
+        resetPitch()
+        val start = (pos - c.prerollFrames).coerceAtLeast(0) / SpectralStage.HOP * SpectralStage.HOP
+        feedFrame = start
+        var discard = pos - start + c.latencyFrames
+        while (discard > 0) {
+            val n = minOf(CHUNK.toLong(), discard).toInt()
+            feed(c, n)
+            discard -= n
+        }
+        primed = c
+    }
+
+    /**
+     * 원본 [frames]프레임을 [feedFrame]부터 읽어 체인에 넣고, 그만큼의 출력을 [outShort]에 받는다.
+     * 내보내기(renderOriginalMix)가 재생 경로와 같은 순서를 유지한다: 피치시프트 → 제거 체인.
+     * 곡 끝을 지난 구간은 체인에 무음을 넣어 마지막 구간의 출력을 밀어낸다 — 내보내기의
+     * [DspChain.drain]과 같은 입력이라 저장 파일이 들은 소리와 끝까지 같다.
+     */
+    private fun feed(c: DspChain, frames: Int) {
+        val got = if (feedFrame < totalFrames) reader.read(feedFrame, srcShort, frames) else 0
+        if (got > 0) pitchShortToOut(srcShort, got)
+        java.util.Arrays.fill(outShort, got * 2, frames * 2, 0)
+        c.processInPlace(outShort, frames * 2)
+        feedFrame += frames
+    }
 
     private fun newChain(): DspChain =
         DspChain(sampleRate, channels).also {

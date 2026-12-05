@@ -111,10 +111,7 @@ class Exporter(private val context: Context) {
         }
         val shifter = PitchShifter().also { it.semitones = semitones }
         writeMixTo(dest) { writer ->
-            WavReader(source).use { reader ->
-                renderDspChunks(reader, chain, shifter, writer)
-            }
-            chain.drain { buf, cnt -> writer.writeShorts(buf, cnt) }
+            WavReader(source).use { reader -> renderOriginalMix(reader, chain, shifter, writer) }
         }
     }
 
@@ -126,27 +123,6 @@ class Exporter(private val context: Context) {
      */
     private suspend fun writeMixTo(dest: Uri, render: suspend (WavWriter) -> Unit) {
         writeMixWav(context.cacheDir, render) { tmp -> copyTmpToDest(tmp, dest) }
-    }
-
-    private suspend fun renderDspChunks(
-        reader: WavReader,
-        chain: DspChain,
-        shifter: PitchShifter,
-        writer: WavWriter,
-    ) {
-        val totalFrames = reader.totalFrames
-        val buf = ShortArray(CHUNK * 2)
-        var pos = 0L
-        while (pos < totalFrames) {
-            coroutineContext.ensureActive()
-            val frames = reader.read(pos, buf, CHUNK)
-            if (frames == 0) break
-            // 재생 경로(SourceWavPlayer)와 동일한 순서: 피치시프트 → 제거 체인
-            shifter.renderTo(buf, frames, buf)
-            chain.processInPlace(buf, frames * 2)
-            writer.writeShorts(buf, frames * 2)
-            pos += frames
-        }
     }
 
     /** 분리된 스템을 사용자가 고른 폴더에 각각 저장 */

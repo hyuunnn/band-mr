@@ -31,3 +31,30 @@ python export_scnet_roformer_onnx.py ./exported
 3. [ModelCatalog.kt](../app/src/main/java/com/bandmr/app/separation/ModelCatalog.kt)의 SHA-256 핀을 갱신한다.
 
 세부 변환 코드는 [Demucs](export_demucs_onnx.py) · [SCNet](export_scnet_onnx.py) · [SCNet-Roformer](export_scnet_roformer_onnx.py)를 참고한다.
+
+# AI OFF 제거 DSP 기준 구현
+
+[ai_off_dsp_reference.py](ai_off_dsp_reference.py)는 앱의 `SpectralStage`·`DspChain`과 같은 계산을 numpy로 옮긴 것이다. 같은 입력에서 앱 출력과 PCM16 ±1 LSB 안으로 맞는다.
+실험 과정과 채택 근거는 [AI OFF 제거 개선 기록](../docs/ai-off-removal-study.md)에 있다.
+
+```bash
+python3 -m pip install numpy scipy
+python3 tools/ai_off_dsp_reference.py fingerprint
+python3 tools/ai_off_dsp_reference.py eval ~/MUSDB18-7      # ffmpeg 필요
+```
+
+- `eval`은 [MUSDB18 7초 발췌](https://github.com/sigsep/sigsep-mus-db/releases/download/v0.4.0/MUSDB18-7-STEMS.zip)(train 94곡·test 50곡)를 푼 폴더를 받는다. 마스크를 믹스에서 구한 뒤 스템마다 따로 적용해, 지운 스템의 잔류량과 나머지 반주의 보존 SDR을 나눠 잰다.
+- 대역별 창·세기는 train에서 정했다. 반주 SDR 이득이 최고점에서 0.5dB 안쪽인 설정 가운데 잔류량이 가장 작은 쪽을 골랐고, test는 확인에만 썼다.
+- 값을 바꾸면 이 파일과 `SpectralStage`의 상수를 함께 고치고, `fingerprint` 출력으로 `DspChainReferenceTest`의 기준값을 갱신한다.
+- MUSDB18은 평가·조정에만 쓴다. 데이터로 학습한 가중치나 조회표는 AI OFF 경로에 넣지 않는다.
+
+test 50곡의 K-가중 중앙값이다. 이득은 아무것도 지우지 않았을 때보다 좋아진 반주 SDR이다.
+
+| 지우는 스템 | 이전 구현 (이득 / 잔류 / 보존) | 현재 (이득 / 잔류 / 보존) |
+|---|---|---|
+| 보컬 (강도 100%) | +1.87 / -6.20 / 8.27 dB | +2.60 / -7.97 / 8.02 dB |
+| 드럼 | +0.99 / -2.62 / 12.20 dB | +3.29 / -6.82 / 11.41 dB |
+| 베이스 | -5.99 / -8.45 / 2.92 dB | +2.22 / -9.59 / 11.60 dB |
+| 기타 (MUSDB18의 other로 대신 잼) | -0.50 / -2.98 / 6.69 dB | +0.59 / -4.94 / 7.61 dB |
+
+이전 구현은 블록 1024·홉 512에 과거 프레임만 보는 중간값, 빈 단위 순간 유사도, 베이스용 100Hz 고역통과와 f0 노칭, 기타용 중역 EQ 딥을 썼다(`LegacyDspReference.kt`에 테스트 비교용으로 남아 있다).

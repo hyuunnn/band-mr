@@ -1,8 +1,13 @@
 package com.bandmr.app.export
 
+import com.bandmr.app.audio.AudioTrackEngine
+import com.bandmr.app.audio.DspChain
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
+import com.bandmr.app.audio.PitchShifter
+import com.bandmr.app.audio.SourceWavPlayer
 import com.bandmr.app.audio.WavReader
 import com.bandmr.app.audio.WavWriter
+import com.bandmr.app.data.Stem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -90,5 +95,59 @@ class MixWavExportTest {
         }
         assertFalse(copied)
         assertTrue(cache.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun `원본 믹스 렌더는 원본과 길이가 같고 재생에서 들은 소리와 바이트가 같다`() = runBlocking {
+        val frames = 50_000
+        val source = temp.newFile("source.wav")
+        val samples = ShortArray(frames * 2) { ((it * 7919L % 24001) - 12000).toShort() }
+        WavWriter.create(source, PIPELINE_SAMPLE_RATE).use { it.writeShorts(samples, samples.size) }
+        val mask = Stem.VOCAL.bit or Stem.DRUMS.bit or Stem.BASS.bit or Stem.GUITAR.bit
+
+        for (semitones in intArrayOf(0, 3)) {
+            val dest = temp.newFile("saved_$semitones.wav")
+            WavWriter.create(dest, PIPELINE_SAMPLE_RATE).use { writer ->
+                WavReader(source).use { reader ->
+                    renderOriginalMix(
+                        reader,
+                        DspChain(PIPELINE_SAMPLE_RATE, 2).also { it.muteMask = mask },
+                        PitchShifter().also { it.semitones = semitones },
+                        writer,
+                    )
+                }
+            }
+            val exported = ShortArray(frames * 2)
+            WavReader(dest).use { reader ->
+                assertEquals(frames.toLong(), reader.totalFrames)
+                assertEquals(frames, reader.read(0, exported, frames))
+            }
+            assertArrayEquals("semitones=$semitones", played(source, mask, semitones, frames), exported)
+        }
+    }
+
+    /** 재생기([SourceWavPlayer])가 처음부터 끝까지 오디오 트랙에 넘기는 PCM */
+    private fun played(source: File, mask: Int, semitones: Int, frames: Int): ShortArray {
+        val player = SourceWavPlayer(source)
+        try {
+            player.muteMask = mask
+            player.semitones = semitones
+            val render = SourceWavPlayer::class.java
+                .getDeclaredMethod("renderChunk", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                .apply { isAccessible = true }
+            val buffer = AudioTrackEngine::class.java.getDeclaredField("outShort")
+                .apply { isAccessible = true }.get(player) as ShortArray
+            val out = ShortArray(frames * 2)
+            var pos = 0
+            while (pos < frames) {
+                val got = render.invoke(player, pos.toLong(), 2048) as Int
+                assertTrue("pos=$pos got=$got", got > 0)
+                buffer.copyInto(out, pos * 2, 0, got * 2)
+                pos += got
+            }
+            return out
+        } finally {
+            player.release()
+        }
     }
 }
