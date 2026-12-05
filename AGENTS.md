@@ -26,7 +26,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 | 경로 | 담당 |
 |---|---|
 | `audio/` | AudioTrackEngine, SourceWavPlayer, StemMixPlayer, PlayerController, MixCache, DSP·WAV·파형 |
-| `io/` | FilePromote, CacheStorage |
+| `io/` | FilePromote, CacheStorage, SourceFiles |
 | `separation/` | 모델 관리, MixCache 입력 분리, StemFiles, SeparationCommit, SepBus |
 | `playback/` | PlaybackService, MediaSession·알림, SkipButton 공통 정의 |
 | `export/` | 믹스·스템 WAV 저장, writeMixWav |
@@ -95,7 +95,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - `SepBus`는 마지막 시도의 진행·오류만 담고, 완료 여부는 `Song.isSeparated`로 판단한다.
 - 모델 다운로드는 Range 이어받기. `.tmp`는 네트워크 실패 시 보존하고 무결성 실패 시 삭제한다.
 - 같은 유튜브 영상도 키·배속을 따로 설정할 수 있게 매번 새 Song으로 등록한다. 중복 등록은 의도된 기능이며, 버그 수정 명목으로 기존 행 재사용이나 중복 차단으로 바꾸지 않는다.
-- 유튜브 원본 경로는 `YouTubeImport.sourcesDir`로 통일한다. 원본 파일은 있으면 재사용하고 없으면 다시 받는다. 같은 영상의 DB 행이 있다는 이유로 다운로드 경로를 건너뛰지 않는다.
+- 유튜브 원본 경로는 `SourceFiles`로 통일한다. 원본 파일은 있으면 재사용하고 없으면 다시 받는다. 같은 영상의 DB 행이 있다는 이유로 다운로드 경로를 건너뛰지 않는다.
 - 길이 미상 다운로드도 수신 중 연결 오류는 실패로 처리해 부분 파일을 버린다. 정상 EOF·전량 수신과 수신 완료 후 입력 close 예외를 구분한다.
 - 유튜브 추가 실패·취소 시 이번 신규 행과 캐시만 롤백한다. 기존 곡·설정·캐시는 보존하고, 완성된 다운로드 원본은 재시도용으로 남긴다.
 - 유튜브 작업은 `importMutex`로 정리까지 직렬화하고 작업별 임시 파일을 사용한다. 늦은 상태 콜백은 현재 활성 Job만 허용한다.

@@ -3,11 +3,11 @@ package com.bandmr.app.data
 import androidx.core.net.toUri
 import com.bandmr.app.Locator
 import com.bandmr.app.audio.MixCache
+import com.bandmr.app.io.SourceFiles
 import com.bandmr.app.separation.SepBus
 import com.bandmr.app.separation.SepState
 import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.separation.withStemMutation
-import com.bandmr.app.youtube.YouTubeImport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -23,7 +23,7 @@ internal suspend fun deleteSong(song: Song, keepSource: Boolean = false) {
         SeparationService.cancel(context)
     }
     withContext(Dispatchers.IO) {
-        deleteSong(song, Locator.songDao, YouTubeImport.sourcesDir(context), keepSource) {
+        deleteSong(song, Locator.songDao, SourceFiles.dir(context), keepSource) {
             MixCache.delete(context, song.id)
         }
     }

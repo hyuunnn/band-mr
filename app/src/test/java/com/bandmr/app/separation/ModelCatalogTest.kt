@@ -53,8 +53,10 @@ class ModelCatalogTest {
             listOf(Stem.DRUMS, Stem.BASS, Stem.OTHER, Stem.VOCAL),
             StemLayout.FOUR.stemOrder.map { Stem.fromFileName(it) },
         )
-        assertTrue(StemLayout.entries.all { layout -> layout.stemOrder.all { Stem.fromFileName(it) != null } })
-        assertTrue(StemLayout.SIX.stemOrder.mapNotNull { Stem.fromFileName(it) }.containsAll(listOf(Stem.GUITAR, Stem.PIANO)))
+        assertEquals(
+            listOf(Stem.DRUMS, Stem.BASS, Stem.OTHER, Stem.VOCAL, Stem.GUITAR, Stem.PIANO),
+            StemLayout.SIX.stemOrder.map { Stem.fromFileName(it) },
+        )
         assertEquals(StemLayout.FOUR.stemOrder, Tier.S4_BALANCED.stemOrder)
         assertEquals(StemLayout.SIX.stemOrder, Tier.S6_QUALITY.stemOrder)
     }

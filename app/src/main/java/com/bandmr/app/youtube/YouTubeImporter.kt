@@ -1,6 +1,5 @@
 package com.bandmr.app.youtube
 
-import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.core.net.toUri
@@ -9,6 +8,7 @@ import com.bandmr.app.audio.MixCache
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.deleteSong
 import com.bandmr.app.io.FilePromote
+import com.bandmr.app.io.SourceFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -86,11 +86,6 @@ object YouTubeImport {
     // 취소된 Job도 블로킹 read/파일 정리가 끝날 때까지 락을 보유한다. 대기 중인 새 Job을
     // 다시 취소해도 다음 작업이 아직 정리 중인 다운로드를 앞질러 시작할 수 없다.
     private val importMutex = Mutex()
-
-    private const val SOURCES_DIR = "sources"
-
-    /** 다운로드 원본 위치. 임포트·곡 삭제·시작 정리가 같은 경로를 본다 */
-    fun sourcesDir(context: Context): File = File(context.filesDir, SOURCES_DIR)
 
     /** 라이브러리 목록 과다 스크롤 방지용 표시명 상한 */
     private const val MAX_TITLE_LEN = 120
@@ -199,7 +194,7 @@ object YouTubeImport {
 
         publish(owner, ImportState.Downloading(title, null, 0))
         val source = withContext(Dispatchers.IO) {
-            downloadAudioSource(sourcesDir(context), videoId, bestUrl, ext) { rec, total ->
+            downloadAudioSource(SourceFiles.dir(context), videoId, bestUrl, ext) { rec, total ->
                 val progress = total?.let { ((rec * 100) / it).toInt() / 100f }
                 publish(owner, ImportState.Downloading(title, progress, rec))
             }

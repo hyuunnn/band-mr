@@ -10,9 +10,9 @@ import com.bandmr.app.data.SettingsStore
 import com.bandmr.app.data.Song
 import com.bandmr.app.export.Exporter
 import com.bandmr.app.export.ExportTasks
+import com.bandmr.app.io.SourceFiles
 import com.bandmr.app.separation.ModelManager
 import com.bandmr.app.separation.StemFiles
-import com.bandmr.app.youtube.YouTubeImport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +74,7 @@ class BandMrApp : Application() {
         val referenced = songs.mapNotNullTo(HashSet()) { s ->
             s.uri.takeIf { it.startsWith("file://") }?.toUri()?.path
         }
-        YouTubeImport.sourcesDir(this).listFiles()?.forEach { f ->
+        SourceFiles.dir(this).listFiles()?.forEach { f ->
             if (f.absolutePath !in referenced) f.delete()
         }
     }
