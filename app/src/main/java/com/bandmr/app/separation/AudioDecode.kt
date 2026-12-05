@@ -27,7 +27,6 @@ object AudioDecode {
     fun decodeTo44kStereo(
         context: Context,
         uri: Uri,
-        onProgress: (Float) -> Unit = {},
         checkCancelled: () -> Unit = {},
         sink: (ShortArray, Int) -> Unit,
     ): Long {
@@ -49,7 +48,6 @@ object AudioDecode {
             if (trackIndex < 0 || format == null) error("오디오 트랙을 찾을 수 없습니다")
             extractor.selectTrack(trackIndex)
             val mime = format.getString(MediaFormat.KEY_MIME)!!
-            val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L
 
             // PCM16 출력 요청
             format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
@@ -102,9 +100,6 @@ object AudioDecode {
                         codec.releaseOutputBuffer(outIdx, false)
 
                         outFrames += emitStereo44k(decodeBuf, count, inCh, resampler, out, mix)
-                        if (durationUs > 0 && info.presentationTimeUs > 0) {
-                            onProgress((info.presentationTimeUs.toFloat() / durationUs).coerceIn(0f, 1f))
-                        }
                         sawOutputEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     }
                 }
@@ -124,7 +119,7 @@ object AudioDecode {
         }
     }
 
-    /** 진행률·출력 버퍼 유무와 무관하게 매 디코드 반복 및 마지막 출력 뒤에 취소를 확인한다. */
+    /** 출력 버퍼 유무와 무관하게 매 디코드 반복 및 마지막 출력 뒤에 취소를 확인한다. */
     internal inline fun decodeUntilEos(checkCancelled: () -> Unit, decodeStep: () -> Boolean) {
         do {
             checkCancelled()

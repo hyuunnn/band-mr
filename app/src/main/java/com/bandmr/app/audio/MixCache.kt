@@ -59,7 +59,6 @@ object MixCache {
         songId: Long,
         sourceUri: Uri,
         checkCancelled: () -> Unit = {},
-        onProgress: (Float) -> Unit = {},
     ): File {
         checkCancelled()
         val lock = locks.computeIfAbsent(songId) { Any() }
@@ -71,7 +70,7 @@ object MixCache {
             val part = File(dir, "${final.name}.part")
             try {
                 val frames = WavWriter.create(part, PIPELINE_SAMPLE_RATE).use { writer ->
-                    AudioDecode.decodeTo44kStereo(context, sourceUri, onProgress, checkCancelled) { buf, n ->
+                    AudioDecode.decodeTo44kStereo(context, sourceUri, checkCancelled) { buf, n ->
                         writer.writeShorts(buf, n)
                     }
                 }

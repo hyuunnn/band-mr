@@ -336,7 +336,7 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit) {
                                 buildString {
                                     append(st.title)
                                     val mb = st.receivedBytes / (1024 * 1024)
-                                    // progress와 totalBytes는 항상 동행한다(불명 크기면 둘 다 null)
+                                    // 전체 크기를 모르면 progress가 null이다
                                     if (p != null) {
                                         append(" · ${(p * 100).toInt()}%")
                                     } else if (mb > 0) {

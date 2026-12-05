@@ -35,10 +35,9 @@ class Exporter(private val context: Context) {
         aiOn: Boolean,
         dest: Uri,
         vocalStrength: Float = 1f,
-        onProgress: (Float) -> Unit = {},
     ): Unit = withExportDestination(discard = { discardMixDestination(dest) }) {
         if (aiOn && song.isSeparated) {
-            exportMixFromStems(song, stemGainsPacked, semitones, dest, onProgress)
+            exportMixFromStems(song, stemGainsPacked, semitones, dest)
         } else {
             exportMixFromOriginal(
                 song,
@@ -46,7 +45,6 @@ class Exporter(private val context: Context) {
                 semitones,
                 vocalStrength,
                 dest,
-                onProgress,
             )
         }
     }
@@ -63,7 +61,6 @@ class Exporter(private val context: Context) {
         stemGainsPacked: Long,
         semitones: Int,
         dest: Uri,
-        onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.IO) {
         val shifter = PitchShifter().also { it.semitones = semitones }
         val gains = Stem.gainArrayFromPacked(stemGainsPacked)
@@ -93,7 +90,6 @@ class Exporter(private val context: Context) {
                     shifter.renderTo(mixed, frames, outShort)
                     writer.writeShorts(outShort, frames * 2)
                     pos += frames
-                    onProgress(pos.toFloat() / total)
                 }
             }
         }
@@ -105,18 +101,9 @@ class Exporter(private val context: Context) {
         semitones: Int,
         vocalStrength: Float,
         dest: Uri,
-        onProgress: (Float) -> Unit,
     ) = withContext(Dispatchers.IO) {
         // 재생(SourceWavPlayer)과 같은 소스를 쓴다 — 캐시가 있으면 원본을 다시 디코딩하지 않는다.
-        // 디코딩이 실제로 일어났는지는 콜백으로 관찰한다: 미리 exists()로 판정하면, 다른
-        // 작업(재생 준비 등)이 같은 곡을 만드는 중일 때 곡 단위 락에서 대기하다
-        // 캐시가 생긴 뒤 진입해 onProgress 없이 반환하고, 렌더가 0.4부터 시작해 0 → 40%로 튄다.
-        var sawDecode = false
-        val source = MixCache.prepare(context, song.id, song.uri.toUri()) { p ->
-            sawDecode = true
-            onProgress(p * DECODE_SHARE)
-        }
-        val decodeShare = if (sawDecode) DECODE_SHARE else 0f
+        val source = MixCache.prepare(context, song.id, song.uri.toUri())
 
         val chain = DspChain(PIPELINE_SAMPLE_RATE, 2).also {
             it.muteMask = muteMask
@@ -125,7 +112,7 @@ class Exporter(private val context: Context) {
         val shifter = PitchShifter().also { it.semitones = semitones }
         writeMixTo(dest) { writer ->
             WavReader(source).use { reader ->
-                renderDspChunks(reader, chain, shifter, writer, decodeShare, onProgress)
+                renderDspChunks(reader, chain, shifter, writer)
             }
             chain.drain { buf, cnt -> writer.writeShorts(buf, cnt) }
         }
@@ -146,8 +133,6 @@ class Exporter(private val context: Context) {
         chain: DspChain,
         shifter: PitchShifter,
         writer: WavWriter,
-        decodeShare: Float,
-        onProgress: (Float) -> Unit,
     ) {
         val totalFrames = reader.totalFrames
         val buf = ShortArray(CHUNK * 2)
@@ -161,7 +146,6 @@ class Exporter(private val context: Context) {
             chain.processInPlace(buf, frames * 2)
             writer.writeShorts(buf, frames * 2)
             pos += frames
-            onProgress(decodeShare + (1f - decodeShare) * (pos.toFloat() / totalFrames))
         }
     }
 
@@ -169,7 +153,6 @@ class Exporter(private val context: Context) {
     suspend fun exportStems(
         song: Song,
         treeUri: Uri,
-        onEach: (String) -> Unit = {},
     ): Int = withContext(Dispatchers.IO) {
         val dir = File(song.stemsDir ?: error("분리된 스템이 없습니다"))
         val tree = DocumentFile.fromTreeUri(context, treeUri)
@@ -184,7 +167,6 @@ class Exporter(private val context: Context) {
             discardDestination = {
                 if (!it.delete()) throw IOException("실패한 저장 파일을 삭제하지 못했습니다")
             },
-            onEach = onEach,
         )
     }
 
@@ -197,9 +179,6 @@ class Exporter(private val context: Context) {
     companion object {
         const val WAV_MIME = "audio/x-wav"
         private const val CHUNK = 8192
-
-        /** 캐시를 새로 만들어야 할 때 디코딩이 차지하는 진행률 비중 */
-        private const val DECODE_SHARE = 0.4f
 
         fun safeName(name: String): String =
             name.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(60).ifEmpty { "track" }

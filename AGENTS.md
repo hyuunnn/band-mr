@@ -90,12 +90,12 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - `OrtSession`은 분리마다 열고 닫는다. 세션 캐시는 금지한다.
 - 추론은 `Tier.segmentSamples` 고정 shape, 마지막 청크는 0 패딩. 동적 축은 사용하지 않는다.
 - 취소는 `currentCoroutineContext()[Job]`으로 판정한다. 새 분리는 이전 Job을 join한 뒤 시작한다.
-- 입력 디코딩은 진행률·출력 유무와 무관하게 반복마다 취소를 확인하고, 캐시 승격 전에도 다시 확인한다. `MixCache.prepare`의 취소 확인은 `checkCancelled` 이름 인자로 전달한다(마지막 람다는 진행률 콜백).
+- 입력 디코딩은 출력 유무와 무관하게 반복마다 취소를 확인하고, 캐시 승격 전에도 다시 확인한다. `MixCache.prepare`의 취소 확인은 `checkCancelled`로 전달한다.
 - 마지막 추론 후·결과 반환 전에도 취소를 확인한다. 승격·DB 갱신은 `commitSeparation`의 짧은 `NonCancellable` 구간에서 확정한다. 추론 전체를 감싸지 않는다.
 - `SepBus`는 마지막 시도의 진행·오류만 담고, 완료 여부는 `Song.isSeparated`로 판단한다.
 - 모델 다운로드는 Range 이어받기. `.tmp`는 네트워크 실패 시 보존하고 무결성 실패 시 삭제한다.
 - 같은 유튜브 영상도 키·배속을 따로 설정할 수 있게 매번 새 Song으로 등록한다. 중복 등록은 의도된 기능이며, 버그 수정 명목으로 기존 행 재사용이나 중복 차단으로 바꾸지 않는다.
-- 유튜브 원본 파일은 있으면 재사용하고 없으면 다시 받는다. 같은 영상의 DB 행이 있다는 이유로 다운로드 경로를 건너뛰지 않는다.
+- 유튜브 원본 경로는 `YouTubeImport.sourcesDir`로 통일한다. 원본 파일은 있으면 재사용하고 없으면 다시 받는다. 같은 영상의 DB 행이 있다는 이유로 다운로드 경로를 건너뛰지 않는다.
 - 길이 미상 다운로드도 수신 중 연결 오류는 실패로 처리해 부분 파일을 버린다. 정상 EOF·전량 수신과 수신 완료 후 입력 close 예외를 구분한다.
 - 유튜브 추가 실패·취소 시 이번 신규 행과 캐시만 롤백한다. 기존 곡·설정·캐시는 보존하고, 완성된 다운로드 원본은 재시도용으로 남긴다.
 - 유튜브 작업은 `importMutex`로 정리까지 직렬화하고 작업별 임시 파일을 사용한다. 늦은 상태 콜백은 현재 활성 Job만 허용한다.
@@ -115,4 +115,4 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 기존 모델의 핀 검증은 IO에서 수행하고, 검증 전에는 분리에 공개하지 않는다. 다운로드 완료는 그동안의 수동 모델 선택을 덮지 않는다.
 - 다른 모델의 다운로드 버튼 잠금은 `ModelState.Downloading`도 확인해 설정 화면 재진입 후에도 유지한다.
 - 플레이어는 모델 `Checking`을 미다운로드 오류로 처리하지 않는다. 확인 중에는 재생을 해제하지 않고 분리 버튼을 비활성화하며, 검증 완료를 관찰해 갱신한다.
-- 이전 id `light`·`balanced`·`quality`는 6스템으로 읽는다. `Tier.of(FOUR, BALANCED)`는 Demucs 4스템이다.
+- 이전 id `light`·`balanced`·`quality`는 6스템으로 읽는다. SCNet도 FOUR·BALANCED를 쓰므로 Demucs 4스템은 `family`로 구분한다.

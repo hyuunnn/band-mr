@@ -1,5 +1,6 @@
 package com.bandmr.app.youtube
 
+import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.core.net.toUri
@@ -57,7 +58,6 @@ sealed interface ImportState {
         val title: String,
         val progress: Float?,
         val receivedBytes: Long,
-        val totalBytes: Long?,
     ) : ImportState
 
     /** 곡 DB 등록 + WAV 캐시 준비 */
@@ -88,6 +88,9 @@ object YouTubeImport {
     private val importMutex = Mutex()
 
     private const val SOURCES_DIR = "sources"
+
+    /** 다운로드 원본 위치. 임포트·곡 삭제·시작 정리가 같은 경로를 본다 */
+    fun sourcesDir(context: Context): File = File(context.filesDir, SOURCES_DIR)
 
     /** 라이브러리 목록 과다 스크롤 방지용 표시명 상한 */
     private const val MAX_TITLE_LEN = 120
@@ -194,11 +197,11 @@ object YouTubeImport {
         val ext = info.audioStreams.firstOrNull { it.content == bestUrl }
             ?.format?.suffix ?: "m4a"
 
-        publish(owner, ImportState.Downloading(title, null, 0, null))
+        publish(owner, ImportState.Downloading(title, null, 0))
         val source = withContext(Dispatchers.IO) {
-            downloadAudioSource(File(context.filesDir, SOURCES_DIR), videoId, bestUrl, ext) { rec, total ->
+            downloadAudioSource(sourcesDir(context), videoId, bestUrl, ext) { rec, total ->
                 val progress = total?.let { ((rec * 100) / it).toInt() / 100f }
-                publish(owner, ImportState.Downloading(title, progress, rec, total))
+                publish(owner, ImportState.Downloading(title, progress, rec))
             }
         }
 

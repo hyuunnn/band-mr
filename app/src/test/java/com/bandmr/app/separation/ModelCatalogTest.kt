@@ -34,8 +34,10 @@ class ModelCatalogTest {
             Tier.entries.map { it.family }.toSet(),
         )
         assertFalse(Tier.entries.any { it.id == "light" || it.segmentSamples == 131_072 })
-        assertEquals(Tier.S4_BALANCED, Tier.of(StemLayout.FOUR, Quality.BALANCED))
-        assertEquals(Tier.S6_QUALITY, Tier.of(StemLayout.SIX, Quality.QUALITY))
+        assertEquals(StemLayout.FOUR, Tier.S4_BALANCED.layout)
+        assertEquals(ModelFamily.HTDEMUCS_4, Tier.S4_BALANCED.family)
+        assertEquals(Quality.QUALITY, Tier.S6_QUALITY.quality)
+        assertEquals(ModelFamily.HTDEMUCS_6, Tier.S6_QUALITY.family)
         assertEquals(Tier.S4_SCNET_XL, Tier.entries.single { it.family == ModelFamily.SCNET_XL })
         assertEquals(Tier.S4_SCNET_XL_IHF, Tier.entries.single { it.family == ModelFamily.SCNET_XL_IHF })
     }
@@ -49,9 +51,10 @@ class ModelCatalogTest {
         )
         assertEquals(
             listOf(Stem.DRUMS, Stem.BASS, Stem.OTHER, Stem.VOCAL),
-            StemLayout.FOUR.stems,
+            StemLayout.FOUR.stemOrder.map { Stem.fromFileName(it) },
         )
-        assertTrue(StemLayout.SIX.stems.containsAll(listOf(Stem.GUITAR, Stem.PIANO)))
+        assertTrue(StemLayout.entries.all { layout -> layout.stemOrder.all { Stem.fromFileName(it) != null } })
+        assertTrue(StemLayout.SIX.stemOrder.mapNotNull { Stem.fromFileName(it) }.containsAll(listOf(Stem.GUITAR, Stem.PIANO)))
         assertEquals(StemLayout.FOUR.stemOrder, Tier.S4_BALANCED.stemOrder)
         assertEquals(StemLayout.SIX.stemOrder, Tier.S6_QUALITY.stemOrder)
     }
