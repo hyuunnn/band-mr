@@ -13,6 +13,7 @@ import java.io.File
 object StemFiles {
 
     private const val DIR = "stems"
+    private val SIX_ONLY_STEMS = StemLayout.SIX.stemOrder.filterNot { it in StemLayout.FOUR.stemOrder }
 
     /** 스템 루트 */
     fun dir(context: Context): File = File(context.filesDir, DIR)
@@ -27,8 +28,6 @@ object StemFiles {
      * 등록되지 않은 이전 모델 ID로 분리된 디렉터리의 스템 구성을 실제 파일로 판별한다.
      * 6스템 전용 파일(guitar·piano)이 하나라도 있으면 [StemLayout.SIX], 아니면 [StemLayout.FOUR].
      */
-    fun detectLayout(stemsDir: File): StemLayout {
-        val sixOnly = StemLayout.SIX.stemOrder.filterNot { it in StemLayout.FOUR.stemOrder }
-        return if (sixOnly.any { File(stemsDir, "$it.wav").isFile }) StemLayout.SIX else StemLayout.FOUR
-    }
+    fun detectLayout(stemsDir: File): StemLayout =
+        if (SIX_ONLY_STEMS.any { File(stemsDir, "$it.wav").isFile }) StemLayout.SIX else StemLayout.FOUR
 }

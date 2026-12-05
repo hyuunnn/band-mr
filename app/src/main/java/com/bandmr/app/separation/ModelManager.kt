@@ -35,8 +35,13 @@ class ModelManager internal constructor(
     private val cacheDir: File,
     scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val onLegacyTierMigrated: suspend (oldId: String, newId: String) -> Unit = { _, _ -> },
 ) {
-    constructor(context: Context, scope: CoroutineScope) : this(context.filesDir, context.cacheDir, scope)
+    constructor(
+        context: Context,
+        scope: CoroutineScope,
+        onLegacyTierMigrated: suspend (oldId: String, newId: String) -> Unit = { _, _ -> },
+    ) : this(context.filesDir, context.cacheDir, scope, onLegacyTierMigrated = onLegacyTierMigrated)
 
     private val _states = MutableStateFlow(Tier.entries.associateWith<Tier, ModelState> { ModelState.Checking })
     val states: StateFlow<Map<Tier, ModelState>> = _states
@@ -191,12 +196,23 @@ class ModelManager internal constructor(
      * 카탈로그에서 빠졌거나 ID가 바뀐 구 모델 디렉터리·임시 파일을 정리한다.
      * 구 디렉터리의 SHA 마커가 현재 [Tier] 핀과 같고 대상이 비어 있으면 파일을 새 경로로 옮겨 재사용한다.
      */
-    private fun cleanupLegacyModels() {
+    private suspend fun cleanupLegacyModels() {
         val currentIds = Tier.entries.map { it.id }.toSet()
         File(filesDir, "models").listFiles().orEmpty().forEach { entry ->
             if (entry.name in currentIds) return@forEach
-            if (entry.isDirectory) migrateVerifiedLegacyModel(entry)
-            runCatching { entry.deleteRecursively() }
+            when (val result = if (entry.isDirectory) migrateVerifiedLegacyModel(entry) else LegacyMigration.Delete) {
+                LegacyMigration.KeepForRetry -> Unit
+                LegacyMigration.Delete -> runCatching { entry.deleteRecursively() }
+                is LegacyMigration.Migrated -> {
+                    runCatching { entry.deleteRecursively() }
+                    try {
+                        onLegacyTierMigrated(entry.name, result.target.id)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                    }
+                }
+            }
         }
         cacheDir.listFiles().orEmpty().forEach { file ->
             if (!file.isFile) return@forEach
@@ -207,18 +223,29 @@ class ModelManager internal constructor(
         }
     }
 
-    private fun migrateVerifiedLegacyModel(oldDir: File) {
+    private fun migrateVerifiedLegacyModel(oldDir: File): LegacyMigration {
         val oldMarker = File(oldDir, SHA_MARKER)
         val pin = runCatching { if (oldMarker.isFile) oldMarker.readText().trim() else null }.getOrNull()
-        if (pin.isNullOrEmpty()) return
-        val target = Tier.entries.firstOrNull { it.sha256.equals(pin, ignoreCase = true) } ?: return
+        if (pin.isNullOrEmpty()) return LegacyMigration.Delete
+        val target = Tier.entries.firstOrNull { it.sha256.equals(pin, ignoreCase = true) }
+            ?: return LegacyMigration.Delete
         val oldModel = File(oldDir, target.fileName)
         val dest = modelFile(target)
-        if (!oldModel.isFile || dest.exists()) return
-        runCatching {
+        if (!oldModel.isFile || oldModel.length() <= 0L || dest.exists()) return LegacyMigration.Delete
+        return runCatching {
             FilePromote.file(oldModel, dest)
             shaMarker(target).writeText(target.sha256)
+            LegacyMigration.Migrated(target)
+        }.getOrElse {
+            // 파일은 새 경로로 옮겨졌고 마커 쓰기만 실패했다면 이후 핀 검증이 복구한다.
+            if (dest.exists()) LegacyMigration.Migrated(target) else LegacyMigration.KeepForRetry
         }
+    }
+
+    private sealed interface LegacyMigration {
+        data object Delete : LegacyMigration
+        data class Migrated(val target: Tier) : LegacyMigration
+        data object KeepForRetry : LegacyMigration
     }
 
     private fun setState(tier: Tier, state: ModelState) {

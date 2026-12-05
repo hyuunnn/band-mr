@@ -110,7 +110,11 @@ object Locator {
 
     fun librarySongs(): List<Song> = librarySongState.value
     val settings: SettingsStore by lazy { SettingsStore(appContext) }
-    val modelManager: ModelManager by lazy { ModelManager(appContext, appScope) }
+    val modelManager: ModelManager by lazy {
+        ModelManager(appContext, appScope) { oldId, newId ->
+            settings.migrateModelTier(oldId, newId)
+        }
+    }
     val playerController: PlayerController by lazy { PlayerController(appContext) }
     val exporter: Exporter by lazy { Exporter(appContext) }
     val exportTasks by lazy { ExportTasks(appScope) }

@@ -61,6 +61,13 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
         }
     }
 
+    /** 구 모델 파일이 새 ID 경로로 옮겨졌을 때, 저장된 선택이 그 구 ID였다면 새 ID로 맞춘다. */
+    suspend fun migrateModelTier(oldId: String, newId: String) {
+        dataStore.edit {
+            if (it[tierKey] == oldId) it[tierKey] = newId
+        }
+    }
+
     suspend fun setVocalStrength(value: Float) {
         dataStore.edit { it[vocalStrengthKey] = value.coerceIn(0f, 1f) }
     }

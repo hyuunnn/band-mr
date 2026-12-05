@@ -62,6 +62,18 @@ class SettingsStoreTest {
         assertEquals("new-download", settings.modelTier.first())
     }
 
+    @Test
+    fun `구 모델이 새 ID로 이전되면 선택값이 일치할 때만 새 ID로 바꾼다`() = runTest {
+        val settings = settings()
+        settings.setModelTier("old-4s")
+        settings.migrateModelTier("old-4s", "demucs-4s")
+        assertEquals("demucs-4s", settings.modelTier.first())
+
+        settings.setModelTier("scnet-roformer")
+        settings.migrateModelTier("old-4s", "demucs-4s")
+        assertEquals("scnet-roformer", settings.modelTier.first())
+    }
+
     private fun TestScope.settings() = SettingsStore(
         PreferenceDataStoreFactory.create(scope = backgroundScope) {
             File(tmp.newFolder(), "settings.preferences_pb")

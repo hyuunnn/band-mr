@@ -241,11 +241,12 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
         key1 = s.separatedTier,
         key2 = s.stemsDir,
     ) {
-        value = if (separated && separatedTier == null) {
+        value = null
+        if (separated && separatedTier == null) {
             val dir = s.stemsDir?.let(::File)
-            if (dir != null) withContext(Dispatchers.IO) { StemFiles.detectLayout(dir) } else null
-        } else {
-            null
+            if (dir != null) {
+                value = withContext(Dispatchers.IO) { StemFiles.detectLayout(dir) }
+            }
         }
     }
     val separatedLayout = separatedTier?.layout ?: legacyLayout

@@ -137,7 +137,10 @@ class ModelManagerTest {
         val activeTmp = File(cache, "model_${Tier.DEMUCS_6.id}.tmp").apply { writeText("partial-active") }
         val unrelatedTmp = File(cache, "other.tmp").apply { writeText("keep") }
 
-        val manager = ModelManager(files, cache, backgroundScope, StandardTestDispatcher(testScheduler))
+        val migrated = mutableListOf<Pair<String, String>>()
+        val manager = ModelManager(files, cache, backgroundScope, StandardTestDispatcher(testScheduler)) { oldId, newId ->
+            migrated += oldId to newId
+        }
         assertTrue(legacy4sDir.exists())
         assertTrue(retiredDir.exists())
 
@@ -148,6 +151,7 @@ class ModelManagerTest {
         assertFalse(retiredTmp.exists())
         assertTrue(activeTmp.exists())
         assertTrue(unrelatedTmp.exists())
+        assertEquals(listOf("old-4s" to Tier.DEMUCS_4.id), migrated)
 
         assertTrue(manager.isDownloaded(Tier.DEMUCS_4))
         assertEquals(ModelState.Ready, manager.states.value[Tier.DEMUCS_4])
@@ -174,5 +178,28 @@ class ModelManagerTest {
         assertFalse(legacyDir.exists())
         assertTrue(manager.isDownloaded(Tier.DEMUCS_6))
         assertEquals("new-copy", manager.modelFile(Tier.DEMUCS_6).readText())
+    }
+
+    @Test
+    fun `구 모델 파일 이전에 실패하면 구 디렉터리를 지우지 않고 남긴다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+
+        val legacyDir = File(files, "models/old-4s").apply { mkdirs() }
+        val legacyModel = File(legacyDir, Tier.DEMUCS_4.fileName).apply { writeText("keep-me") }
+        File(legacyDir, ModelManager.SHA_MARKER).writeText(Tier.DEMUCS_4.sha256)
+        // 새 모델 ID 경로를 일반 파일로 막아 FilePromote 실패를 유도한다.
+        File(files, "models/${Tier.DEMUCS_4.id}").writeText("blocking-file")
+
+        val migrated = mutableListOf<Pair<String, String>>()
+        val manager = ModelManager(files, cache, backgroundScope, StandardTestDispatcher(testScheduler)) { oldId, newId ->
+            migrated += oldId to newId
+        }
+        runCurrent()
+
+        assertTrue(legacyDir.exists())
+        assertEquals("keep-me", legacyModel.readText())
+        assertTrue(migrated.isEmpty())
+        assertFalse(manager.isDownloaded(Tier.DEMUCS_4))
     }
 }
