@@ -47,6 +47,27 @@ class SourceWavPlayerTest {
     }
 
     @Test
+    fun `피치 시프트 중에 마지막 뮤트를 꺼도 앞서 읽은 미래 오디오가 섞이지 않는다`() {
+        // 앞 10,000프레임은 무음, 선읽기(+16,384) 구간의 뒤쪽만 큰 신호로 채운다.
+        val frames = 30_000
+        val samples = ShortArray(frames * 2) { i ->
+            val f = i / 2
+            if (f < 10_000) 0 else if (f % 2 == 0) 20_000 else -20_000
+        }
+        val player = SourceWavPlayer(source(samples))
+        try {
+            player.semitones = 3
+            player.muteMask = Stem.DRUMS.bit
+            render(player, 0) // 피치 시프터에 +16,384프레임 구간의 큰 신호가 들어간다
+            player.muteMask = 0
+            val out = render(player, 2048) // 현재 위치(2048..4095)는 무음 구간이다
+            assertTrue("미래 오디오가 피치 버퍼에서 새어 나왔다", out.all { it == 0.toShort() })
+        } finally {
+            player.release()
+        }
+    }
+
+    @Test
     fun `제거 체인의 지연을 앞서 읽어 출력이 재생 위치와 맞는다`() {
         // 좌우 역위상은 보컬 마스크가 건드리지 않는다 → 출력이 원본과 같은 위치에 그대로 나와야 한다
         val frames = 60_000

@@ -104,24 +104,24 @@ class DemucsSeparator {
         require(stemIndex.isNotEmpty()) { "모델 출력에 유효한 스템이 없습니다" }
 
         val writers = LinkedHashMap<Stem, WavWriter>()
-        Stem.entries.forEach { stem ->
-            if (stem !in stemIndex) return@forEach
-            writers[stem] = WavWriter.create(File(outDir, "${stem.fileName}.wav"), sr)
-        }
-
-        // 이전 구간 꼬리(fade 샘플) 보관용: [stem][L/R][fade]
-        val carry = FloatArray(nStems * 2 * fade)
-        val inPlanar = FloatArray(2 * seg)
-        val outArr = FloatArray(nStems * 2 * seg)
-        val readShorts = ShortArray(seg * 2)
-        val tmpL = FloatArray(seg)
-        val tmpR = FloatArray(seg)
-        val shortBuf = ShortArray(seg * 2)
-        var chunkIdx = 0
-        val inputName = session.inputNames.iterator().next()
-
         var completed = false
         try {
+            Stem.entries.forEach { stem ->
+                if (stem !in stemIndex) return@forEach
+                writers[stem] = WavWriter.create(File(outDir, "${stem.fileName}.wav"), sr)
+            }
+
+            // 이전 구간 꼬리(fade 샘플) 보관용: [stem][L/R][fade]
+            val carry = FloatArray(nStems * 2 * fade)
+            val inPlanar = FloatArray(2 * seg)
+            val outArr = FloatArray(nStems * 2 * seg)
+            val readShorts = ShortArray(seg * 2)
+            val tmpL = FloatArray(seg)
+            val tmpR = FloatArray(seg)
+            val shortBuf = ShortArray(seg * 2)
+            var chunkIdx = 0
+            val inputName = session.inputNames.iterator().next()
+
             WavReader(inputWav).use { reader ->
                 require(reader.sampleRate == sr && reader.channels == 2) {
                     "분리 입력은 ${sr}Hz 스테레오 WAV여야 합니다 (got ${reader.sampleRate}Hz/${reader.channels}ch)"

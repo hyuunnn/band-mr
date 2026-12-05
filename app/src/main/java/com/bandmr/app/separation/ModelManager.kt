@@ -194,7 +194,8 @@ class ModelManager internal constructor(
 
     /**
      * 카탈로그에서 빠졌거나 ID가 바뀐 구 모델 디렉터리·임시 파일을 정리한다.
-     * 구 디렉터리의 SHA 마커가 현재 [Tier] 핀과 같고 대상이 비어 있으면 파일을 새 경로로 옮겨 재사용한다.
+     * 구 디렉터리의 SHA 마커가 현재 [Tier] 핀과 같으면 파일을 새 경로로 옮기거나(유효한 파일이 이미 있으면 유지)
+     * 구 선택값을 새 ID로 이어 준다.
      */
     private suspend fun cleanupLegacyModels() {
         val currentIds = Tier.entries.map { it.id }.toSet()
@@ -231,7 +232,12 @@ class ModelManager internal constructor(
             ?: return LegacyMigration.Delete
         val oldModel = File(oldDir, target.fileName)
         val dest = modelFile(target)
-        if (!oldModel.isFile || oldModel.length() <= 0L || dest.exists()) return LegacyMigration.Delete
+        if (dest.exists()) {
+            val destValid = runCatching { retainPinnedModel(dest, target.sha256, shaMarker(target)) }
+                .getOrElse { return LegacyMigration.KeepForRetry }
+            if (destValid) return LegacyMigration.Migrated(target)
+        }
+        if (!oldModel.isFile || oldModel.length() <= 0L) return LegacyMigration.Delete
         return runCatching {
             FilePromote.file(oldModel, dest)
             shaMarker(target).writeText(target.sha256)

@@ -40,6 +40,8 @@ class BandMrApp : Application() {
     private fun cleanUpStaleFiles() {
         Locator.appScope.launch(Dispatchers.IO) {
             try {
+                // 구 모델 정리·이전을 설정/AI 화면 진입 여부와 무관하게 시작 IO에서 기동한다.
+                Locator.modelManager
                 val songs = Locator.songDao.getAllOnce()
                 cleanUpOrphans(songs.mapTo(HashSet()) { it.id })
                 cleanUpSourceFiles(songs)

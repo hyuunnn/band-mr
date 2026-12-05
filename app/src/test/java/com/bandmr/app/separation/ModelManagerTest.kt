@@ -172,12 +172,65 @@ class ModelManagerTest {
         File(legacyDir, Tier.DEMUCS_6.fileName).writeText("old-copy")
         File(legacyDir, ModelManager.SHA_MARKER).writeText(Tier.DEMUCS_6.sha256)
 
-        val manager = ModelManager(files, cache, backgroundScope, StandardTestDispatcher(testScheduler))
+        val migrated = mutableListOf<Pair<String, String>>()
+        val manager = ModelManager(files, cache, backgroundScope, StandardTestDispatcher(testScheduler)) { oldId, newId ->
+            migrated += oldId to newId
+        }
         runCurrent()
 
         assertFalse(legacyDir.exists())
         assertTrue(manager.isDownloaded(Tier.DEMUCS_6))
         assertEquals("new-copy", manager.modelFile(Tier.DEMUCS_6).readText())
+        assertEquals(listOf("old-6s" to Tier.DEMUCS_6.id), migrated)
+    }
+
+    @Test
+    fun `새 경로의 기존 파일이 손상되어 있으면 정상 구 모델로 교체해 살린다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+
+        val currentDir = File(files, "models/${Tier.DEMUCS_4.id}").apply { mkdirs() }
+        File(currentDir, Tier.DEMUCS_4.fileName).writeText("corrupt-dest")
+
+        val legacyDir = File(files, "models/old-4s").apply { mkdirs() }
+        File(legacyDir, Tier.DEMUCS_4.fileName).writeText("valid-legacy")
+        File(legacyDir, ModelManager.SHA_MARKER).writeText(Tier.DEMUCS_4.sha256)
+
+        val migrated = mutableListOf<Pair<String, String>>()
+        val manager = ModelManager(files, cache, backgroundScope, StandardTestDispatcher(testScheduler)) { oldId, newId ->
+            migrated += oldId to newId
+        }
+        runCurrent()
+
+        assertFalse(legacyDir.exists())
+        assertTrue(manager.isDownloaded(Tier.DEMUCS_4))
+        assertEquals("valid-legacy", manager.modelFile(Tier.DEMUCS_4).readText())
+        assertEquals(listOf("old-4s" to Tier.DEMUCS_4.id), migrated)
+    }
+
+    @Test
+    fun `새 경로 검증 중 I-O 오류가 나면 구 디렉터리를 지우지 않고 남긴다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+
+        // 대상 모델 파일 경로가 비어 있지 않은 디렉터리라 retainPinnedModel 읽기가 실패하는 상황
+        val blockingDestDir = File(files, "models/${Tier.DEMUCS_4.id}/${Tier.DEMUCS_4.fileName}").apply { mkdirs() }
+        File(blockingDestDir, "child").writeText("occupied")
+
+        val legacyDir = File(files, "models/old-4s").apply { mkdirs() }
+        val legacyModel = File(legacyDir, Tier.DEMUCS_4.fileName).apply { writeText("keep-me") }
+        File(legacyDir, ModelManager.SHA_MARKER).writeText(Tier.DEMUCS_4.sha256)
+
+        val migrated = mutableListOf<Pair<String, String>>()
+        val manager = ModelManager(files, cache, backgroundScope, StandardTestDispatcher(testScheduler)) { oldId, newId ->
+            migrated += oldId to newId
+        }
+        runCurrent()
+
+        assertTrue(legacyDir.exists())
+        assertEquals("keep-me", legacyModel.readText())
+        assertTrue(migrated.isEmpty())
+        assertFalse(manager.isDownloaded(Tier.DEMUCS_4))
     }
 
     @Test

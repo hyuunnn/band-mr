@@ -74,7 +74,7 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
     // 입력 프레임 버퍼 (interleaved). 스트림 앞에 n-hop개의 0이 있는 것으로 시작해
     // 첫 샘플부터 창 4개가 온전히 겹친다
     private val pending = FloatArray(n * chCount)
-    private var pendingLen = 0
+    private var pendingLen = (n - hop) * chCount
     /** 지금까지 분석한 프레임 수 */
     private var frames = 0
 
@@ -121,10 +121,6 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
      */
     @Volatile
     var vocalStrength: Float = 1f
-
-    init {
-        reset()
-    }
 
     /**
      * interleaved float 입력을 받아 처리 후 내부 FIFO에 적산한다.

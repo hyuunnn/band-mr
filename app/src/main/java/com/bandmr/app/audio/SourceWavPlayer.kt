@@ -64,7 +64,10 @@ class SourceWavPlayer(
     override fun renderChunk(posFrames: Long, request: Int): Int {
         val c = chain
         if (c.latencyFrames == 0) {
-            primed = null
+            if (primed != null) {
+                primed = null
+                resetPitch()
+            }
             val got = try {
                 reader.read(posFrames, srcShort, request)
             } catch (_: Exception) {
@@ -87,9 +90,8 @@ class SourceWavPlayer(
         }
     }
 
-    /** 시크마다 호출된다(스크럽 시 초당 10회) — 재할당 없이 제자리 리셋 */
+    /** 시크마다 호출된다(스크럽 시 초당 10회) — primed만 비워 다음 렌더가 제자리 리셋·프리롤하게 한다 */
     override fun resetProcessors() {
-        chain.reset()
         primed = null
     }
 
@@ -144,6 +146,6 @@ class SourceWavPlayer(
         }
 
     private fun rebuildChain() {
-        synchronized(stateLock) { chain = newChain() }
+        chain = newChain()
     }
 }
