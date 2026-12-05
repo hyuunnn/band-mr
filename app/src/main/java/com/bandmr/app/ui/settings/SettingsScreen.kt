@@ -105,8 +105,10 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                             val selectionVersion = Locator.settings.modelSelectionVersion
                             // 화면을 벗어나도 다운로드가 중단되지 않도록 앱 스코프에서 실행
                             Locator.appScope.launch {
-                                runCatching { Locator.modelManager.download(tier) }
-                                    .onSuccess { Locator.settings.selectDownloadedModel(tier.id, selectionVersion) }
+                                runCatching {
+                                    Locator.modelManager.download(tier)
+                                    Locator.settings.selectDownloadedModel(tier.id, selectionVersion)
+                                }
                                 busyTier = null
                             }
                         },
