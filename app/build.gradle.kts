@@ -70,6 +70,7 @@ android {
 /** 앱 라이선스 화면이 읽는 고지 원문. 저장소 루트 문서를 그대로 복사해 내용이 갈라지지 않게 한다 */
 abstract class CopyLicenseNotices : DefaultTask() {
     @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val sources: ConfigurableFileCollection
 
     @get:OutputDirectory
@@ -84,13 +85,12 @@ abstract class CopyLicenseNotices : DefaultTask() {
     }
 }
 
-val copyLicenseNotices = tasks.register<CopyLicenseNotices>("copyLicenseNotices") {
-    sources.from(rootProject.file("THIRD_PARTY_NOTICES.md"), rootProject.file("LICENSE"))
-}
-
 androidComponents {
     onVariants { variant ->
-        variant.sources.assets?.addGeneratedSourceDirectory(copyLicenseNotices, CopyLicenseNotices::outputDir)
+        val copy = tasks.register<CopyLicenseNotices>("copy${variant.name.replaceFirstChar { it.uppercase() }}LicenseNotices") {
+            sources.from(rootProject.file("THIRD_PARTY_NOTICES.md"), rootProject.file("LICENSE"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(copy, CopyLicenseNotices::outputDir)
     }
 }
 

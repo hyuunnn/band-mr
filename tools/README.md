@@ -20,7 +20,7 @@ python export_scnet_roformer_onnx.py ./exported
 - fp32·opset 18·고정 shape·`do_constant_folding=False`를 사용한다. int8/fp16 변환은 사용하지 않는다.
 - Demucs는 균형형 262144·품질 344064 샘플, SCNet XL/XL IHF·SCNet-Roformer는 262144 샘플이다.
 - 복소 STFT/FFT는 실수 연산으로 변환한다. Demucs는 `.models[0]`·`use_train_segment=False`·수동 attention, SCNet은 normalized 사각창·직교 DFT·LSTM을 쓴다.
-- SCNet의 학습 청크(485100)는 온디바이스에 쓰지 않는다(메모리 제한).
+- SCNet XL/XL IHF의 학습 청크(485100)와 SCNet-Roformer의 학습 청크(352800)는 온디바이스에 쓰지 않는다(메모리 제한, 앱 청크 규격 통일).
 - SCNet-Roformer는 Hann(N+1) 창·`center=False`·나이퀴스트 제외 STFT를 conv1d DFT로, 복소 마스크·irfft·fold를 실수 곱·DFT 행렬곱·블록 중첩합으로 바꾼다. 출력 순서(vocals, bass, drums, other)는 그래프 끝에서 drums, bass, other, vocals로 바꾼다.
 - 수치 비교는 무음 패딩을 제외한 활성 구간으로 한다.
 

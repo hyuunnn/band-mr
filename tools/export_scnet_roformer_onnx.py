@@ -243,7 +243,7 @@ with th.no_grad():
     fr = frame_count(model, x_ref.shape[-1])
     spec = model.stft(x_ref, fr)
     s_re, s_im = stft_pair(model, x_ref, fr)
-    stft_rel = rel_err(spec.real, s_re)
+    stft_rel = max(rel_err(spec.real, s_re), rel_err(spec.imag, s_im))
     m = th.randn(1, 4, 2, *spec.shape[-2:], dtype=th.complex64)
     y_ref = model.istft(spec.unsqueeze(1) * m, x_ref.shape[-1])
     p = spec.unsqueeze(1) * m

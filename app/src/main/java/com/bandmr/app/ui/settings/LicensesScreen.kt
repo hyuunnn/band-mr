@@ -29,11 +29,15 @@ fun LicensesScreen() {
     var blocks by remember { mutableStateOf<List<NoticeBlock>?>(null) }
     LaunchedEffect(Unit) {
         blocks = withContext(Dispatchers.IO) {
-            val notices = assets.open(NOTICES_ASSET).bufferedReader().use { it.readText() }
-            val license = assets.open(LICENSE_ASSET).bufferedReader().use { it.readText() }
-            parseNoticeMarkdown(notices) +
-                NoticeBlock.Heading("밴드 MR 라이선스 (GPL-3.0 전문)") +
-                splitPlainText(license)
+            runCatching {
+                val notices = assets.open(NOTICES_ASSET).bufferedReader().use { it.readText() }
+                val license = assets.open(LICENSE_ASSET).bufferedReader().use { it.readText() }
+                parseNoticeMarkdown(notices) +
+                    NoticeBlock.Heading("밴드 MR 라이선스 (GPL-3.0 전문)") +
+                    splitPlainText(license)
+            }.getOrElse {
+                listOf(NoticeBlock.Paragraph("고지를 불러오지 못했어요. 저장소의 THIRD_PARTY_NOTICES.md에서 확인할 수 있어요."))
+            }
         }
     }
 
