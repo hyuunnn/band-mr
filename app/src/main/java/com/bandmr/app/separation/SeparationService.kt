@@ -126,7 +126,11 @@ class SeparationService : Service() {
                 // 취소를 확인한 뒤 파일·DB를 함께 확정한다. DB 갱신을 IO 밖에 두면 복귀 시
                 // 취소가 전달되어 파일만 새 결과로 바뀔 수 있다.
                 commitSeparation(
-                    promote = { StemFiles.songDir(this@SeparationService, songId).also { FilePromote.directory(partDir, it) } },
+                    promote = {
+                        val dest = StemFiles.songDir(this@SeparationService, songId)
+                        FilePromote.directory(partDir, dest)
+                        dest
+                    },
                     record = { dir -> dao.updateSeparation(songId, tier.id, dir.absolutePath) },
                 )
             }

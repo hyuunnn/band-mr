@@ -18,7 +18,7 @@ import com.bandmr.app.ui.theme.LocalAppDesign
 
 @Composable
 fun PlayerHeading(songId: Long, title: String, subtitle: String) {
-    when (val design = LocalAppDesign.current) {
+    when (LocalAppDesign.current) {
         AppDesign.MONO -> Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("NOW IN SESSION", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -37,8 +37,8 @@ fun PlayerHeading(songId: Long, title: String, subtitle: String) {
                 }
             }
         }
-        AppDesign.BLUE, AppDesign.ALBUM -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            TrackArtwork(seed = songId, size = if (design == AppDesign.ALBUM) 148.dp else 144.dp)
+        AppDesign.BLUE -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            TrackArtwork(seed = songId, size = 144.dp)
             Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -59,6 +59,11 @@ fun PlayerHeading(songId: Long, title: String, subtitle: String) {
                 Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+        AppDesign.ALBUM -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            TrackArtwork(seed = songId, size = 148.dp)
+            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         AppDesign.CONSOLE -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("CH·%02d".format(songId), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
