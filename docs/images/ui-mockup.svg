@@ -218,7 +218,7 @@
     <text x="180" y="459" font-size="14" fill="#1B1B1B" text-anchor="middle">모델 다운로드</text>
 
     <text x="22" y="510" font-size="16" font-weight="650" fill="#1B1B1B">Demucs 6스템</text>
-    <text x="22" y="532" font-size="12" fill="#64645F">4개 파트에 기타와 피아노를 더 세밀하게</text>
+    <text x="22" y="532" font-size="12" fill="#64645F">기타 · 피아노 추가, 나머지 품질은 4스템보다 조금 낮아요</text>
     <line x1="22" y1="550" x2="338" y2="550" stroke="#D9D9D2"/>
     <circle cx="34" cy="578" r="8" fill="none" stroke="#85857D" stroke-width="1.6"/>
     <text x="52" y="574" font-size="15" font-weight="650" fill="#1B1B1B">균형형</text>
