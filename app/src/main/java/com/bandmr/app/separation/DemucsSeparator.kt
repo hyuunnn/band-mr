@@ -62,13 +62,13 @@ class DemucsSeparator {
         config.stemOrder.forEachIndexed { idx, name ->
             Stem.fromFileName(name)?.let { stemIndex[it] = idx }
         }
+        require(stemIndex.isNotEmpty()) { "모델 출력에 유효한 스템이 없습니다" }
 
         val writers = LinkedHashMap<Stem, WavWriter>()
         Stem.entries.forEach { stem ->
             if (stem !in stemIndex) return@forEach
             writers[stem] = WavWriter.create(File(outDir, "${stem.fileName}.wav"), sr)
         }
-        require(writers.isNotEmpty()) { "모델 출력에 유효한 스템이 없습니다" }
 
         // 이전 구간 꼬리(fade 샘플) 보관용: [stem][L/R][fade]
         val carry = FloatArray(nStems * 2 * fade)

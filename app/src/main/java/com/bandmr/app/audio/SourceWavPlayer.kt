@@ -17,7 +17,7 @@ class SourceWavPlayer(
 ) : AudioTrackEngine(threadName = "SourceMix", onEndedCallback = onEndedCallback) {
 
     private val reader: WavReader = WavReader(file)
-    val channels: Int = reader.channels
+    private val channels: Int = reader.channels
 
     override val sampleRate: Int = reader.sampleRate
 

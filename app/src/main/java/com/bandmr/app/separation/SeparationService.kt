@@ -29,7 +29,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 class SeparationService : Service() {
 
@@ -127,7 +126,7 @@ class SeparationService : Service() {
                 // 취소를 확인한 뒤 파일·DB를 함께 확정한다. DB 갱신을 IO 밖에 두면 복귀 시
                 // 취소가 전달되어 파일만 새 결과로 바뀔 수 있다.
                 commitSeparation(
-                    promote = { promoteStems(partDir, StemFiles.songDir(this@SeparationService, songId)) },
+                    promote = { StemFiles.songDir(this@SeparationService, songId).also { FilePromote.directory(partDir, it) } },
                     record = { dir -> dao.updateSeparation(songId, tier.id, dir.absolutePath) },
                 )
             }
@@ -145,12 +144,6 @@ class SeparationService : Service() {
             // 뒤에 새 작업이 예약됐으면(job이 교체됨) 서비스를 멈추지 않는다 — 새 분리를 죽이지 않도록
             if (job === self) stopSelf(lastStartId)
         }
-    }
-
-    /** 완성된 임시 스템 디렉터리를 정식 위치로 교체 */
-    private fun promoteStems(part: File, dest: File): File {
-        FilePromote.directory(part, dest)
-        return dest
     }
 
     private fun setState(s: SepState) {

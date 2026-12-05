@@ -62,7 +62,7 @@ sealed interface ImportState {
 
     /** 곡 DB 등록 + WAV 캐시 준비 */
     data class PreparingCache(val title: String) : ImportState
-    data class Done(val songId: Long, val title: String) : ImportState
+    data object Done : ImportState
     data class Failed(val message: String) : ImportState
 }
 
@@ -151,7 +151,7 @@ object YouTubeImport {
         val context = Locator.context
 
         publish(owner, ImportState.Resolving)
-        val song = importYouTubeSong(
+        importYouTubeSong(
             dao = Locator.songDao,
             downloadSong = { downloadSong(videoId, owner) },
             prepareCache = { song ->
@@ -166,7 +166,7 @@ object YouTubeImport {
             },
             rollback = { deleteSong(it, keepSource = true) },
         )
-        publish(owner, ImportState.Done(song.id, song.title))
+        publish(owner, ImportState.Done)
     }
 
     private suspend fun downloadSong(videoId: String, owner: Job): Song {

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -80,7 +81,7 @@ class ModelManager internal constructor(
             val tmp = File(cacheDir, "model_${tier.id}.tmp")
             try {
                 // 이어받기 준비: 기존 부분 파일의 프리픽스 해시 선계산
-                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                val digest = MessageDigest.getInstance("SHA-256")
                 var offset = if (tmp.exists()) tmp.length() else 0L
                 if (offset > 0L) {
                     tmp.inputStream().use { input ->
@@ -124,7 +125,7 @@ class ModelManager internal constructor(
 
                     conn.inputStream.use { input ->
                         val output = if (resuming) {
-                            java.io.FileOutputStream(tmp, true)
+                            FileOutputStream(tmp, true)
                         } else {
                             tmp.outputStream()
                         }
