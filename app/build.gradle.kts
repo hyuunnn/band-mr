@@ -67,6 +67,33 @@ android {
     }
 }
 
+/** 앱 라이선스 화면이 읽는 고지 원문. 저장소 루트 문서를 그대로 복사해 내용이 갈라지지 않게 한다 */
+abstract class CopyLicenseNotices : DefaultTask() {
+    @get:InputFiles
+    abstract val sources: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val dir = outputDir.get().asFile
+        dir.deleteRecursively()
+        dir.mkdirs()
+        sources.files.forEach { it.copyTo(File(dir, it.name)) }
+    }
+}
+
+val copyLicenseNotices = tasks.register<CopyLicenseNotices>("copyLicenseNotices") {
+    sources.from(rootProject.file("THIRD_PARTY_NOTICES.md"), rootProject.file("LICENSE"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(copyLicenseNotices, CopyLicenseNotices::outputDir)
+    }
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.08.00")
     implementation(composeBom)

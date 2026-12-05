@@ -63,7 +63,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(onOpenLicenses: () -> Unit) {
     val scope = rememberCoroutineScope()
     val currentTier by Locator.settings.modelTier.collectAsState(initial = Tier.S6_BALANCED.id)
     val modelStates by Locator.modelManager.states.collectAsState()
@@ -125,6 +125,13 @@ fun SettingsScreen() {
         }
 
         StorageSection()
+
+        SectionHeading("오픈소스 라이선스", "앱과 분리 모델에 쓰인 오픈소스와 이용 조건을 확인하세요.", Modifier.padding(top = 20.dp))
+        OutlinedButton(
+            onClick = onOpenLicenses,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = MaterialTheme.shapes.small,
+        ) { Text("라이선스 보기") }
         }
     }
 

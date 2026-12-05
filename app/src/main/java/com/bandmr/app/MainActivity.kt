@@ -44,6 +44,7 @@ import com.bandmr.app.ui.components.BrandMark
 import com.bandmr.app.ui.components.DesignPicker
 import com.bandmr.app.ui.library.LibraryScreen
 import com.bandmr.app.ui.player.PlayerScreen
+import com.bandmr.app.ui.settings.LicensesScreen
 import com.bandmr.app.ui.settings.SettingsScreen
 import com.bandmr.app.ui.theme.BandMrTheme
 import com.bandmr.app.ui.theme.LocalAppDesign
@@ -98,6 +99,7 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
     val title = when {
         route.startsWith("player/") -> "연습 스튜디오"
         route == "settings" -> "설정"
+        route == "licenses" -> "오픈소스 라이선스"
         else -> "밴드 MR"
     }
 
@@ -120,7 +122,7 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
                 },
                 actions = {
                     TextButton(onClick = { showDesigns = true }) { Text("테마") }
-                    if (route != "settings") {
+                    if (route != "settings" && route != "licenses") {
                         IconButton(onClick = { nav.navigate("settings") }) {
                             Icon(Icons.Default.Settings, contentDescription = "설정")
                         }
@@ -145,7 +147,10 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
                 PlayerScreen(songId = songId, onLibrary = { nav.popBackStack("library", inclusive = false) })
             }
             composable("settings") {
-                SettingsScreen()
+                SettingsScreen(onOpenLicenses = { nav.navigate("licenses") })
+            }
+            composable("licenses") {
+                LicensesScreen()
             }
         }
     }
