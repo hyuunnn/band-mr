@@ -119,7 +119,7 @@ class StemFileExportTest {
         val files = Files()
         assertTrue(File(files.source, "drums.wav").delete())
         assertEquals(2, files.export())
-        assertEquals(listOf(Stem.VOCAL.label, Stem.BASS.label), files.saved)
+        assertEquals(listOf("bass.wav", "vocals.wav"), files.destination.list()!!.sorted())
         for (name in listOf("vocals.wav", "bass.wav")) {
             assertArrayEquals(File(files.source, name).readBytes(), File(files.destination, name).readBytes())
         }
@@ -129,7 +129,6 @@ class StemFileExportTest {
     private inner class Files {
         val source = temp.newFolder("source")
         val destination = temp.newFolder("destination")
-        val saved = mutableListOf<String>()
 
         init {
             for (stem in listOf(Stem.VOCAL, Stem.DRUMS, Stem.BASS)) {
@@ -145,10 +144,9 @@ class StemFileExportTest {
             open: (File) -> OutputStream? = { it.outputStream() },
             create: (Stem) -> File? = ::create,
             discard: suspend (File) -> Unit = { check(it.delete()) },
-        ): Int = copyStemFiles(source, create, open, discard) { saved += it }
+        ): Int = copyStemFiles(source, create, open, discard)
 
         fun assertOnlyVocalSaved() {
-            assertEquals(listOf(Stem.VOCAL.label), saved)
             assertArrayEquals(File(source, "vocals.wav").readBytes(), File(destination, "vocals.wav").readBytes())
             assertEquals(listOf("vocals.wav"), destination.list()!!.toList())
         }

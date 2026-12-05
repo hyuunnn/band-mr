@@ -9,14 +9,13 @@ import kotlin.coroutines.coroutineContext
 
 /**
  * 스템마다 새 목적지 하나를 소유한다. 열기·복사·close 실패나 취소 시 현재 문서만
- * 지우고 앞서 끝난 스템은 보존한다. 성공 개수와 콜백은 스트림이 닫힌 뒤에만 갱신한다.
+ * 지우고 앞서 끝난 스템은 보존한다. 성공 개수는 스트림이 닫힌 뒤에만 올린다.
  */
 internal suspend fun <T> copyStemFiles(
     dir: File,
     createDestination: (Stem) -> T?,
     openDestination: (T) -> OutputStream?,
     discardDestination: suspend (T) -> Unit,
-    onEach: (String) -> Unit = {},
 ): Int {
     var count = 0
     for (stem in Stem.entries) {
@@ -30,7 +29,6 @@ internal suspend fun <T> copyStemFiles(
             output.use { out -> source.inputStream().use { it.copyTo(out) } }
             coroutineContext.ensureActive()
         }
-        onEach(stem.label)
         count++
     }
     return count

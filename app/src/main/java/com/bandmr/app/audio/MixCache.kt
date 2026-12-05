@@ -40,7 +40,7 @@ object MixCache {
         peaksFile(context, songId).delete()
     }
 
-    // 같은 곡을 곡 추가 시점 변환과 재생 시점 준비가 동시에 만들지 않도록 곡 단위 직렬화
+    // 곡 추가·유튜브 추가·재생·파형·분리·내보내기가 같은 곡을 동시에 디코딩하지 않도록 곡 단위 직렬화
     private val locks = java.util.concurrent.ConcurrentHashMap<Long, Any>()
 
     /**
