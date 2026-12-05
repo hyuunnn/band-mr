@@ -14,7 +14,7 @@ Demucs 가중치는 연구 목적으로만 제공되고, 학습 데이터 MUSDB1
 ## Demucs 모델 가중치 (ONNX 변환 포함)
 
 `htdemucs`(4스템)·`htdemucs_6s`(6스템) 사전학습 가중치를 ONNX로 변환한 모델 파일
-(이 저장소 GitHub Releases의 `*.onnx`)은
+(이 저장소 GitHub Releases `model-v4`의 `htdemucs4s-fp32.onnx`·`htdemucs6s-fp32.onnx`)은
 [facebookresearch/demucs](https://github.com/facebookresearch/demucs)의 사전학습 가중치에서
 파생되었습니다. 아래 MIT 라이선스는 Demucs 코드에 적용됩니다. 가중치는 MIT 대상이 아니며
 연구 목적으로만 제공된다고 저자가 밝혔습니다([facebookresearch/demucs#327](https://github.com/facebookresearch/demucs/issues/327)).
@@ -44,42 +44,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## SCNet XL / XL IHF 모델 가중치 (ONNX 변환 포함)
-
-`scnet-xl`·`scnet-xl-ihf` ONNX(`releases/tag/model-v3`의 `scnetxl-fp32.onnx`·`scnetxl-ihf-fp32.onnx`)는
-[starrytong/SCNet](https://github.com/starrytong/SCNet) 아키텍처(MIT)를
-[ZFTurbo/Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training)
-이 MUSDB18HQ로 학습한 XL(`model_scnet_ep_54_sdr_9.8051.ckpt`)·XL IHF(`model_scnet_ep_36_sdr_10.0891.ckpt`) 가중치에서 파생했습니다.
-아키텍처·학습 코드 모두 MIT. 학습 데이터 MUSDB18HQ는 연구용 라이선스입니다.
-
-```
-MIT License
-
-Copyright (c) 2024 starrytong
-Copyright (c) 2024 Roman Solovyev (ZFTurbo)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ## SCNet-Roformer 모델 가중치 (ONNX 변환 포함)
 
-`scnet-roformer` ONNX(`releases/tag/model-v3`의 `scnet-roformer-fp32.onnx`)는
+`scnet-roformer` ONNX(`releases/tag/model-v4`의 `scnet-roformer-fp32.onnx`)는
 [ZFTurbo/Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training)
 v1.0.24에서 MIT 라이선스로 공개한 SCNet-Roformer 가중치(`scnet_roformer_fp16_musdb_moises_sdr_9.3759.ckpt`)에서 파생했습니다.
 학습 데이터는 MUSDB18HQ(연구용 라이선스)와 [MoisesDB](https://github.com/moises-ai/moises-db)(CC BY-NC-SA 4.0, 비상업 연구용)입니다.

@@ -69,8 +69,8 @@ class PlayerParametersTest {
     @Test
     fun `플레이어의 분리 잠금은 선택 모델의 Checking 완료에 맞춰 해제된다`() = runTest {
         withPlayer { player ->
-            val first = Tier.S6_BALANCED
-            val second = Tier.S4_BALANCED
+            val first = Tier.DEMUCS_6
+            val second = Tier.DEMUCS_4
             player.modelStates.value = mapOf(first to ModelState.Checking, second to ModelState.Checking)
             player.selectedTier.value = first
             player.recompose()
@@ -95,7 +95,7 @@ class PlayerParametersTest {
         withPlayer { player ->
             val edited = Stem.withPercent(Stem.DEFAULT_PACKED, Stem.VOCAL, 37)
             player.parameters.stemGainsPacked = edited
-            player.song.value = player.song.value!!.copy(separatedTier = "4s-balanced")
+            player.song.value = player.song.value!!.copy(separatedTier = Tier.DEMUCS_4.id)
             player.recompose()
 
             assertEquals(edited, player.parameters.stemGainsPacked)
@@ -214,7 +214,7 @@ class PlayerParametersTest {
         var songState: PlayerSongState = PlayerSongState.Loading
         fun incoming(id: Long) = incomingSongs.getOrPut(id) { MutableSharedFlow(replay = 1) }
         val modelStates = MutableStateFlow<Map<Tier, ModelState>>(emptyMap())
-        val selectedTier = mutableStateOf(Tier.S6_BALANCED)
+        val selectedTier = mutableStateOf(Tier.DEMUCS_6)
         var modelChecking = false
         lateinit var parameters: PlayerParameters
         val loads = mutableListOf<Load>()
@@ -238,6 +238,6 @@ class PlayerParametersTest {
 
     private fun song(id: Long = 1) = Song(
         id = id, title = "test", uri = "file:///song.wav", durationMs = 60_000,
-        separatedTier = "balanced", stemsDir = "/stems/$id",
+        separatedTier = Tier.DEMUCS_6.id, stemsDir = "/stems/$id",
     )
 }

@@ -30,7 +30,7 @@ data class Song(
     val loopStartMs: Long? = null,
     /** A-B 반복 끝(ms). 둘 다 있고 0.5초 이상이면 반복 */
     val loopEndMs: Long? = null,
-    /** 분리 완료 모델 등급. null이면 미분리 */
+    /** 분리 완료 모델 ID. null이면 미분리 */
     val separatedTier: String? = null,
     /** 분리된 스템 wav가 있는 디렉터리 */
     val stemsDir: String? = null,

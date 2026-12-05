@@ -22,4 +22,13 @@ object StemFiles {
 
     /** 분리 진행 중 산출물. 성공 시에만 [songDir]로 승격한다 */
     fun partDir(context: Context, songId: Long): File = File(dir(context), "$songId.part")
+
+    /**
+     * 등록되지 않은 이전 모델 ID로 분리된 디렉터리의 스템 구성을 실제 파일로 판별한다.
+     * 6스템 전용 파일(guitar·piano)이 하나라도 있으면 [StemLayout.SIX], 아니면 [StemLayout.FOUR].
+     */
+    fun detectLayout(stemsDir: File): StemLayout {
+        val sixOnly = StemLayout.SIX.stemOrder.filterNot { it in StemLayout.FOUR.stemOrder }
+        return if (sixOnly.any { File(stemsDir, "$it.wav").isFile }) StemLayout.SIX else StemLayout.FOUR
+    }
 }

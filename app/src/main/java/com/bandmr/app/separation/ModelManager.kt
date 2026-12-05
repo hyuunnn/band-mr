@@ -42,6 +42,7 @@ class ModelManager internal constructor(
     val states: StateFlow<Map<Tier, ModelState>> = _states
 
     private val initialization = scope.async(ioDispatcher) {
+        cleanupLegacyModels()
         // 다운로드 직후 SHA는 이미 본다. 여기 검사는 디스크에 남은 파일을 카탈로그 핀과
         // 다시 맞추는 것. 핀이 바뀌었거나 같은 경로에 옛 파일이 있으면 지운다.
         Tier.entries.forEach { tier ->
@@ -78,7 +79,7 @@ class ModelManager internal constructor(
         if (isDownloaded(tier)) return
         withContext(ioDispatcher) {
             setState(tier, ModelState.Downloading(0f))
-            val tmp = File(cacheDir, "model_${tier.id}.tmp")
+            val tmp = File(cacheDir, "$TMP_PREFIX${tier.id}$TMP_SUFFIX")
             try {
                 // 이어받기 준비: 기존 부분 파일의 프리픽스 해시 선계산
                 val digest = MessageDigest.getInstance("SHA-256")
@@ -186,17 +187,53 @@ class ModelManager internal constructor(
         setState(tier, ModelState.NotDownloaded)
     }
 
+    /**
+     * 카탈로그에서 빠졌거나 ID가 바뀐 구 모델 디렉터리·임시 파일을 정리한다.
+     * 구 디렉터리의 SHA 마커가 현재 [Tier] 핀과 같고 대상이 비어 있으면 파일을 새 경로로 옮겨 재사용한다.
+     */
+    private fun cleanupLegacyModels() {
+        val currentIds = Tier.entries.map { it.id }.toSet()
+        File(filesDir, "models").listFiles().orEmpty().forEach { entry ->
+            if (entry.name in currentIds) return@forEach
+            if (entry.isDirectory) migrateVerifiedLegacyModel(entry)
+            runCatching { entry.deleteRecursively() }
+        }
+        cacheDir.listFiles().orEmpty().forEach { file ->
+            if (!file.isFile) return@forEach
+            val name = file.name
+            if (!name.startsWith(TMP_PREFIX) || !name.endsWith(TMP_SUFFIX)) return@forEach
+            val id = name.removePrefix(TMP_PREFIX).removeSuffix(TMP_SUFFIX)
+            if (id !in currentIds) runCatching { file.delete() }
+        }
+    }
+
+    private fun migrateVerifiedLegacyModel(oldDir: File) {
+        val oldMarker = File(oldDir, SHA_MARKER)
+        val pin = runCatching { if (oldMarker.isFile) oldMarker.readText().trim() else null }.getOrNull()
+        if (pin.isNullOrEmpty()) return
+        val target = Tier.entries.firstOrNull { it.sha256.equals(pin, ignoreCase = true) } ?: return
+        val oldModel = File(oldDir, target.fileName)
+        val dest = modelFile(target)
+        if (!oldModel.isFile || dest.exists()) return
+        runCatching {
+            FilePromote.file(oldModel, dest)
+            shaMarker(target).writeText(target.sha256)
+        }
+    }
+
     private fun setState(tier: Tier, state: ModelState) {
         _states.update { it + (tier to state) }
     }
 
     companion object {
         private const val DEFAULT_BUF = 128 * 1024
+        private const val TMP_PREFIX = "model_"
+        private const val TMP_SUFFIX = ".tmp"
         internal const val SHA_MARKER = "sha256"
 
         /**
          * [file]이 [pin]과 같으면 남기고 true. 마커가 핀과 같으면 본문을 다시 해시하지 않는다
-         * (콜드스타트에서 280MB를 읽지 않기 위함). 불일치면 파일·마커를 지운다.
+         * (콜드스타트에서 수백 MB를 읽지 않기 위함). 불일치면 파일·마커를 지운다.
          */
         internal fun retainPinnedModel(file: File, pin: String, marker: File): Boolean {
             if (!file.exists()) {

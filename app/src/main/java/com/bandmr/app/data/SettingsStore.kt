@@ -39,7 +39,7 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
 
     val aiEnabled: Flow<Boolean> = dataStore.data.map { it[aiKey] ?: false }
 
-    val modelTier: Flow<String> = dataStore.data.map { it[tierKey] ?: Tier.S6_BALANCED.id }
+    val modelTier: Flow<String> = dataStore.data.map { it[tierKey] ?: Tier.DEMUCS_6.id }
 
     /** AI OFF 보컬 제거 강도 0..1 (기본 1 = 강하게) */
     val vocalStrength: Flow<Float> =

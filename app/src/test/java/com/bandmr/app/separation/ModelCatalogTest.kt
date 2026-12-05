@@ -2,46 +2,39 @@ package com.bandmr.app.separation
 
 import com.bandmr.app.data.Stem
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 class ModelCatalogTest {
 
+    @get:Rule
+    val tmp = TemporaryFolder()
+
     @Test
-    fun `경량과 구 id는 6스템 균형형으로 읽는다`() {
-        assertEquals(Tier.S6_BALANCED, Tier.fromId(null))
-        assertEquals(Tier.S6_BALANCED, Tier.fromId(""))
-        assertEquals(Tier.S6_BALANCED, Tier.fromId("light"))
-        assertEquals(Tier.S6_BALANCED, Tier.fromId("balanced"))
-        assertEquals(Tier.S6_QUALITY, Tier.fromId("quality"))
-        assertEquals(Tier.S4_BALANCED, Tier.fromId("4s-balanced"))
-        assertEquals(Tier.S4_QUALITY, Tier.fromId("4s-quality"))
-        assertEquals(Tier.S4_SCNET_ROFORMER, Tier.fromId("scnet-roformer"))
-        assertEquals(Tier.S4_SCNET_XL, Tier.fromId("scnet-xl"))
-        assertEquals(Tier.S4_SCNET_XL_IHF, Tier.fromId("scnet-xl-ihf"))
+    fun `등록되지 않은 모델 id는 findById가 null이고 fromId는 Demucs 6스템으로 읽는다`() {
+        for (unknown in listOf(null, "", "unknown")) {
+            assertNull(Tier.findById(unknown))
+            assertEquals(Tier.DEMUCS_6, Tier.fromId(unknown))
+        }
+        assertEquals(Tier.DEMUCS_6, Tier.findById("demucs-6s"))
+        assertEquals(Tier.DEMUCS_4, Tier.findById("demucs-4s"))
+        assertEquals(Tier.SCNET_ROFORMER, Tier.findById("scnet-roformer"))
+        assertEquals(Tier.DEMUCS_6, Tier.fromId("demucs-6s"))
+        assertEquals(Tier.DEMUCS_4, Tier.fromId("demucs-4s"))
+        assertEquals(Tier.SCNET_ROFORMER, Tier.fromId("scnet-roformer"))
     }
 
     @Test
-    fun `카탈로그는 Demucs 4_6과 SCNet-Roformer_XL_XL IHF를 갖는다`() {
-        assertEquals(7, Tier.entries.size)
-        assertEquals(setOf(StemLayout.FOUR, StemLayout.SIX), Tier.entries.map { it.layout }.toSet())
-        assertEquals(setOf(Quality.BALANCED, Quality.QUALITY), Tier.entries.map { it.quality }.toSet())
-        assertEquals(
-            setOf(
-                ModelFamily.HTDEMUCS_4, ModelFamily.HTDEMUCS_6,
-                ModelFamily.SCNET_ROFORMER, ModelFamily.SCNET_XL, ModelFamily.SCNET_XL_IHF,
-            ),
-            Tier.entries.map { it.family }.toSet(),
-        )
-        assertFalse(Tier.entries.any { it.id == "light" || it.segmentSamples == 131_072 })
-        assertEquals(StemLayout.FOUR, Tier.S4_BALANCED.layout)
-        assertEquals(ModelFamily.HTDEMUCS_4, Tier.S4_BALANCED.family)
-        assertEquals(Quality.QUALITY, Tier.S6_QUALITY.quality)
-        assertEquals(ModelFamily.HTDEMUCS_6, Tier.S6_QUALITY.family)
-        assertEquals(Tier.S4_SCNET_ROFORMER, Tier.entries.single { it.family == ModelFamily.SCNET_ROFORMER })
-        assertEquals(Tier.S4_SCNET_XL, Tier.entries.single { it.family == ModelFamily.SCNET_XL })
-        assertEquals(Tier.S4_SCNET_XL_IHF, Tier.entries.single { it.family == ModelFamily.SCNET_XL_IHF })
+    fun `모델 세 개는 262144프레임 구간으로 분리한다`() {
+        assertEquals(listOf(Tier.DEMUCS_4, Tier.DEMUCS_6, Tier.SCNET_ROFORMER), Tier.entries)
+        assertEquals(StemLayout.FOUR, Tier.DEMUCS_4.layout)
+        assertEquals(StemLayout.SIX, Tier.DEMUCS_6.layout)
+        assertEquals(StemLayout.FOUR, Tier.SCNET_ROFORMER.layout)
+        assertTrue(Tier.entries.all { it.segmentSamples == 262_144 })
     }
 
     @Test
@@ -59,9 +52,9 @@ class ModelCatalogTest {
             listOf(Stem.DRUMS, Stem.BASS, Stem.OTHER, Stem.VOCAL, Stem.GUITAR, Stem.PIANO),
             StemLayout.SIX.stemOrder.map { Stem.fromFileName(it) },
         )
-        assertEquals(StemLayout.FOUR.stemOrder, Tier.S4_BALANCED.stemOrder)
-        assertEquals(StemLayout.SIX.stemOrder, Tier.S6_QUALITY.stemOrder)
-        assertEquals(StemLayout.FOUR.stemOrder, Tier.S4_SCNET_ROFORMER.stemOrder)
+        assertEquals(StemLayout.FOUR.stemOrder, Tier.DEMUCS_4.stemOrder)
+        assertEquals(StemLayout.SIX.stemOrder, Tier.DEMUCS_6.stemOrder)
+        assertEquals(StemLayout.FOUR.stemOrder, Tier.SCNET_ROFORMER.stemOrder)
     }
 
     @Test
@@ -71,34 +64,36 @@ class ModelCatalogTest {
             StemLayout.FOUR.displayStems,
         )
         assertEquals(Stem.entries, StemLayout.SIX.displayStems)
-        assertEquals(StemLayout.FOUR.displayStems, Tier.S4_QUALITY.displayStems)
-        assertEquals(Stem.entries, Tier.S6_QUALITY.displayStems)
     }
 
     @Test
-    fun `6스템 온디스크 파일명은 기존 경로를 유지한다`() {
-        assertEquals("model-6s.onnx", Tier.S6_BALANCED.fileName)
-        assertEquals("model-6s.onnx", Tier.S6_QUALITY.fileName)
-        assertEquals("balanced", Tier.S6_BALANCED.id)
-        assertEquals("quality", Tier.S6_QUALITY.id)
-        assertEquals("model-4s.onnx", Tier.S4_BALANCED.fileName)
-        assertEquals("model-scnet-roformer.onnx", Tier.S4_SCNET_ROFORMER.fileName)
-        assertEquals("model-scnet-xl.onnx", Tier.S4_SCNET_XL.fileName)
-        assertEquals("model-scnet-xl-ihf.onnx", Tier.S4_SCNET_XL_IHF.fileName)
-        assertEquals(Quality.BALANCED.segmentSamples, Tier.S4_SCNET_ROFORMER.segmentSamples)
-        assertEquals(Quality.BALANCED.segmentSamples, Tier.S4_SCNET_XL.segmentSamples)
-        assertEquals(Quality.BALANCED.segmentSamples, Tier.S4_SCNET_XL_IHF.segmentSamples)
-        assertEquals(StemLayout.FOUR, Tier.S4_SCNET_XL.layout)
-        assertEquals("Roformer", Tier.S4_SCNET_ROFORMER.cardTitle)
-        assertEquals("SCNet-Roformer", Tier.S4_SCNET_ROFORMER.chipLabel)
-        assertEquals("XL", Tier.S4_SCNET_XL.cardTitle)
-        assertEquals("XL IHF", Tier.S4_SCNET_XL_IHF.cardTitle)
-        assertEquals("SCNet XL", Tier.S4_SCNET_XL.chipLabel)
-        assertEquals("SCNet XL IHF", Tier.S4_SCNET_XL_IHF.chipLabel)
-        assertEquals("4스템", Tier.S4_BALANCED.chipLabel)
-        assertTrue(Tier.S4_SCNET_XL.sha256 != "0".repeat(64))
-        assertTrue(Tier.S4_SCNET_XL_IHF.sha256 != "0".repeat(64))
-        assertTrue(Tier.entries.all { it.url.contains("/model-v3/") })
+    fun `이전 모델 스템 디렉터리는 실제 파일로 4스템과 6스템을 구분한다`() {
+        val fourDir = tmp.newFolder("stems-4")
+        listOf("drums", "bass", "other", "vocals").forEach { File(fourDir, "$it.wav").writeText("wav") }
+        assertEquals(StemLayout.FOUR, StemFiles.detectLayout(fourDir))
+
+        val sixDir = tmp.newFolder("stems-6")
+        listOf("drums", "bass", "other", "vocals", "guitar", "piano").forEach { File(sixDir, "$it.wav").writeText("wav") }
+        assertEquals(StemLayout.SIX, StemFiles.detectLayout(sixDir))
+
+        assertEquals(StemLayout.FOUR, StemFiles.detectLayout(tmp.newFolder("stems-empty")))
+    }
+
+    @Test
+    fun `모델 경로와 표시 이름과 릴리스 URL이 일치한다`() {
+        assertEquals("demucs-6s", Tier.DEMUCS_6.id)
+        assertEquals("demucs-4s", Tier.DEMUCS_4.id)
+        assertEquals("scnet-roformer", Tier.SCNET_ROFORMER.id)
+        assertEquals("model-6s.onnx", Tier.DEMUCS_6.fileName)
+        assertEquals("model-4s.onnx", Tier.DEMUCS_4.fileName)
+        assertEquals("model-scnet-roformer.onnx", Tier.SCNET_ROFORMER.fileName)
+        assertEquals("SCNet-Roformer", Tier.SCNET_ROFORMER.chipLabel)
+        assertEquals("4스템", Tier.DEMUCS_4.chipLabel)
+        assertEquals("6스템", Tier.DEMUCS_6.chipLabel)
+        assertEquals(
+            listOf("htdemucs4s-fp32.onnx", "htdemucs6s-fp32.onnx", "scnet-roformer-fp32.onnx"),
+            Tier.entries.map { it.url.substringAfter("/model-v4/") },
+        )
     }
 
     @Test

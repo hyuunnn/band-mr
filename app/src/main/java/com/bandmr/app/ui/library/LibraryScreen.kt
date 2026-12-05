@@ -470,7 +470,7 @@ private fun SongRow(song: Song, onClick: () -> Unit, onDelete: () -> Unit) {
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(song.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        formatTime(song.durationMs) + if (song.isSeparated) " · AI ${Tier.fromId(song.separatedTier).chipLabel}" else " · 원본 오디오",
+                        formatTime(song.durationMs) + if (song.isSeparated) " · AI ${Tier.findById(song.separatedTier)?.chipLabel ?: Tier.LEGACY_LABEL}" else " · 원본 오디오",
                         style = MaterialTheme.typography.labelMedium,
                         color = if (song.isSeparated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )

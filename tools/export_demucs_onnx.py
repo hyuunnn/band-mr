@@ -7,8 +7,8 @@
 
 torch.stft/istft는 complex dtype을 반환해 ONNX export가 불가능하다.
 demucs.spec의 spectro/ispectro를 실수(re/im 쌍) 연산으로 재구현해 교체한다.
-두 모델 모두 cac=True가 기본이라 complex 사용이 view뿐이므로 이 치환만으로
-원본과 수치 동등한 동적 그래프가 만들어진다.
+두 모델 모두 cac=True가 기본이라 complex 사용이 view뿐이므로 이 치환으로
+원본과 수치가 같은 고정 길이 그래프를 만든다.
 
 - STFT: reflect 패딩 후 Conv1D(stride=hop)로 창+DFT 투영 동시 수행
 - iSTFT: DFT 행렬곱 + Col2im(fold) 기반 OLA
@@ -16,7 +16,7 @@ demucs.spec의 spectro/ispectro를 실수(re/im 쌍) 연산으로 재구현해 �
   (stft: ×win_length^-0.5 / istft: ×√win_length)
 
 int8 동적 양자화는 음악 입력에서 심각하게 왜곡되고, fp16 컨버터도 이 그래프에서
-dtype 불일치를 일으키므로 **fp32 그대로 배포**한다(세그먼트 길이로만 등급 구분).
+dtype 불일치를 일으키므로 **fp32 그대로 배포**한다.
 """
 import hashlib
 import math
@@ -206,7 +206,7 @@ _replace_mha(model)
 log(f"로드 완료: {type(model).__name__}, "
     f"params={sum(p.numel() for p in model.parameters())/1e6:.1f}M")
 
-SEG = 262144
+SEG = 262_144
 X_REF = th.randn(1, 2, SEG)
 with th.no_grad():
     Y_REF = model(X_REF)
@@ -270,29 +270,20 @@ assert rel < 1e-3, "패치된 경로가 원본과 다름"
 del Y_REF, Y_NEW
 
 # ---------------------------------------------------------------- export
-# Kotlin 쪽(DemucsSeparator)은 항상 고정 길이 세그먼트로 추론하므로
-# 등급별 고정 길이로 각각 export한다 (동적 축 불필요 → 그래프 단순·안전).
-# 경량(131072)은 쓰지 않는다 — 균형형/품질만.
-TIERS = [
-    (f"{MODEL_TAG}-balanced-fp32.onnx", 262144, "fp32"),
-    (f"{MODEL_TAG}-quality-fp32.onnx", 344064, "fp32"),
-]
-
-PRODUCED = []
-for fname, seg, kind in TIERS:
-    dest = os.path.join(OUT_DIR, fname)
-    if os.path.exists(dest):
-        log(f"{fname} 이미 있음 — 건너뜀")
-        PRODUCED.append(dest)
-        continue
-    tmp_fp32 = os.path.join(OUT_DIR, f"tmp-{MODEL_TAG}-{seg}.onnx")
+# 앱과 같은 길이로 고정한다. 파일명은 릴리스 자산 경로와 일치시킨다.
+fname = f"{MODEL_TAG}-fp32.onnx"
+dest = os.path.join(OUT_DIR, fname)
+if os.path.exists(dest):
+    log(f"{fname} 이미 있음 — 건너뜀")
+else:
+    tmp_fp32 = os.path.join(OUT_DIR, f"tmp-{MODEL_TAG}-{SEG}.onnx")
     if not os.path.exists(tmp_fp32):
-        log(f"export 시작: {fname} (seg={seg}, opset=18, 고정 길이)")
+        log(f"export 시작: {fname} (seg={SEG}, opset=18, 고정 길이)")
         t0 = time.time()
         with th.no_grad():
             th.onnx.export(
                 model,
-                th.randn(1, 2, seg),
+                th.randn(1, 2, SEG),
                 tmp_fp32,
                 opset_version=18,
                 input_names=["audio"],
@@ -303,7 +294,6 @@ for fname, seg, kind in TIERS:
         log(f"export 완료 ({time.time()-t0:.0f}s): {os.path.getsize(tmp_fp32)/1e6:.0f}MB")
     os.replace(tmp_fp32, dest)
     log(f"{fname} 준비 완료: {os.path.getsize(dest)/1e6:.0f}MB")
-    PRODUCED.append(dest)
 
 # ---------------------------------------------------------------- 검증
 log("검증 시작")
@@ -332,32 +322,29 @@ def pad_to(x, seg):
     return out
 
 
-for fname, seg, kind in TIERS:
-    path = os.path.join(OUT_DIR, fname)
-    sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
-    inp = sess.get_inputs()[0]
-    assert list(inp.shape) == [1, 2, seg], f"{fname}: 입력 규격 {inp.shape}"
+sess = ort.InferenceSession(dest, providers=["CPUExecutionProvider"])
+inp = sess.get_inputs()[0]
+assert list(inp.shape) == [1, 2, SEG], f"{fname}: 입력 규격 {inp.shape}"
 
-    # 파이토치 원본(같은 세그먼트, 0 패딩 동일)과 비교 — 활성 구간만
-    base = make_input(max(1, seg // 44100 - 1))  # 마지막 1초는 무음(패딩)
-    active = base.shape[2]
-    xt = th.from_numpy(pad_to(base, seg))
-    with th.no_grad():
-        y_pt = model(xt)[0].numpy()
-    y_ort = sess.run(None, {"audio": xt.numpy()})[0]
-    assert y_ort.shape == (1, N_SRC, 2, seg), y_ort.shape
-    assert np.isfinite(y_ort).all(), f"{fname}: NaN/Inf"
-    pa = y_pt[..., :active].ravel()
-    oa = y_ort[..., :active].ravel()
-    corr = np.corrcoef(pa, oa)[0, 1]
-    rms_err = float(np.sqrt(((pa - oa) ** 2).mean()) / np.sqrt((pa ** 2).mean()))
-    log(f"  {fname}: 활성구간 corr={corr:.4f} relRMS={rms_err:.4f}")
-    assert corr > 0.99, f"{fname} 원본과 차이"
-    assert rms_err < 0.1, f"{fname} 오차 큼"
+# 파이토치 원본에 같은 입력과 패딩을 넣고 활성 구간을 비교한다.
+base = make_input(max(1, SEG // 44100 - 1))
+active = base.shape[2]
+xt = th.from_numpy(pad_to(base, SEG))
+with th.no_grad():
+    y_pt = model(xt)[0].numpy()
+y_ort = sess.run(None, {"audio": xt.numpy()})[0]
+assert y_ort.shape == (1, N_SRC, 2, SEG), y_ort.shape
+assert np.isfinite(y_ort).all(), f"{fname}: NaN/Inf"
+pa = y_pt[..., :active].ravel()
+oa = y_ort[..., :active].ravel()
+corr = np.corrcoef(pa, oa)[0, 1]
+rms_err = float(np.sqrt(((pa - oa) ** 2).mean()) / np.sqrt((pa ** 2).mean()))
+log(f"  {fname}: 활성구간 corr={corr:.4f} relRMS={rms_err:.4f}")
+assert corr > 0.99, f"{fname} 원본과 차이"
+assert rms_err < 0.1, f"{fname} 오차 큼"
 
 # 서로 다른 스템이 실제로 다른 값인지 (분리가 동작하는지 스모크)
-sess = ort.InferenceSession(PRODUCED[0], providers=["CPUExecutionProvider"])
-y = sess.run(None, {"audio": pad_to(make_input(5), 262144)})[0]
+y = sess.run(None, {"audio": pad_to(make_input(5), SEG)})[0]
 stems = y[0].reshape(N_SRC, -1)
 c01 = np.corrcoef(stems[0], stems[1])[0, 1]
 c23 = np.corrcoef(stems[2], stems[3])[0, 1]
@@ -365,7 +352,6 @@ log(f"스템 상관 [0]-[1]={c01:.3f}, [2]-[3]={c23:.3f}")
 assert abs(c01) < 0.99 and abs(c23) < 0.99
 
 log("해시:")
-for p in PRODUCED:
-    log(f"  {os.path.basename(p)}: size={os.path.getsize(p)/1e6:.0f}MB sha256={sha256(p)}")
+log(f"  {fname}: size={os.path.getsize(dest)/1e6:.0f}MB sha256={sha256(dest)}")
 
 log("ALL_OK")

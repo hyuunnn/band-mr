@@ -9,12 +9,12 @@ import org.junit.Test
  * [DemucsSeparator.chunkPlan]의 핵심 계약: **기록 길이의 합 == 입력 프레임 수**.
  *
  * 어긋나면 스템이 원본보다 길어지고, AI ON 재생 길이가 AI OFF와 달라진다
- * (StemWavSet이 가장 긴 스템을 곡 길이로 쓴다). 실기기에서 3분35초 곡을 균형형으로
+ * (StemWavSet이 가장 긴 스템을 곡 길이로 쓴다). 실기기에서 3분35초 곡을 262144프레임 구간으로
  * 분리했을 때 스템이 1.49초 길어지고 마지막 약 1.1초가 중복 재생됐다.
  */
 class DemucsChunkPlanTest {
 
-    private val tiers = Tier.entries.map { it.label to it.segmentSamples }
+    private val segmentSizes = Tier.entries.map { it.segmentSamples }.distinct()
 
     private fun written(totalFrames: Long, seg: Int): Long =
         DemucsSeparator.chunkPlan(totalFrames, seg).sumOf { it.writable.toLong() }
@@ -23,10 +23,10 @@ class DemucsChunkPlanTest {
     fun `기록 길이 합은 입력 프레임과 정확히 같다 - 실기기 사례`() {
         // MixCache WAV 37,945,388B → (37,945,388 - 44) / 4
         val total = 9_486_336L
-        for ((label, seg) in tiers) {
-            assertEquals("$label seg=$seg", total, written(total, seg))
+        for (seg in segmentSizes) {
+            assertEquals("seg=$seg", total, written(total, seg))
         }
-        // 균형형이 어긋났던 실측값을 그대로 고정한다
+        // 수정 전 실제로 어긋났던 길이를 고정한다
         assertEquals(9_551_872L, legacyWritten(total, 262_144))
     }
 
@@ -36,7 +36,7 @@ class DemucsChunkPlanTest {
      */
     @Test
     fun `길이를 훑어도 초과 기록이 없다`() {
-        for ((label, seg) in tiers) {
+        for (seg in segmentSizes) {
             var mismatched = 0
             var legacyMismatched = 0
             for (sec in 5..600) {
@@ -44,9 +44,9 @@ class DemucsChunkPlanTest {
                 if (written(total, seg) != total) mismatched++
                 if (legacyWritten(total, seg) != total) legacyMismatched++
             }
-            assertEquals("$label: 초과 기록", 0, mismatched)
+            assertEquals("seg=$seg 초과 기록", 0, mismatched)
             // 수정 전에는 실제로 어긋났다 — 검증이 무의미해지지 않도록 함께 고정한다
-            assertTrue("$label: 옛 구현이 멀쩡하면 이 테스트는 의미가 없다", legacyMismatched > 0)
+            assertTrue("seg=$seg 수정 전 초과 기록이 있어야 한다", legacyMismatched > 0)
         }
     }
 
@@ -78,13 +78,13 @@ class DemucsChunkPlanTest {
 
     @Test
     fun `읽기 시작 위치는 hop 간격이고 끝을 넘지 않는다`() {
-        for ((label, seg) in tiers) {
+        for (seg in segmentSizes) {
             val hop = seg - seg / DemucsSeparator.FADE_DIVISOR
             val total = 200L * PIPELINE_SAMPLE_RATE
             DemucsSeparator.chunkPlan(total, seg).forEachIndexed { i, c ->
-                assertEquals("$label 청크 $i 시작", i.toLong() * hop, c.pos)
-                assertTrue("$label 청크 $i 는 끝을 넘지 않는다", c.pos + c.len <= total)
-                assertTrue("$label 청크 $i len<=seg", c.len <= seg)
+                assertEquals("seg=$seg 청크 $i 시작", i.toLong() * hop, c.pos)
+                assertTrue("seg=$seg 청크 $i 는 끝을 넘지 않는다", c.pos + c.len <= total)
+                assertTrue("seg=$seg 청크 $i len<=seg", c.len <= seg)
             }
         }
     }

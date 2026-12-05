@@ -121,4 +121,4 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 기존 모델의 핀 검증은 IO에서 수행하고, 검증 전에는 분리에 공개하지 않는다. 다운로드 완료는 그동안의 수동 모델 선택을 덮지 않는다.
 - 다른 모델의 다운로드 버튼 잠금은 `ModelState.Downloading`도 확인해 설정 화면 재진입 후에도 유지한다.
 - 플레이어는 모델 `Checking`을 미다운로드 오류로 처리하지 않는다. 확인 중에는 재생을 해제하지 않고 분리 버튼을 비활성화하며, 검증 완료를 관찰해 갱신한다.
-- 이전 id `light`·`balanced`·`quality`는 6스템으로 읽는다. SCNet도 FOUR·BALANCED를 쓰므로 Demucs 4스템은 `family`로 구분한다.
+- 등록되지 않은 모델 ID의 기본값은 Demucs 6스템이다. 모델별 저장 경로와 곡의 분리 기록은 `Tier.id`를 쓴다.

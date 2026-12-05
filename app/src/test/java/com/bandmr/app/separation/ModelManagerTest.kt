@@ -25,7 +25,7 @@ class ModelManagerTest {
     @Test
     fun `생성자에서는 본문을 검사하지 않고 IO 검증 전에는 사용을 막는다`() = runTest {
         val files = tmp.newFolder()
-        val tier = Tier.S6_BALANCED
+        val tier = Tier.DEMUCS_6
         val file = File(files, "models/${tier.id}/${tier.fileName}").apply {
             parentFile!!.mkdirs()
             writeText("unpinned model")
@@ -42,7 +42,7 @@ class ModelManagerTest {
     @Test
     fun `분리와 다운로드는 시작 검증을 기다리고 검증된 파일을 재사용한다`() = runTest {
         val files = tmp.newFolder()
-        val tier = Tier.S6_BALANCED
+        val tier = Tier.DEMUCS_6
         val file = File(files, "models/${tier.id}/${tier.fileName}").apply {
             parentFile!!.mkdirs()
             writeText("previously verified")
@@ -65,7 +65,7 @@ class ModelManagerTest {
     @Test
     fun `핀 검증에 실패한 파일을 분리에서 요구하면 거부한다`() = runTest {
         val files = tmp.newFolder()
-        val tier = Tier.S6_BALANCED
+        val tier = Tier.DEMUCS_6
         File(files, "models/${tier.id}/${tier.fileName}").apply {
             parentFile!!.mkdirs()
             writeText("stale model")
@@ -118,5 +118,61 @@ class ModelManagerTest {
 
         assertFalse(ModelManager.retainPinnedModel(file, "abc", marker))
         assertFalse(marker.exists())
+    }
+
+    @Test
+    fun `시작 검증에서 구 모델 디렉터리와 임시 파일을 정리하고 동일 핀 모델은 옮겨 재사용한다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+
+        val legacy4sDir = File(files, "models/old-4s").apply { mkdirs() }
+        File(legacy4sDir, Tier.DEMUCS_4.fileName).writeText("demucs-4s-payload")
+        File(legacy4sDir, ModelManager.SHA_MARKER).writeText(Tier.DEMUCS_4.sha256)
+
+        val retiredDir = File(files, "models/retired-model").apply { mkdirs() }
+        File(retiredDir, "model-retired.onnx").writeText("retired-model")
+        File(retiredDir, ModelManager.SHA_MARKER).writeText("0".repeat(64))
+
+        val retiredTmp = File(cache, "model_retired-model.tmp").apply { writeText("partial-old") }
+        val activeTmp = File(cache, "model_${Tier.DEMUCS_6.id}.tmp").apply { writeText("partial-active") }
+        val unrelatedTmp = File(cache, "other.tmp").apply { writeText("keep") }
+
+        val manager = ModelManager(files, cache, backgroundScope, StandardTestDispatcher(testScheduler))
+        assertTrue(legacy4sDir.exists())
+        assertTrue(retiredDir.exists())
+
+        runCurrent()
+
+        assertFalse(legacy4sDir.exists())
+        assertFalse(retiredDir.exists())
+        assertFalse(retiredTmp.exists())
+        assertTrue(activeTmp.exists())
+        assertTrue(unrelatedTmp.exists())
+
+        assertTrue(manager.isDownloaded(Tier.DEMUCS_4))
+        assertEquals(ModelState.Ready, manager.states.value[Tier.DEMUCS_4])
+        assertEquals("demucs-4s-payload", manager.modelFile(Tier.DEMUCS_4).readText())
+        assertEquals(ModelState.NotDownloaded, manager.states.value[Tier.DEMUCS_6])
+    }
+
+    @Test
+    fun `새 경로에 이미 모델이 있으면 구 모델 디렉터리만 지우고 기존 모델을 유지한다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+
+        val currentDir = File(files, "models/${Tier.DEMUCS_6.id}").apply { mkdirs() }
+        File(currentDir, Tier.DEMUCS_6.fileName).writeText("new-copy")
+        File(currentDir, ModelManager.SHA_MARKER).writeText(Tier.DEMUCS_6.sha256)
+
+        val legacyDir = File(files, "models/old-6s").apply { mkdirs() }
+        File(legacyDir, Tier.DEMUCS_6.fileName).writeText("old-copy")
+        File(legacyDir, ModelManager.SHA_MARKER).writeText(Tier.DEMUCS_6.sha256)
+
+        val manager = ModelManager(files, cache, backgroundScope, StandardTestDispatcher(testScheduler))
+        runCurrent()
+
+        assertFalse(legacyDir.exists())
+        assertTrue(manager.isDownloaded(Tier.DEMUCS_6))
+        assertEquals("new-copy", manager.modelFile(Tier.DEMUCS_6).readText())
     }
 }

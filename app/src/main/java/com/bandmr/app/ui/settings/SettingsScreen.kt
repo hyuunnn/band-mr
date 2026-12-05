@@ -45,7 +45,6 @@ import com.bandmr.app.Locator
 import com.bandmr.app.R
 import com.bandmr.app.audio.MixCache
 import com.bandmr.app.io.CacheStorage
-import com.bandmr.app.separation.ModelFamily
 import com.bandmr.app.separation.ModelState
 import com.bandmr.app.separation.SepBus
 import com.bandmr.app.separation.SepState
@@ -65,7 +64,8 @@ import java.io.File
 @Composable
 fun SettingsScreen(onOpenLicenses: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val currentTier by Locator.settings.modelTier.collectAsState(initial = Tier.S6_BALANCED.id)
+    val currentTierId by Locator.settings.modelTier.collectAsState(initial = Tier.DEMUCS_6.id)
+    val currentTier = Tier.fromId(currentTierId)
     val modelStates by Locator.modelManager.states.collectAsState()
     var busyTier by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<Tier?>(null) }
@@ -90,31 +90,28 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
             SectionHeading("한 번 받으면, 오프라인에서도", "원하는 모델을 다운로드한 뒤 선택해 주세요. 다음에 분리할 곡부터 적용돼요.")
         }
 
-        ModelFamily.entries.forEach { family ->
-            SectionHeading(family.label, family.description, Modifier.padding(top = 12.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.selectableGroup()) {
-                Tier.entries.filter { it.family == family }.forEach { tier ->
-                    ModelTierCard(
-                        tier = tier,
-                        state = modelStates[tier],
-                        selected = currentTier == tier.id,
-                        busy = busyTier != null || modelStates.values.any { it is ModelState.Downloading },
-                        onSelect = { scope.launch { Locator.settings.setModelTier(tier.id) } },
-                        onDownload = {
-                            busyTier = tier.id
-                            val selectionVersion = Locator.settings.modelSelectionVersion
-                            // 화면을 벗어나도 다운로드가 중단되지 않도록 앱 스코프에서 실행
-                            Locator.appScope.launch {
-                                runCatching {
-                                    Locator.modelManager.download(tier)
-                                    Locator.settings.selectDownloadedModel(tier.id, selectionVersion)
-                                }
-                                busyTier = null
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.selectableGroup()) {
+            Tier.entries.forEach { tier ->
+                ModelCard(
+                    tier = tier,
+                    state = modelStates[tier],
+                    selected = currentTier == tier,
+                    busy = busyTier != null || modelStates.values.any { it is ModelState.Downloading },
+                    onSelect = { scope.launch { Locator.settings.setModelTier(tier.id) } },
+                    onDownload = {
+                        busyTier = tier.id
+                        val selectionVersion = Locator.settings.modelSelectionVersion
+                        // 화면을 벗어나도 다운로드가 중단되지 않도록 앱 스코프에서 실행
+                        Locator.appScope.launch {
+                            runCatching {
+                                Locator.modelManager.download(tier)
+                                Locator.settings.selectDownloadedModel(tier.id, selectionVersion)
                             }
-                        },
-                        onDelete = { pendingDelete = tier },
-                    )
-                }
+                            busyTier = null
+                        }
+                    },
+                    onDelete = { pendingDelete = tier },
+                )
             }
         }
 
@@ -122,7 +119,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("어떤 모드를 사용할까요?", style = MaterialTheme.typography.titleSmall)
                 Text("AI OFF는 재생하면서 바로 소리를 줄일 수 있어요. AI ON은 처음 한 번 시간이 걸리지만, 악기별 볼륨을 더 세밀하게 맞출 수 있어요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("SCNet 모델은 메모리가 4GB 이상인 기기에서 사용하는 것을 권장해요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("SCNet-Roformer는 메모리가 4GB 이상인 기기에서 사용하는 것을 권장해요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
@@ -172,7 +169,7 @@ private fun ConfirmModelDeleteDialog(tier: Tier, onDismiss: () -> Unit, onConfir
 }
 
 @Composable
-private fun ModelTierCard(
+private fun ModelCard(
     tier: Tier,
     state: ModelState?,
     selected: Boolean,
@@ -190,7 +187,7 @@ private fun ModelTierCard(
         ) {
             RadioButton(selected = selected, onClick = null, enabled = ready)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(tier.cardTitle, style = MaterialTheme.typography.titleMedium)
+                Text(tier.label, style = MaterialTheme.typography.titleMedium)
                 Text("약 ${tier.approxSizeMb} MB", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (selected) StatusBadge(if (ready) "사용 중" else "선택됨", active = true)

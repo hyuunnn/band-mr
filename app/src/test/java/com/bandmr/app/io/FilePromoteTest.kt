@@ -37,7 +37,7 @@ class FilePromoteTest {
     fun `파일 승격은 없는 상위 디렉터리를 만든다`() {
         val part = tmp.newFile("model.tmp")
         part.writeBytes(payload)
-        val dest = File(tmp.root, "models/balanced/model-6s.onnx")
+        val dest = File(tmp.root, "models/demucs-6s/model-6s.onnx")
 
         FilePromote.file(part, dest)
 

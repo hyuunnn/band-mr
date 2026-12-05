@@ -36,13 +36,12 @@ AI OFF는 모델 없이 동작하는 근사 처리입니다.
 | Demucs htdemucs | 보컬·드럼·베이스·그 외 | 약 236MB |
 | Demucs htdemucs_6s | 위 4종 + 기타·피아노 | 약 178MB |
 | SCNet-Roformer | 보컬·드럼·베이스·그 외 | 약 152MB |
-| SCNet XL | 보컬·드럼·베이스·그 외 | 약 286MB |
-| SCNet XL IHF | 보컬·드럼·베이스·그 외 | 약 283MB |
 
-Demucs 6스템은 기타·피아노를 더 나누지만 보컬·드럼·베이스 품질은 4스템보다 조금 낮고, 피아노는 다른 소리가 섞일 수 있습니다. Demucs는 균형형·품질 우선을 제공합니다. 가중치는 같고 한 번에 처리하는 구간 길이(약 6초·7.8초)만 다릅니다. 분리 시간은 비슷하며 품질 우선은 학습과 같은 길이를 쓰는 대신 메모리를 조금 더 씁니다.
-SCNet-Roformer는 SCNet XL과 비슷한 품질을 더 짧은 시간에 냅니다. SCNet XL은 Demucs보다 느리고, XL IHF는 XL보다 시간이 더 걸립니다. SCNet은 메모리 4GB 이상인 기기를 권장합니다.
+Demucs 6스템은 기타·피아노를 더 분리합니다. 보컬·드럼·베이스 품질은 4스템보다 조금 낮고, 피아노에는 다른 소리가 섞일 수 있습니다.
+세 모델은 음원을 한 번에 약 6초씩 나눠 처리합니다.
+SCNet-Roformer는 메모리 4GB 이상인 기기를 권장합니다.
 분리 시간은 곡·모델·기기에 따라 달라집니다.
-모델은 [model-v3](https://github.com/hyuunnn/band-mr/releases/tag/model-v3)에서 내려받으며 SHA-256을 검증합니다.
+모델은 [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)에서 내려받으며 SHA-256을 검증합니다.
 
 ## 동작 안내
 

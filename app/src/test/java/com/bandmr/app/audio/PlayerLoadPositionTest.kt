@@ -1,6 +1,7 @@
 package com.bandmr.app.audio
 
 import com.bandmr.app.data.Song
+import com.bandmr.app.separation.Tier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -50,8 +51,8 @@ class PlayerLoadPositionTest {
 
     @Test
     fun `같은 곡의 분리 티어가 바뀌면 엔진을 다시 연다`() {
-        val before = song(tier = "balanced")
-        val after = song(tier = "4s-balanced")
+        val before = song(tier = Tier.DEMUCS_6.id)
+        val after = song(tier = Tier.DEMUCS_4.id)
         assertTrue(
             PlayerController.shouldReloadEngine(
                 currentSongId = before.id,
@@ -101,7 +102,7 @@ class PlayerLoadPositionTest {
 
     private fun song(
         id: Long = 1,
-        tier: String? = "balanced",
+        tier: String? = Tier.DEMUCS_6.id,
         stemsDir: String? = "/stems/1",
     ) = Song(
         id = id,

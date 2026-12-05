@@ -1,5 +1,6 @@
 package com.bandmr.app.data
 
+import com.bandmr.app.separation.Tier
 import com.bandmr.app.separation.withStemMutation
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -115,7 +116,7 @@ class SongDeletionTest {
         val original = song(null)
         val stems = temp.newFolder("completed-stems")
         File(stems, "vocals.wav").writeBytes(byteArrayOf(1, 2))
-        val dao = RecordingSongDao(original.copy(stemsDir = stems.absolutePath, separatedTier = "balanced"))
+        val dao = RecordingSongDao(original.copy(stemsDir = stems.absolutePath, separatedTier = Tier.DEMUCS_6.id))
         val cache = temp.newFile("mix.wav")
         withContext(Dispatchers.IO) {
             deleteSong(original, dao, temp.root) { cache.delete() }
@@ -130,7 +131,7 @@ class SongDeletionTest {
         title = "test",
         uri = "content://test/song",
         durationMs = 1_000L,
-        separatedTier = if (stems != null) "balanced" else null,
+        separatedTier = if (stems != null) Tier.DEMUCS_6.id else null,
         stemsDir = stems?.absolutePath,
     )
 

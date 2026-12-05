@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -81,6 +82,7 @@ import com.bandmr.app.separation.SepBus
 import com.bandmr.app.separation.ModelState
 import com.bandmr.app.separation.SepState
 import com.bandmr.app.separation.SeparationService
+import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.StemLayout
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.ui.components.DesignBackdrop
@@ -119,7 +121,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
     }
 
     val aiOn by Locator.settings.aiEnabled.collectAsState(initial = false)
-    val selectedTierId by Locator.settings.modelTier.collectAsState(initial = Tier.S6_BALANCED.id)
+    val selectedTierId by Locator.settings.modelTier.collectAsState(initial = Tier.DEMUCS_6.id)
     val sepState by SepBus.state.collectAsState()
 
     // 알림 '종료'로 해제된 엔진도 현재 편집값으로 다시 준비한다.
@@ -233,15 +235,30 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
     val separated = s.isSeparated
     val selectedTier = Tier.fromId(selectedTierId)
     val modelChecking = if (aiOn) isModelChecking(Locator.modelManager.states, selectedTier) else false
-    val separatedTier = if (separated) Tier.fromId(s.separatedTier) else null
-    val mixerStems = separatedTier?.displayStems ?: Stem.entries
-    val fourStemMixer = separatedTier?.layout == StemLayout.FOUR
+    val separatedTier = if (separated) Tier.findById(s.separatedTier) else null
+    val legacyLayout by produceState<StemLayout?>(
+        initialValue = null,
+        key1 = s.separatedTier,
+        key2 = s.stemsDir,
+    ) {
+        value = if (separated && separatedTier == null) {
+            val dir = s.stemsDir?.let(::File)
+            if (dir != null) withContext(Dispatchers.IO) { StemFiles.detectLayout(dir) } else null
+        } else {
+            null
+        }
+    }
+    val separatedLayout = separatedTier?.layout ?: legacyLayout
+    val separatedLabel = if (separated) separatedTier?.label ?: Tier.LEGACY_LABEL else null
+    val separatedChipLabel = separatedTier?.chipLabel ?: legacyLayout?.label ?: Tier.LEGACY_LABEL
+    val mixerStems = separatedLayout?.displayStems ?: Stem.entries
+    val fourStemMixer = separatedLayout == StemLayout.FOUR
     val runningSep = sepState as? SepState.Running
     val running = runningSep?.songId == songId
     val otherRunning = runningSep != null && runningSep.songId != songId
     val sepProgress = runningSep
     val loadedDurationMs by ctrl.durationMs.collectAsState()
-    var confirmReseparation by remember(songId, selectedTier, separatedTier, aiOn, running, otherRunning) {
+    var confirmReseparation by remember(songId, selectedTier, s.separatedTier, aiOn, running, otherRunning) {
         mutableStateOf(false)
     }
 
@@ -285,7 +302,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
         PlayerHeading(
             songId = s.id,
             title = s.title,
-            subtitle = formatTime(s.durationMs) + if (aiOn && separated) " · AI ${separatedTier?.chipLabel}" else " · 원본 오디오",
+            subtitle = formatTime(s.durationMs) + if (aiOn && separated) " · AI $separatedChipLabel" else " · 원본 오디오",
         )
 
         if (preparingSongId == songId) {
@@ -367,7 +384,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
             ModeCard(
                 aiOn = aiOn,
                 separated = separated,
-                separatedLabel = separatedTier?.label,
+                separatedLabel = separatedLabel,
                 selectedLabel = selectedTier.label,
                 canReseparate = separated && selectedTier.id != s.separatedTier,
                 modelChecking = modelChecking,
@@ -454,9 +471,9 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
         }
     }
 
-    if (confirmReseparation && separatedTier != null) {
+    if (confirmReseparation && separatedLabel != null) {
         ConfirmReseparationDialog(
-            currentLabel = separatedTier.label,
+            currentLabel = separatedLabel,
             selectedLabel = selectedTier.label,
             onDismiss = { confirmReseparation = false },
             onConfirm = {

@@ -1,6 +1,7 @@
 package com.bandmr.app.ui.library
 
 import com.bandmr.app.data.Song
+import com.bandmr.app.separation.Tier
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -39,7 +40,7 @@ class LibraryQueryTest {
         title = title,
         uri = "file://x",
         durationMs = 1_000,
-        separatedTier = if (separated) "4s-balanced" else null,
+        separatedTier = if (separated) Tier.DEMUCS_4.id else null,
         stemsDir = if (separated) "/stems/$id" else null,
     )
 }
