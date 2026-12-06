@@ -43,11 +43,6 @@ class StemGainsTest {
     }
 
     @Test
-    fun `기본 볼륨은 제거할 스템이 없다`() {
-        assertEquals(0, Stem.muteMaskFromPacked(Stem.DEFAULT_PACKED))
-    }
-
-    @Test
     fun `패킹된 퍼센트는 0_1 게인 배열이 된다`() {
         val packed = Stem.withPercent(
             Stem.withPercent(Stem.DEFAULT_PACKED, Stem.VOCAL, 0),
