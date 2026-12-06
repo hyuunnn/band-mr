@@ -205,10 +205,13 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
             playbackNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            posMs = ctrl.positionMs()
+    val seekEpoch by ctrl.seekEpoch.collectAsState()
+    // 위치는 재생 중에만 주기적으로 읽는다. 멈춰 있으면 시크·해제·준비 상태가 바뀔 때 한 번만 읽는다.
+    LaunchedEffect(playing, seekEpoch, releaseEpoch, preparingSongId) {
+        posMs = ctrl.positionMs()
+        while (playing) {
             delay(200)
+            posMs = ctrl.positionMs()
         }
     }
 
