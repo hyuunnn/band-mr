@@ -98,6 +98,7 @@ class SeparationService : Service() {
         val partDir = StemFiles.partDir(this, songId)
         try {
             acquireWakeLock()
+            setState(SepState.Running(songId, "준비 중…", 0f))
             val song = dao.get(songId) ?: error("곡을 찾을 수 없습니다")
             val tier = Tier.fromId(Locator.settings.modelTier.first())
             val preferGpu = Locator.settings.gpuAcceleration.first()

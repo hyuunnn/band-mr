@@ -466,6 +466,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
             song = s,
             aiOn = aiOn,
             separated = separated,
+            separating = running,
             stemGainsPacked = stemGainsPacked,
             semitones = semitones,
             vocalStrength = vocalStrength,
@@ -1009,6 +1010,7 @@ private fun ExportCard(
     song: com.bandmr.app.data.Song,
     aiOn: Boolean,
     separated: Boolean,
+    separating: Boolean,
     stemGainsPacked: Long,
     semitones: Int,
     vocalStrength: Float,
@@ -1072,7 +1074,7 @@ private fun ExportCard(
         }
         OutlinedButton(
             onClick = { stemsLauncher.launch(null) },
-            enabled = !exporting && separated,
+            enabled = !exporting && separated && !separating,
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             shape = MaterialTheme.shapes.small,
         ) { Text("악기별 파일 저장") }
