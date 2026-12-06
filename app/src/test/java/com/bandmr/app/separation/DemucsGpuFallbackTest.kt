@@ -238,4 +238,14 @@ class DemucsGpuFallbackTest {
         assertFalse(DemucsSeparator.gpuCrashedLastTime(marker) { disabled++ })
         assertEquals(1, disabled)
     }
+
+    @Test
+    fun `GPU 설정 저장이 실패해도 이번 분리는 CPU로 가고 표시를 남겨 다음에 다시 끈다`() = runTest {
+        val marker = tmp.newFile("gpu")
+        assertTrue(DemucsSeparator.gpuCrashedLastTime(marker) { throw java.io.IOException("disk full") })
+        assertTrue(marker.exists())
+
+        assertTrue(DemucsSeparator.gpuCrashedLastTime(marker) {})
+        assertFalse(marker.exists())
+    }
 }
