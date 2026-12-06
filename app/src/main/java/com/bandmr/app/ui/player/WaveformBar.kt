@@ -1,9 +1,8 @@
 package com.bandmr.app.ui.player
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
@@ -67,15 +66,23 @@ fun WaveformBar(
                 }
             }
             .pointerInput(duration) {
-                awaitEachGesture {
-                    val down = awaitFirstDown()
+                detectTapGestures { offset ->
                     latestDraggingChange(true)
-                    latestDrag(xToMs(down.position.x, size.width, duration))
-                    drag(down.id) { change ->
-                        latestDrag(xToMs(change.position.x, size.width, duration))
-                        change.consume()
-                    }
+                    latestDrag(xToMs(offset.x, size.width, duration))
                     latestDragEnd()
+                }
+            }
+            .pointerInput(duration) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        latestDraggingChange(true)
+                        latestDrag(xToMs(offset.x, size.width, duration))
+                    },
+                    onDragEnd = { latestDragEnd() },
+                    onDragCancel = { latestDragEnd() },
+                ) { change, _ ->
+                    change.consume()
+                    latestDrag(xToMs(change.position.x, size.width, duration))
                 }
             },
     ) {
