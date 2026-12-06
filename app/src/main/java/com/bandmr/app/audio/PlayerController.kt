@@ -152,7 +152,7 @@ class PlayerController(private val context: Context) {
         isPlaying.value = false
         // 캐시 준비 완료 자동 재생에 대기해 둔 의도까지 취소한다 — 두면 포커스 상실·이어폰
         // 분리 직후 준비가 끝나는 시점에 방금 멈춘 명령을 뒤집고 스피커로 재생이 시작된다
-        pendingResumePlay = false
+        pendingPlayback.value = false
         abandonFocus()
     }
 
@@ -189,10 +189,13 @@ class PlayerController(private val context: Context) {
             snapIntoLoopIfNeeded()
             return
         }
-        val wasPlaying = activeIsPlaying()
+        val waitingToPlay = pendingPlayback.value && pendingResumeSongId == currentSong?.id
+        val wasPlaying = activeIsPlaying() || (waitingToPlay && !songChanged)
         val pos = startPositionMs(songChanged, positionMs())
 
         releaseEngines()
+        if (songChanged) pendingResumeSongId?.let { clearPendingResume(it) }
+        if (waitingToPlay && songChanged && !wasPlaying) abandonFocus()
         aiMode = newAiMode
         currentSong = song
         nowPlayingTitle.value = song.title
@@ -209,6 +212,10 @@ class PlayerController(private val context: Context) {
         // 같은 규칙. 여기만 빠져 있으면 새 엔진이 시작하지 않은 경우(스템이 비어 totalFrames==0 등)
         // 화면·알림이 재생 중으로 남는다. 캐시 준비 중이면 엔진이 없어 false — 실제로 무음이므로 맞다
         isPlaying.value = activeIsPlaying()
+        if (active != null) {
+            clearPendingResume(song.id)
+            if (wasPlaying && !isPlaying.value) abandonFocus()
+        }
     }
 
     private fun loadMixer(song: Song, gains: FloatArray, semi: Int, speed: Float, wasPlaying: Boolean, pos: Long) {
@@ -237,7 +244,6 @@ class PlayerController(private val context: Context) {
             return
         }
         attachSource(player, mask, semi, speed, wasPlaying, pos)
-        clearPendingResume(song.id)
     }
 
     /**
@@ -284,19 +290,19 @@ class PlayerController(private val context: Context) {
 
     // 캐시 준비 중 저장해 둔 재생 의도 (준비 완료 직후 자동 반영)
     private var pendingResumeSongId: Long? = null
-    private var pendingResumePlay = false
+    internal val pendingPlayback = MutableStateFlow(false)
     private var pendingResumePosMs = 0L
 
     private fun pendingResume(songId: Long, play: Boolean, posMs: Long) {
         pendingResumeSongId = songId
-        pendingResumePlay = play
+        pendingPlayback.value = play
         pendingResumePosMs = posMs
     }
 
     private fun clearPendingResume(songId: Long) {
         if (pendingResumeSongId == songId) {
             pendingResumeSongId = null
-            pendingResumePlay = false
+            pendingPlayback.value = false
             pendingResumePosMs = 0L
         }
     }
@@ -328,7 +334,7 @@ class PlayerController(private val context: Context) {
                         lastMask,
                         lastSemitones,
                         lastSpeed,
-                        resume && pendingResumePlay,
+                        resume && pendingPlayback.value,
                         if (resume) pendingResumePosMs else 0L,
                     )
                     applyLoopToEngines()
@@ -377,7 +383,9 @@ class PlayerController(private val context: Context) {
      * 상실·이어폰 분리)가 끼면 명령이 정반대로 뒤집힌다 — 그래서 절대 명령을 그대로 받는다.
      * 이미 그 상태여도 안전하다(엔진의 play/pause와 포커스 요청·반납이 모두 멱등).
      */
-    fun setPlaying(shouldPlay: Boolean) {
+    fun setPlaying(shouldPlay: Boolean) = setPlaying(shouldPlay, startService = true)
+
+    internal fun setPlaying(shouldPlay: Boolean, startService: Boolean) {
         if (shouldPlay && !requestFocus()) return // 포커스 거부 시 재생하지 않음
         val engine = active
         if (engine != null) {
@@ -385,7 +393,7 @@ class PlayerController(private val context: Context) {
             // isPlaying이 켜지는 시점에 띄우면 준비 완료 자동 재생이 화면 이탈 뒤에 일어날 때
             // 백그라운드 startForegroundService로 죽거나, 화면이 dispose돼 아예 안 뜬다
             if (shouldPlay) {
-                PlaybackService.start(context)
+                if (startService) PlaybackService.start(context)
                 engine.play()
             } else engine.pause()
             isPlaying.value = engine.isPlaying
@@ -407,7 +415,7 @@ class PlayerController(private val context: Context) {
         // 실패 후라면 beginPrepare가 재시도 진입점이 된다 (준비 중이면 no-op)
         val song = currentSong ?: run { abandonFocus(); return }
         val keepPos = if (pendingResumeSongId == song.id) pendingResumePosMs else 0L
-        PlaybackService.start(context)
+        if (startService) PlaybackService.start(context)
         pendingResume(song.id, true, keepPos)
         beginPrepare(song.id, song.uri.toUri())
     }
@@ -419,7 +427,7 @@ class PlayerController(private val context: Context) {
             engine.seekToFrame(msToFrames(target))
         } else {
             // 엔진이 없으면 준비 완료 후 이어갈 위치만 기억한다
-            pendingResume(currentSong?.id ?: return, pendingResumePlay, target)
+            pendingResume(currentSong?.id ?: return, pendingPlayback.value, target)
         }
         // 알림 미디어 카드가 진행바를 바로 따라오게 한다(앱 → 알림 방향 반영)
         seekEpoch.value += 1
@@ -461,10 +469,7 @@ class PlayerController(private val context: Context) {
             startFrame = PlaybackLoop.DISABLED_FRAME
             endFrame = PlaybackLoop.DISABLED_FRAME
         }
-        eachEngine {
-            it.loopStartFrame = startFrame
-            it.loopEndFrame = endFrame
-        }
+        eachEngine { it.setLoopFrames(startFrame, endFrame) }
     }
 
     /** 스템 유지 퍼센트. 믹서 게인과 AI OFF 뮤트 마스크를 같이 갱신한다. */

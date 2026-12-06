@@ -2,8 +2,10 @@ package com.bandmr.app.youtube
 
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.SongDao
+import com.bandmr.app.data.songRegistrationMutex
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 
@@ -23,9 +25,11 @@ internal suspend fun importYouTubeSong(
     val downloaded = downloadSong()
     var inserted: Song? = null
     try {
-        coroutineContext.ensureActive()
-        withContext(NonCancellable) {
-            inserted = downloaded.copy(id = dao.insert(downloaded))
+        songRegistrationMutex.withLock {
+            coroutineContext.ensureActive()
+            withContext(NonCancellable) {
+                inserted = downloaded.copy(id = dao.insert(downloaded))
+            }
         }
         coroutineContext.ensureActive()
         val song = requireNotNull(inserted)

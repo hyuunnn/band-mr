@@ -2,6 +2,7 @@ package com.bandmr.app.audio
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicReference
 
 class AudioTrackEngineTest {
@@ -80,6 +81,7 @@ class AudioTrackEngineTest {
         val worker = Thread {
             try { result.set(engine.await()) } catch (t: Throwable) { failure.set(t) }
         }.apply { isDaemon = true }
+        engine.setWorker(worker)
         try {
             synchronized(engine.lock) {
                 worker.start()
@@ -103,6 +105,7 @@ class AudioTrackEngineTest {
         engine.setFlag("running", true)
         val result = AtomicReference<Boolean>()
         val worker = Thread { result.set(engine.await()) }.apply { isDaemon = true }
+        engine.setWorker(worker)
         try {
             worker.start()
             awaitState(worker, Thread.State.WAITING)
@@ -119,20 +122,140 @@ class AudioTrackEngineTest {
         }
     }
 
+    @Test(timeout = 5000)
+    fun `짧은 곡도 모든 PCM이 소비되기 전에는 종료하지 않는다`() {
+        val output = Output(capacityFrames = 4)
+        val engine = Engine(frames = 4, output = output)
+        try {
+            engine.play()
+            await { output.frames() == listOf(0, 1, 2, 3) && output.playing }
+            assertTrue(engine.isPlaying)
+            assertFalse(engine.hasCallback())
+
+            output.head = 3u
+            assertTrue(engine.isPlaying)
+            output.head = 4u
+            await { engine.hasCallback() }
+            assertFalse(engine.isPlaying)
+            assertTrue(output.stopped)
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun `A B 반복은 부분 쓰기를 이어서 B 직전과 A부터의 PCM을 보존한다`() {
+        val output = Output(capacityFrames = 11)
+        val engine = Engine(frames = 20, output = output)
+        try {
+            engine.setLoopFrames(2, 5)
+            engine.seekToFrame(2)
+            engine.play()
+            await { output.frames().size == 11 }
+            assertEquals(listOf(2, 3, 4, 2, 3, 4, 2, 3, 4, 2, 3), output.frames())
+            assertEquals(0, output.flushes)
+            assertTrue(engine.isPlaying)
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun `끝을 재생하는 동안 반복을 걸면 종료하지 않고 A부터 이어 쓴다`() {
+        val output = Output(capacityFrames = 10)
+        val engine = Engine(frames = 5, output = output)
+        try {
+            engine.play()
+            await { output.frames().size == 5 }
+            engine.setLoopFrames(1, 4)
+            await { output.frames().size == 10 }
+            assertEquals(listOf(0, 1, 2, 3, 4, 1, 2, 3, 1, 2), output.frames())
+            assertFalse(engine.hasCallback())
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun `곡끝 큐를 기다리는 동안 시크하고 재생하면 이전 곡끝 통보를 보내지 않는다`() {
+        val output = Output(capacityFrames = 6)
+        val engine = Engine(frames = 4, output = output)
+        try {
+            engine.play()
+            await { output.frames().size == 4 }
+            engine.seekToFrame(2)
+            await { output.frames().size == 6 }
+            assertEquals(listOf(0, 1, 2, 3, 2, 3), output.frames())
+            assertEquals(1, output.flushes)
+            assertTrue(engine.isPlaying)
+            assertFalse(engine.hasCallback())
+        } finally {
+            engine.release()
+        }
+    }
+
+    private fun await(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 1_000_000_000L
+        while (!condition() && System.nanoTime() < deadline) Thread.sleep(1)
+        assertTrue(condition())
+    }
+
     private fun awaitState(thread: Thread, state: Thread.State) {
         val deadline = System.nanoTime() + 1_000_000_000L
         while (thread.state != state && System.nanoTime() < deadline) Thread.yield()
         assertEquals(state, thread.state)
     }
 
-    private class Engine(onEnded: () -> Unit = {}) : AudioTrackEngine("test", onEnded) {
-        private val callbacks = ArrayDeque<() -> Unit>()
+    private class Output(private val capacityFrames: Int) : PlaybackOutput {
+        private val written = mutableListOf<Int>()
+
+        @Volatile var head = 0u
+        @Volatile override var playing = false
+        @Volatile var stopped = false
+        @Volatile var flushes = 0
+
+        override val playbackHead: UInt get() = head
+
+        @Synchronized
+        override fun write(pcm: ShortArray, offset: Int, samples: Int): Int {
+            val frames = minOf(1, samples / 2, capacityFrames - written.size)
+            repeat(frames) { written += pcm[offset + it * 2].toInt() }
+            return frames * 2
+        }
+
+        @Synchronized fun frames(): List<Int> = written.toList()
+
+        override fun play() { playing = true }
+        override fun pause() { playing = false }
+        override fun stop() { playing = false; stopped = true }
+        override fun flush() { flushes++; head = 0u }
+        override fun setSpeed(speed: Float) {}
+        override fun release() {}
+    }
+
+    private class Engine(
+        frames: Long = 44_100,
+        private val output: Output? = null,
+        onEnded: () -> Unit = {},
+    ) : AudioTrackEngine("test", onEnded) {
+        private val callbacks = ConcurrentLinkedQueue<() -> Unit>()
         var finishCalls = 0
-        override val totalFrames = 44_100L
+        override val totalFrames = frames
         override val sampleRate = PIPELINE_SAMPLE_RATE
-        override fun renderChunk(posFrames: Long, request: Int) = 0
+
+        override fun openOutput(): PlaybackOutput = checkNotNull(output)
+
+        override fun renderChunk(posFrames: Long, request: Int): Int {
+            repeat(request) { frame ->
+                val sample = (posFrames + frame).toShort()
+                outShort[frame * 2] = sample
+                outShort[frame * 2 + 1] = sample
+            }
+            return request
+        }
+
         override fun closeSources() {}
-        override fun postToMain(callback: () -> Unit) { callbacks.addLast(callback) }
+        override fun postToMain(callback: () -> Unit) { callbacks.add(callback) }
         override fun finish() { finishCalls++; super.finish() }
         val lock get() = stateLock
         fun setPosition(frame: Long) { framePos = frame }
@@ -141,10 +264,14 @@ class AudioTrackEngineTest {
                 .apply { isAccessible = true }.invoke(this)
         }
         fun end() = finish()
-        fun deliver() = callbacks.removeFirst().invoke()
+        fun hasCallback() = callbacks.isNotEmpty()
+        fun deliver() = callbacks.remove().invoke()
         fun stop() = stopEngine()
         fun setFlag(name: String, value: Boolean) {
             AudioTrackEngine::class.java.getDeclaredField(name).apply { isAccessible = true }.setBoolean(this, value)
+        }
+        fun setWorker(thread: Thread) {
+            AudioTrackEngine::class.java.getDeclaredField("thread").apply { isAccessible = true }.set(this, thread)
         }
         fun await(): Boolean = AudioTrackEngine::class.java.getDeclaredMethod("awaitPlayback")
             .apply { isAccessible = true }.invoke(this) as Boolean

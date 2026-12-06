@@ -17,9 +17,8 @@ import android.os.Looper
  *  - [renderChunk]: [AudioTrackEngine.CHUNK] 이하 프레임을 [outShort]에 렌더
  *  - [closeSources]: 보유한 WAV 리더 정리
  *
- * 스레드 규약: track/running/isPlaying/framePos는 오디오 스레드와 UI 스레드가 함께
- * 건드리므로 @Volatile로 가시성을 보장하고, framePos 갱신은 stateLock 아래에서
- * 기존 값 비교로만 한다(진행 중 시크가 끼어들면 스테일 값으로 덮어쓰지 않음).
+ * AudioTrack에 쓰는 동작과 사용자 시크·일시정지는 stateLock으로 직렬화한다. 렌더링은
+ * 락 밖에서 하고, 그 사이 출력이 초기화된 청크는 출력에 쓰지 않는다.
  */
 abstract class AudioTrackEngine(
     private val threadName: String,
@@ -28,9 +27,9 @@ abstract class AudioTrackEngine(
 
     private var thread: Thread? = null
 
-    // 오디오 스레드가 생성하고 UI 스레드가 speed 적용 시 읽으므로 가시성 보장 필요
-    @Volatile
-    protected var track: AudioTrack? = null
+    private var output: PlaybackOutput? = null
+    private var outputEpoch = 0L
+    private var submittedFrames = 0L
 
     // wait/notify가 필요한 모니터 객체 — kotlin.Any에는 이 메서드가 없어 java.lang.Object를 쓴다
     protected val stateLock = Object()
@@ -87,12 +86,16 @@ abstract class AudioTrackEngine(
             }
         }
 
-    /** A-B 반복. [PlaybackLoop.DISABLED_FRAME]이면 꺼짐. 오디오 스레드가 읽는다. */
-    @Volatile
-    var loopStartFrame: Long = PlaybackLoop.DISABLED_FRAME
+    private var loopStartFrame = PlaybackLoop.DISABLED_FRAME
+    private var loopEndFrame = PlaybackLoop.DISABLED_FRAME
 
-    @Volatile
-    var loopEndFrame: Long = PlaybackLoop.DISABLED_FRAME
+    fun setLoopFrames(start: Long, end: Long) {
+        synchronized(stateLock) {
+            loopStartFrame = start
+            loopEndFrame = end
+            stateLock.notifyAll()
+        }
+    }
 
     // 시크가 세우고 오디오 스레드가 소비하는 리셋 요청.
     // DSP 프로세서(특히 SpectralStage FIFO)는 스레드 안전하지 않아 UI 스레드에서 직접
@@ -113,42 +116,41 @@ abstract class AudioTrackEngine(
     fun positionFrames(): Long = framePos
 
     fun play() {
-        if (totalFrames == 0L) return
-        val limit = PlaybackLoop.limitFrames(totalFrames, loopStartFrame, loopEndFrame)
-        // ms 양자화 때문에 "끝"이 끝보다 수십 프레임 앞일 수 있다 — PlaybackLoop.isAtLimit KDoc 참조
-        if (PlaybackLoop.isAtLimit(framePos, limit, sampleRate)) {
-            seekToFrame(PlaybackLoop.restartFrame(loopStartFrame, loopEndFrame) ?: 0)
-        }
         synchronized(stateLock) {
+            if (released || totalFrames == 0L || isPlaying) return
+            val limit = PlaybackLoop.limitFrames(totalFrames, loopStartFrame, loopEndFrame)
+            // 끝 위치는 UI의 ms 왕복 변환으로 몇 프레임 앞에 올 수 있다.
+            if (PlaybackLoop.isAtLimit(framePos, limit, sampleRate)) {
+                seekToFrame(PlaybackLoop.restartFrame(loopStartFrame, loopEndFrame) ?: 0)
+            }
             isPlaying = true
+            startEngineIfNeeded()
             stateLock.notifyAll()
         }
-        startEngineIfNeeded()
-        applySpeed()
     }
 
     fun pause() {
         synchronized(stateLock) {
+            if (!isPlaying) return
             isPlaying = false
-            // flush로 대기 중인 WRITE_BLOCKING write를 확실히 풀어준다 (스레드 정지 방지)
-            track?.let { runCatching { it.pause(); it.flush() } }
+            discardQueuedOutput()
         }
     }
 
     fun seekToFrame(frame: Long) {
-        val f = frame.coerceIn(0, maxOf(0, totalFrames))
         synchronized(stateLock) {
-            framePos = f
-            // 프로세서 리셋은 오디오 스레드가 렌더 직전에 제자리로 수행한다(스레드 안전성).
-            // 여기서 객체를 새로 만들면 스크럽 중 초당 10회 × 180KB가 재할당된다.
-            processorsDirty = true
-            track?.pause()
-            track?.flush()
-            if (isPlaying && totalFrames > 0) {
-                track?.play()
-                applySpeed()
-            }
+            framePos = frame.coerceIn(0, maxOf(0, totalFrames))
+            discardQueuedOutput()
         }
+    }
+
+    /** 명시적인 시크·일시정지만 이미 큐에 있는 오디오를 버린다. */
+    private fun discardQueuedOutput() {
+        outputEpoch++
+        submittedFrames = 0
+        processorsDirty = true
+        output?.let { runCatching { it.pause(); it.flush() } }
+        stateLock.notifyAll()
     }
 
     fun release() {
@@ -178,8 +180,10 @@ abstract class AudioTrackEngine(
 
     /** 곡 끝 처리. 종료 전에 할 일이 있으면 확장한다 */
     protected open fun finish() {
-        synchronized(stateLock) { isPlaying = false }
-        track?.pause()
+        synchronized(stateLock) {
+            isPlaying = false
+            output?.stop()
+        }
         // 대기 중 해제되거나 다시 재생됐으면 이전 종료 통보는 폐기한다.
         postToMain { if (!released && !isPlaying) onEndedCallback() }
     }
@@ -223,74 +227,144 @@ abstract class AudioTrackEngine(
     }
 
     private fun applySpeed() {
-        PlaybackSpeed.applyTo(track, speed)
+        synchronized(stateLock) {
+            output?.takeIf { it.playing }?.setSpeed(speed)
+        }
     }
 
     private fun startEngineIfNeeded() {
         if (thread?.isAlive == true) return
         running = true
-        thread = Thread({ loop() }, threadName).apply {
+        thread = Thread(::loop, threadName).apply {
             priority = Thread.MAX_PRIORITY
             start()
         }
     }
 
-    private fun wrapOrFinish() {
+    /** B까지 넣은 출력 뒤에 A부터의 출력을 이어 쓴다. 리셋은 다음 렌더에서 소비한다. */
+    private fun wrapOrFinish(epoch: Long, sink: PlaybackOutput) {
+        if (!isCurrentOutput(epoch)) return
+        if (!PlaybackLoop.framesArmed(loopStartFrame, loopEndFrame)) drainOutput(epoch, sink)
+        if (!isCurrentOutput(epoch)) return
+
         val restart = PlaybackLoop.restartFrame(loopStartFrame, loopEndFrame)
-        if (restart != null) seekToFrame(restart) else finish()
+        if (restart != null) {
+            framePos = restart
+            processorsDirty = true
+        } else {
+            finish()
+        }
     }
 
-    private fun loop() {
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
-        track = buildTrack()
-        applySpeed()
-        var writeFailed = false
-        while (running) {
-            if (!awaitPlayback()) break
-            if (track == null) continue
-
-            val pos: Long
-            val limit: Long
-            // 리셋 소비는 framePos·limit 읽기와 원자적이어야 한다(위 consumeResetRequest 주석 참조)
-            synchronized(stateLock) {
-                consumeResetRequest()
-                pos = framePos
-                limit = PlaybackLoop.limitFrames(totalFrames, loopStartFrame, loopEndFrame)
-            }
-            if (pos >= limit) {
-                wrapOrFinish()
-                continue
-            }
-            val request = PlaybackLoop.chunkFrames(pos, limit, CHUNK)
-            val produced = renderChunk(pos, request)
-            if (produced <= 0) {
-                wrapOrFinish()
-                continue
-            }
-            val wrote = track?.write(outShort, 0, produced * 2, AudioTrack.WRITE_BLOCKING) ?: 0
-            if (wrote < 0) {
-                writeFailed = true
+    /** 종료 콜백은 Android가 마지막 PCM 프레임을 소비한 뒤 보낸다. */
+    private fun drainOutput(epoch: Long, sink: PlaybackOutput) {
+        if (submittedFrames == 0L) return
+        val target = submittedFrames.toUInt()
+        var lastHead = sink.playbackHead
+        var lastProgress = System.nanoTime()
+        while (isCurrentOutput(epoch) && !PlaybackLoop.framesArmed(loopStartFrame, loopEndFrame) &&
+            (lastHead - target) > Int.MAX_VALUE.toUInt()
+        ) {
+            stateLock.wait(OUTPUT_WAIT_MS)
+            val head = sink.playbackHead
+            val now = System.nanoTime()
+            if (head != lastHead) {
+                lastProgress = now
+                lastHead = head
+            } else if (now - lastProgress >= DRAIN_STALL_NS) {
                 break
             }
-            // 진행 중 시크가 끼어들었으면(framePos 변경) 스테일 값으로 덮어쓰지 않는다
+        }
+    }
+
+    private fun isCurrentOutput(epoch: Long): Boolean =
+        running && isPlaying && outputEpoch == epoch && thread === Thread.currentThread()
+
+    private fun loop() {
+        val sink = try {
+            openOutput()
+        } catch (failure: Exception) {
+            android.util.Log.e(threadName, "오디오 출력 열기 실패", failure)
             synchronized(stateLock) {
-                if (framePos == pos) framePos += produced
-                // 이 바퀴 도중 pause()가 끼었으면(위 write가 flush로 풀린 것일 수 있다) 트랙을
-                // 다시 켜지 않는다. 판정·재시작을 pause()의 track.pause()와 같은 락 안에서
-                // 직렬화하지 않으면 그 사이에 pause가 끼어 isPlaying=false인데 트랙만
-                // PLAYING으로 남고, flush로 비워진 큐에 쓴 청크 하나가 pause 뒤에 새어 들린다.
-                // 정상 경로(첫 시작·재개)는 play()/seekToFrame이 먼저 isPlaying=true를 세우므로
-                // 가드에 걸리지 않는다
-                if (isPlaying && track?.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                    track?.play()
-                    applySpeed()
+                if (thread === Thread.currentThread()) onOutputError()
+            }
+            return
+        }
+        var closedAfterError = false
+        try {
+            synchronized(stateLock) {
+                if (thread !== Thread.currentThread() || !running) return
+                output = sink
+                submittedFrames = 0
+            }
+            while (awaitPlayback()) {
+                val pos: Long
+                val limit: Long
+                val epoch: Long
+                synchronized(stateLock) {
+                    epoch = outputEpoch
+                    if (!running || thread !== Thread.currentThread()) break
+                    if (!isPlaying) continue
+                    consumeResetRequest()
+                    pos = framePos
+                    limit = PlaybackLoop.limitFrames(totalFrames, loopStartFrame, loopEndFrame)
+                }
+                if (pos >= limit) {
+                    synchronized(stateLock) {
+                        if (framePos >= PlaybackLoop.limitFrames(totalFrames, loopStartFrame, loopEndFrame)) {
+                            wrapOrFinish(epoch, sink)
+                        }
+                    }
+                    continue
+                }
+                val produced = renderChunk(pos, PlaybackLoop.chunkFrames(pos, limit, CHUNK))
+                if (produced <= 0) {
+                    synchronized(stateLock) { wrapOrFinish(epoch, sink) }
+                    continue
+                }
+                if (!writeChunk(epoch, sink, produced)) {
+                    closedAfterError = true
+                    break
+                }
+            }
+        } finally {
+            if (!closedAfterError) {
+                synchronized(stateLock) {
+                    if (output === sink) output = null
+                    sink.release()
                 }
             }
         }
-        track?.release()
-        track = null
-        if (writeFailed) onOutputError()
     }
+
+    /** 짧은 쓰기는 남은 샘플부터 계속한다. 실패하면 락 안에서 트랙을 닫고 false를 반환한다. */
+    private fun writeChunk(epoch: Long, sink: PlaybackOutput, frames: Int): Boolean =
+        synchronized(stateLock) {
+            val samples = frames * 2
+            var offset = 0
+            while (offset < samples && isCurrentOutput(epoch)) {
+                val written = sink.write(outShort, offset, samples - offset)
+                if (written < 0) {
+                    processorsDirty = true // 다음 트랙에서 실제로 쓴 위치부터 다시 렌더한다.
+                    output = null
+                    sink.release()
+                    onOutputError()
+                    return false
+                }
+                if (written == 0) {
+                    stateLock.wait(OUTPUT_WAIT_MS)
+                    continue
+                }
+                submittedFrames += written / 2
+                framePos += written / 2
+                offset += written
+                if (!sink.playing) {
+                    sink.play()
+                    sink.setSpeed(speed)
+                }
+            }
+            true
+        }
 
     /** 실패한 트랙을 닫은 뒤 호출한다. 곡 끝의 DSP flush 없이 위치를 보존해 재시도할 수 있다. */
     private fun onOutputError() {
@@ -305,31 +379,29 @@ abstract class AudioTrackEngine(
 
     private fun awaitPlayback(): Boolean = synchronized(stateLock) {
         // stop의 notify가 락 획득보다 먼저 지나가도 종료된 스레드는 대기하지 않는다.
-        while (running && !isPlaying) stateLock.wait()
-        running
+        while (running && !isPlaying && thread === Thread.currentThread()) stateLock.wait()
+        running && thread === Thread.currentThread()
     }
 
     protected fun stopEngine() {
-        synchronized(stateLock) {
+        val oldThread = synchronized(stateLock) {
             isPlaying = false
             running = false
-            stateLock.notifyAll()
+            discardQueuedOutput()
+            output = null
+            thread.also { thread = null }
         }
-        thread?.join(500)
-        thread = null
-        track?.let {
-            runCatching { it.pause(); it.flush(); it.release() }
-        }
-        track = null
+        if (oldThread !== Thread.currentThread()) oldThread?.join(500)
     }
 
-    private fun buildTrack(): AudioTrack {
+    internal open fun openOutput(): PlaybackOutput {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT,
         ).coerceAtLeast(4096)
-        return AudioTrack.Builder()
+        val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -346,9 +418,40 @@ abstract class AudioTrackEngine(
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setBufferSizeInBytes(minBuf * 4)
             .build()
+        // 짧은 파일이나 끝부분 시크도 첫 write의 PCM만으로 재생을 시작할 수 있어야 한다.
+        track.setStartThresholdInFrames(1)
+        return AndroidPlaybackOutput(track)
     }
 
     companion object {
         protected const val CHUNK = 2048
+        private const val OUTPUT_WAIT_MS = 10L
+        private const val DRAIN_STALL_NS = 5_000_000_000L
     }
+}
+
+internal interface PlaybackOutput {
+    val playbackHead: UInt
+    val playing: Boolean
+    fun write(pcm: ShortArray, offset: Int, samples: Int): Int
+    fun play()
+    fun pause()
+    fun stop()
+    fun flush()
+    fun setSpeed(speed: Float)
+    fun release()
+}
+
+private class AndroidPlaybackOutput(private val track: AudioTrack) : PlaybackOutput {
+    override val playbackHead: UInt get() = track.playbackHeadPosition.toUInt()
+    override val playing: Boolean get() = track.playState == AudioTrack.PLAYSTATE_PLAYING
+    override fun write(pcm: ShortArray, offset: Int, samples: Int): Int =
+        track.write(pcm, offset, samples, AudioTrack.WRITE_NON_BLOCKING)
+
+    override fun play() = track.play()
+    override fun pause() = track.pause()
+    override fun stop() = track.stop()
+    override fun flush() = track.flush()
+    override fun setSpeed(speed: Float) = PlaybackSpeed.applyTo(track, speed)
+    override fun release() = track.release()
 }

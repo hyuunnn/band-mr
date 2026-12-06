@@ -19,7 +19,7 @@ android {
         applicationId = "com.bandmr.app"
         minSdk = 33
         targetSdk = 36
-        versionCode = 16
+        versionCode = 17
         versionName = "0.1.15"
 
         ndk {

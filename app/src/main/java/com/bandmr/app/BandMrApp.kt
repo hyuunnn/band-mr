@@ -6,6 +6,7 @@ import androidx.core.net.toUri
 import com.bandmr.app.audio.MixCache
 import com.bandmr.app.audio.PlayerController
 import com.bandmr.app.data.AppDatabase
+import com.bandmr.app.data.cleanUpInterruptedLocalImports
 import com.bandmr.app.data.SettingsStore
 import com.bandmr.app.data.Song
 import com.bandmr.app.export.Exporter
@@ -14,6 +15,7 @@ import com.bandmr.app.io.SourceFiles
 import com.bandmr.app.separation.ModelManager
 import com.bandmr.app.separation.StemFiles
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,6 +44,7 @@ class BandMrApp : Application() {
             try {
                 // 구 모델 정리·이전을 설정/AI 화면 진입 여부와 무관하게 시작 IO에서 기동한다.
                 Locator.modelManager
+                cleanUpInterruptedLocalImports(this@BandMrApp)
                 val songs = Locator.songDao.getAllOnce()
                 cleanUpOrphans(songs.mapTo(HashSet()) { it.id })
                 cleanUpSourceFiles(songs)
@@ -49,6 +52,8 @@ class BandMrApp : Application() {
                 throw cancelled
             } catch (failure: Throwable) {
                 Log.w(TAG, "시작 정리 실패", failure)
+            } finally {
+                Locator.startupCleanup.complete(Unit)
             }
         }
     }
@@ -88,6 +93,9 @@ object Locator {
 
     /** 화면 수명과 무관하게 끝까지 실행되어야 하는 작업용 (모델 다운로드, 유튜브 임포트 등) */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** 삭제된 곡의 캐시·원본 정리가 끝나야 새 임포트로 같은 경로를 사용할 수 있다. */
+    internal val startupCleanup = CompletableDeferred<Unit>()
 
     fun init(app: Application) {
         appContext = app

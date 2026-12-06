@@ -69,16 +69,7 @@ object MixCache {
             val dir = dir(context).apply { mkdirs() }
             val part = File(dir, "${final.name}.part")
             try {
-                val frames = WavWriter.create(part, PIPELINE_SAMPLE_RATE).use { writer ->
-                    AudioDecode.decodeTo44kStereo(context, sourceUri, checkCancelled) { buf, n ->
-                        writer.writeShorts(buf, n)
-                    }
-                }
-                // 0프레임이면 헤더만 있는 44바이트 WAV가 남는다. 그걸 승격하면 "열리는데 길이가
-                // 0인" 캐시가 정식 파일로 공개되고 재생 버튼이 영구 무반응이 된다 — 어떤 기존
-                // 안전장치에도 걸리지 않는다(`MixCacheWavTest`가 그 이유를 실행으로 고정한다).
-                // 여기서 던지면 호출부의 실패 경로로 나간다(prepareFailedSongId·내보내기 오류).
-                check(frames > 0) { "곡에서 소리를 찾지 못했습니다 (빈 오디오)" }
+                decodeToWav(context, sourceUri, part, checkCancelled)
                 checkCancelled()
                 FilePromote.file(part, final)
                 return final
@@ -88,5 +79,22 @@ object MixCache {
                 part.delete()
             }
         }
+    }
+
+    /** 닫힌 WAV의 프레임 수를 반환한다. 호출자가 임시 파일 정리와 승격을 맡는다. */
+    internal fun decodeToWav(
+        context: Context,
+        sourceUri: Uri,
+        part: File,
+        checkCancelled: () -> Unit,
+    ): Long {
+        val frames = WavWriter.create(part, PIPELINE_SAMPLE_RATE).use { writer ->
+            AudioDecode.decodeTo44kStereo(context, sourceUri, checkCancelled) { buf, n ->
+                writer.writeShorts(buf, n)
+            }
+        }
+        // 헤더만 있는 WAV도 WavReader가 열 수 있으므로 빈 오디오는 승격 전에 거부한다.
+        check(frames > 0) { "곡에서 소리를 찾지 못했습니다 (빈 오디오)" }
+        return frames
     }
 }

@@ -154,9 +154,9 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
     }
     val playbackNotifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) {
-        // 허용 직후 알림을 다시 게시해 shade에 보이게 한다 (서비스는 이미 기동 상태일 수 있다)
-        PlaybackService.start(Locator.context)
+    ) { granted ->
+        // 권한 창이 떠 있는 동안 재생을 끝낸 경우에는 서비스를 다시 띄우지 않는다.
+        if (granted && ctrl.isPlaying.value) PlaybackService.start(Locator.context)
     }
 
     val preparingSongId by ctrl.preparingSongId.collectAsState()

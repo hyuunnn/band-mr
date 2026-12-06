@@ -17,7 +17,7 @@ class PlaybackChangesTest {
         val title = MutableStateFlow<String?>("song")
         val observed = mutableListOf<Pair<String?, Boolean>>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            collectPlaybackChanges(playing, title) { observed += title.value to playing.value }
+            collectPlaybackChanges(playing, title, MutableStateFlow(false)) { observed += title.value to playing.value }
         }
         runCurrent()
         title.value = null
@@ -35,7 +35,7 @@ class PlaybackChangesTest {
             val title = MutableStateFlow<String?>("song")
             val observed = mutableListOf<Pair<String?, Boolean>>()
             val observer = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-                collectPlaybackChanges(playing, title) { observed += title.value to playing.value }
+                collectPlaybackChanges(playing, title, MutableStateFlow(false)) { observed += title.value to playing.value }
             }
             runCurrent()
             playing.value = false
@@ -45,5 +45,20 @@ class PlaybackChangesTest {
             assertEquals(null to false, observed.last())
             observer.cancel()
         }
+    }
+
+    @Test
+    fun `대기 중인 재생 의도가 해제되면 FGS를 내릴 수 있다`() = runTest {
+        val playing = MutableStateFlow(false)
+        val title = MutableStateFlow<String?>("song")
+        val pending = MutableStateFlow(true)
+        val observed = mutableListOf<Boolean>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            collectPlaybackChanges(playing, title, pending) { observed += playing.value || pending.value }
+        }
+        runCurrent()
+        pending.value = false
+        runCurrent()
+        assertEquals(listOf(true, false), observed)
     }
 }

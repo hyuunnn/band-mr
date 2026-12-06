@@ -151,6 +151,7 @@ object YouTubeImport {
         val context = Locator.context
 
         publish(owner, ImportState.Resolving)
+        Locator.startupCleanup.await()
         importYouTubeSong(
             dao = Locator.songDao,
             downloadSong = { downloadSong(videoId, owner) },

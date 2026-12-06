@@ -20,6 +20,7 @@ import com.bandmr.app.R
 import com.bandmr.app.audio.PlaybackSkip
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -37,12 +38,14 @@ import kotlinx.coroutines.launch
  * 이때 카드의 버튼은 알림 액션이 아니라 **세션이 선언한 동작**에서 나오므로,
  * 점프 4개는 [PlaybackState]의 커스텀 액션으로도 함께 등록해야 카드에 보인다.
  *
- * 최근 앱 목록에서 앱을 치우거나([onTaskRemoved]) 알림을 지우면 재생도 정리한다.
+ * 일시정지 중에는 일반 서비스로 내려가며, 최근 앱 제거·알림 삭제·미디어 중지는 재생을 정리한다.
  */
 class PlaybackService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var started = false
     private var promoted = false
+    private var idleStop: Job? = null
     private var session: MediaSession? = null
 
     /**
@@ -70,7 +73,7 @@ class PlaybackService : Service() {
         createChannel()
         session = MediaSession(this, "BandMR").apply {
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay() = Locator.playerController.setPlaying(true)
+                override fun onPlay() = resumeFromMedia()
                 override fun onPause() = Locator.playerController.setPlaying(false)
                 override fun onSeekTo(pos: Long) = Locator.playerController.seekTo(pos)
                 override fun onStop() = stopPlaybackAndSelf()
@@ -82,7 +85,7 @@ class PlaybackService : Service() {
         }
         scope.launch {
             val ctrl = Locator.playerController
-            collectPlaybackChanges(ctrl.isPlaying, ctrl.nowPlayingTitle, ::promoteOrUpdate)
+            collectPlaybackChanges(ctrl.isPlaying, ctrl.nowPlayingTitle, ctrl.pendingPlayback, ::updateNotification)
         }
         // 앱에서 시크(파형 스크럽·점프 버튼)하면 알림 진행바도 즉시 따라가게 한다
         scope.launch {
@@ -102,19 +105,28 @@ class PlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        // 종료 뒤 파괴되기 전에 다시 시작 요청이 오면 정상 동작으로 되돌린다
-        if (action != ACTION_STOP) stopping = false
+        if (action != null && action != ACTION_PLAY && action != ACTION_STOP && (!started || stopping)) {
+            if (!started) stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        started = true
+        if (action == null || action == ACTION_PLAY) stopping = false
+
         val skipButton = action?.let { SkipButton.of(it) }
         when {
             skipButton != null -> skip(skipButton)
-            action == ACTION_PLAY -> Locator.playerController.setPlaying(true)
+            action == ACTION_PLAY -> {
+                resumeFromMedia()
+                return START_NOT_STICKY
+            }
             action == ACTION_PAUSE -> Locator.playerController.setPlaying(false)
             action == ACTION_STOP -> {
                 stopPlaybackAndSelf()
                 return START_NOT_STICKY
             }
-            else -> promoteOrUpdate()
+            Locator.playerController.nowPlayingTitle.value != null -> promoteForPlayback()
         }
+        updateNotification()
         return START_NOT_STICKY
     }
 
@@ -132,6 +144,7 @@ class PlaybackService : Service() {
         session?.run { isActive = false; release() }
         session = null
         scope.cancel()
+        notificationManager().cancel(NOTIF_ID)
         super.onDestroy()
     }
 
@@ -191,8 +204,33 @@ class PlaybackService : Service() {
         s.setPlaybackState(builder.build())
     }
 
-    private fun promoteOrUpdate() {
-        if (stopping) return // 종료 중에는 알림을 다시 띄우지 않는다
+    /** 백그라운드의 미디어 명령은 FGS를 올린 뒤 오디오 포커스를 요청한다. */
+    private fun resumeFromMedia() {
+        val ctrl = Locator.playerController
+        if (stopping) return
+        if (ctrl.nowPlayingTitle.value != null && promoteForPlayback()) {
+            ctrl.setPlaying(true, startService = false)
+        }
+        updateNotification()
+    }
+
+    private fun promoteForPlayback(): Boolean {
+        if (promoted) return true
+        return try {
+            ServiceCompat.startForeground(
+                this, NOTIF_ID, buildNotification(Locator.playerController.isPlaying.value),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            )
+            promoted = true
+            true
+        } catch (failure: IllegalStateException) {
+            Log.w(TAG, "재생 서비스 포그라운드 전환 거부", failure)
+            false
+        }
+    }
+
+    private fun updateNotification() {
+        if (!started || stopping) return
         val ctrl = Locator.playerController
         val playing = ctrl.isPlaying.value
         // release는 제목과 재생 상태를 순서대로 비운다. 어느 값이 먼저 관찰돼도
@@ -205,17 +243,32 @@ class PlaybackService : Service() {
             return
         }
         syncSession(playing)
-        if (!promoted) {
-            ServiceCompat.startForeground(
-                this, NOTIF_ID, buildNotification(playing),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            )
-            promoted = true
+        if (playing || ctrl.pendingPlayback.value) {
+            idleStop?.cancel()
+            idleStop = null
         } else {
-            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                .notify(NOTIF_ID, buildNotification(playing))
+            // SystemUI에서 미디어 카드를 밀어 숨기면 앱에 알림 삭제 이벤트가 오지 않는다.
+            // 일시정지 상태부터 FGS를 반납하고, 잠시 동안 기존 미디어 재개 동작을 제공한다.
+            if (promoted) {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+                promoted = false
+            }
+            if (idleStop == null) {
+                idleStop = scope.launch {
+                    delay(PAUSED_SERVICE_TIMEOUT_MS)
+                    idleStop = null
+                    if (!ctrl.isPlaying.value && !ctrl.pendingPlayback.value) {
+                        stopping = true
+                        stopSelf()
+                    }
+                }
+            }
         }
+        notificationManager().notify(NOTIF_ID, buildNotification(playing))
     }
+
+    private fun notificationManager(): NotificationManager =
+        getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     private fun actionPi(action: String, requestCode: Int): PendingIntent =
         PendingIntent.getService(
@@ -274,8 +327,7 @@ class PlaybackService : Service() {
     }
 
     private fun createChannel() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
+        notificationManager().createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "재생", NotificationManager.IMPORTANCE_LOW)
         )
     }
@@ -290,6 +342,7 @@ class PlaybackService : Service() {
 
         /** 재생 중 알림 진행바를 맞추는 주기 */
         private const val POSITION_SYNC_MS = 1_000L
+        private const val PAUSED_SERVICE_TIMEOUT_MS = 10 * 60 * 1_000L
 
         /**
          * FGS 기동. 백그라운드에서 호출되면(API 31+) startForegroundService가
@@ -311,9 +364,10 @@ class PlaybackService : Service() {
 internal suspend fun collectPlaybackChanges(
     playing: StateFlow<Boolean>,
     title: StateFlow<String?>,
+    pending: StateFlow<Boolean>,
     onChanged: () -> Unit,
 ) {
-    combine(playing, title) { _, _ -> Unit }.collect { onChanged() }
+    combine(playing, title, pending) { _, _, _ -> Unit }.collect { onChanged() }
 }
 
 /**

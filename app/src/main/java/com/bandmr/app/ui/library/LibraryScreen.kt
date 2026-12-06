@@ -72,10 +72,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bandmr.app.Locator
 import com.bandmr.app.R
-import com.bandmr.app.audio.MixCache
 import com.bandmr.app.data.AppDesign
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.deleteSong
+import com.bandmr.app.data.importLocalSong
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.ui.components.DesignBackdrop
 import com.bandmr.app.ui.components.StatusBadge
@@ -101,6 +101,7 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit) {
     var showLinkDialog by remember { mutableStateOf(false) }
     var linkUrl by remember { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
+    var addingFile by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var separatedOnly by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -130,35 +131,24 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit) {
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
+        if (uri != null && !addingFile) {
+            addingFile = true
             scope.launch {
-                val newId = try {
-                    Locator.context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
+                val added = try {
+                    Locator.startupCleanup.await()
                     val (title, durationMs) = readMetadata(uri)
-                    Locator.songDao.insert(
-                        Song(title = title, uri = uri.toString(), durationMs = durationMs)
-                    )
-                } catch (ce: CancellationException) {
-                    throw ce // 취소는 실패가 아니다 (YouTubeImport와 같은 규약)
-                } catch (t: Throwable) {
-                    // 등록이 실패하면 목록에 아무것도 안 생긴다 — 조용히 넘기면
-                    // 사용자는 곡이 왜 없는지 알 수 없다(권한 획득·메타데이터 읽기 실패 등)
-                    Log.w(TAG, "곡 추가 실패", t)
-                    snackbar.showSnackbar("곡을 추가하지 못했습니다: ${t.message ?: "알 수 없는 오류"}")
-                    return@launch
+                    importLocalSong(Locator.context, Locator.database, uri, title, durationMs)
+                    true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    Log.w(TAG, "곡 추가 실패", failure)
+                    false
+                } finally {
+                    addingFile = false
                 }
-                revealAddedSong()
-                // 첫 재생이 바로 되도록 원본을 앱 내부 WAV 캐시로 미리 변환.
-                // 캐시 실패는 재생 시점 prepareFailedSongId로 노출되므로 여기선 로그만 남긴다
-                withContext(Dispatchers.IO) {
-                    if (!MixCache.cacheFile(Locator.context, newId).exists()) {
-                        runCatching { MixCache.prepare(Locator.context, newId, uri) }
-                            .onFailure { Log.w(TAG, "곡 $newId 캐시 준비 실패", it) }
-                    }
-                }
+                if (added) revealAddedSong()
+                else snackbar.showSnackbar("곡을 추가하지 못했습니다. 재생 가능한 오디오 파일인지 확인해 주세요.")
             }
         }
     }
@@ -190,11 +180,12 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit) {
                     }
                     Button(
                         onClick = { picker.launch(arrayOf("audio/*")) },
+                        enabled = !addingFile,
                         modifier = Modifier.weight(1f).heightIn(min = 54.dp),
                         shape = MaterialTheme.shapes.medium,
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Text("곡 추가", Modifier.padding(start = 8.dp))
+                        Text(if (addingFile) "곡 준비 중…" else "곡 추가", Modifier.padding(start = 8.dp))
                     }
                 }
             }
