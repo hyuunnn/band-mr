@@ -126,6 +126,24 @@ class StemFileExportTest {
         assertFalse(File(files.destination, "drums.wav").exists())
     }
 
+    @Test
+    fun `저장 중 스템 폴더가 새 분리 결과로 바뀌어도 시작할 때의 결과만 저장한다`() = runTest {
+        val files = Files()
+        val original = listOf("vocals.wav", "drums.wav", "bass.wav").associateWith { File(files.source, it).readBytes() }
+        var replaced = false
+        val count = files.export(open = { target ->
+            if (!replaced) {
+                replaced = true
+                files.source.deleteRecursively()
+                files.source.mkdirs()
+                for (name in original.keys) File(files.source, name).writeBytes(ByteArray(2048) { 0x7F })
+            }
+            target.outputStream()
+        })
+        assertEquals(3, count)
+        for ((name, bytes) in original) assertArrayEquals(name, bytes, File(files.destination, name).readBytes())
+    }
+
     private inner class Files {
         val source = temp.newFolder("source")
         val destination = temp.newFolder("destination")

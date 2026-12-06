@@ -4,6 +4,7 @@ import com.bandmr.app.data.Stem
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import kotlin.coroutines.coroutineContext
 
@@ -17,19 +18,26 @@ internal suspend fun <T> copyStemFiles(
     openDestination: (T) -> OutputStream?,
     discardDestination: suspend (T) -> Unit,
 ): Int {
-    var count = 0
-    for (stem in Stem.entries) {
-        coroutineContext.ensureActive()
-        val source = File(dir, "${stem.fileName}.wav")
-        if (!source.exists()) continue
-        val target = createDestination(stem) ?: throw IOException("저장 파일을 만들 수 없습니다")
-        withExportDestination(discard = { discardDestination(target) }) {
-            coroutineContext.ensureActive()
-            val output = openDestination(target) ?: throw IOException("저장 위치를 열 수 없습니다")
-            output.use { out -> source.inputStream().use { it.copyTo(out) } }
-            coroutineContext.ensureActive()
+    val sources = mutableListOf<Pair<Stem, InputStream>>()
+    try {
+        for (stem in Stem.entries) {
+            val file = File(dir, "${stem.fileName}.wav")
+            if (file.exists()) sources += stem to file.inputStream()
         }
-        count++
+        var count = 0
+        for ((stem, input) in sources) {
+            coroutineContext.ensureActive()
+            val target = createDestination(stem) ?: throw IOException("저장 파일을 만들 수 없습니다")
+            withExportDestination(discard = { discardDestination(target) }) {
+                coroutineContext.ensureActive()
+                val output = openDestination(target) ?: throw IOException("저장 위치를 열 수 없습니다")
+                output.use { out -> input.use { it.copyTo(out) } }
+                coroutineContext.ensureActive()
+            }
+            count++
+        }
+        return count
+    } finally {
+        sources.forEach { (_, input) -> runCatching { input.close() } }
     }
-    return count
 }
