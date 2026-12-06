@@ -16,8 +16,8 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 
 - 배포는 release APK. `local.properties`·서명 키·`keystore.properties`는 커밋하지 않는다. adb/sdkmanager는 `/opt/homebrew/bin`.
 - AGP 내장 Kotlin을 사용한다. `kotlin.android`를 추가하거나 KSP를 Kotlin과 같은 버전으로 맞추지 않는다.
-- 로직 수정 후 `testDebugUnitTest` 필수. DSP 수정은 기존 구현과 수치·바이트 비교 테스트를 추가한다.
-- 연결된 SM-S931N(Android 16)에서 실기기 검증 가능. 미연결 시 빌드·JVM 테스트로 검증한다.
+- 로직 수정 후 `testDebugUnitTest` 필수. DSP 수정은 기존 구현과 수치·바이트 비교 테스트를 추가한다(`LegacyDspReference.kt`는 비교용이라 지우지 않는다).
+- 연결된 SM-S931N(Android 17)에서 실기기 검증 가능. 미연결 시 빌드·JVM 테스트로 검증한다.
 
 ## 코드 지도
 
@@ -40,7 +40,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - ABI는 `arm64-v8a`만. `material-icons-extended`는 추가하지 않고 필요한 아이콘은 벡터 리소스로 둔다.
 - R8을 켜면 NewPipeExtractor/rhino keep 규칙이 필요하다.
 - 첫 프레임 전에 테마는 `startupDesign()`, 곡 목록은 `librarySongs()`로 읽는다.
-- 라이브러리 목록은 `librarySongState`를 구독한다. Room 관찰은 `appScope`에서 계속해 화면 밖의 추가·삭제·분리 상태 변경도 반영한다. 화면 수명에 목록 캐시 갱신을 묶지 않는다.
+- 라이브러리 목록은 `librarySongState`를 구독한다. Room 관찰은 `appScope`에서 계속해 화면 밖의 추가·삭제·분리 상태 변경도 반영한다.
 - 시작 화면은 `setSplashScreenTheme(Theme.BandMR.*)`로 설정한다. 기존 스타일 이름을 유지하고 배경색은 `Theme.kt`와 맞춘다. 아이콘은 따로 지정하지 않는다.
 - 시스템 바 아이콘은 `SideEffect`에서 앱 테마로 재설정한다. 구성 변경 시에도 적용해야 한다.
 - 설정의 라이선스 화면은 빌드가 assets로 복사한 루트 `THIRD_PARTY_NOTICES.md`·`LICENSE`를 읽는다. 고지는 루트 문서만 고치고 앱 안에 사본을 두지 않는다.
@@ -49,14 +49,14 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 
 - AI OFF는 MixCache WAV만 재생한다. 압축 원본의 직접 스트리밍은 금지한다.
 - 종료는 `PlayerController.release()`로 모은다. 싱글턴 코루틴 스코프는 취소하지 않는다. 홈 이동은 종료가 아니다.
-- 해제 시 `releaseEpoch`를 올려 열린 화면의 엔진 재준비를 알린다. 종료 중 알림 재등록은 `PlaybackService.stopping`으로 막는다.
+- 해제 시 `releaseEpoch`를 올려 열린 화면의 엔진 재준비를 알린다.
 - 알림·잠금화면·블루투스 명령은 `setPlaying(Boolean)`. 토글은 화면의 `playPause()`만 사용한다.
 - 재생 FGS는 `setPlaying`의 재생 의도 시점에 시작한다. `isPlaying` 관찰로 기동하지 않는다.
-- 일시정지해도 FGS를 바로 내리지 않는다. 일시정지 중이고 대기 중인 재생 의도(`pendingPlayback`)도 없는 상태가 10분 이어지면 알림과 서비스만 끝내고 플레이어는 해제하지 않는다(재생 위치 유지). 바로 내리면 백그라운드 진입 1분 뒤 시스템이 서비스를 정리해 카드·이어폰 재개가 끊긴다(SM-S931N 실측). 알림·미디어 카드의 재개는 FGS 승격 뒤에 포커스를 요청한다.
+- 일시정지해도 FGS를 바로 내리지 않는다(바로 내리면 1분 뒤 시스템이 서비스를 정리해 카드·이어폰 재개가 끊긴다). 일시정지이고 `pendingPlayback`도 없는 상태가 10분 이어지면 알림과 서비스만 끝내고 플레이어는 해제하지 않는다. 알림·미디어 카드의 재개는 FGS 승격 뒤에 포커스를 요청한다.
 - One UI는 일시정지 1분 뒤 알림창의 미디어 카드를 스스로 숨기고 빠른 설정창에는 남긴다. 앱 결함으로 보고 고치지 않는다.
 - `startForegroundService`로 온 기동(action 없음)은 제목이 비어 곧 종료할 때도 먼저 `startForeground`를 호출한다.
 - 자연 종료는 큐에 쓴 PCM을 재생한 뒤 알린다. 곡끝 콜백은 실행 시점에 `released`와 재시작 여부를 확인한다. `released`는 `release()`에서만 세운다.
-- 알림 종료는 제목·재생 상태 양쪽 변경에서 판정하고, 서비스 종료 요청 전에 `stopping`을 세워 재등록을 막는다.
+- 알림 종료는 제목·재생 상태 양쪽 변경에서 판정하고, 서비스 종료 요청 전에 `PlaybackService.stopping`을 세워 재등록을 막는다.
 - `StemMixPlayer.renderChunk`는 양수를 반환한다. 입력이 없으면 무음, 닫힌 리더 예외는 스템별로 처리한다.
 - 엔진은 `renderChunk`의 0을 곡 끝으로 보고 랩·종료하고, 음수는 읽기 실패로 보고 랩 없이 종료한다. A-B 시작점에서 0이 나와도 종료한다(같은 지점으로 되돌아가 무한 반복하지 않게 한다).
 - `ensureLoaded`는 `separatedTier`·`stemsDir` 변경 시 믹서를 다시 연다. 게인·키·배속은 setter로 적용한다.
@@ -84,10 +84,10 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 ## 파일·캐시
 
 - 내부 산출물 승격은 `FilePromote`를 사용한다. 복사 실패 시 목적지를 지우며, 분리 중 기존 정식 스템을 먼저 지우지 않는다.
-- MixCache는 디코딩을 `.part`의 WavWriter에 직접 쓰는 1패스. close 후 승격하고, 0프레임은 거부한다(44바이트 헤더는 일반 파일 검사·WavReader를 통과한다).
+- MixCache는 디코딩을 `.part`의 WavWriter에 직접 쓰는 1패스. close 후 승격하고, 0프레임은 거부한다.
 - 열 수 없거나 길이가 0인 캐시는 `MixCache.delete`로 WAV·peaks를 함께 버린다.
 - 캐시 표시 용량·버튼·삭제 대상은 `CacheStorage.clearable*`로 맞춘다. 집계·삭제는 같은 술어를 쓰고, 일반 정리에서 작업 중 `.part/.tmp`를 제외한다.
-- 앱 시작 때 재생 캐시를 일괄 생성하지 않는다. 캐시는 곡 추가 때 만들고, 없으면 재생·분리·내보내기·파형이 그 자리에서 만든다(비운 캐시가 다음 실행에 되살아나지 않게 한다).
+- 앱 시작 때 재생 캐시를 일괄 생성하지 않는다. 캐시는 곡 추가 때 만들고, 없으면 재생·분리·내보내기·파형이 그 자리에서 만든다.
 - 로컬 곡 추가는 `LocalImportTasks`(`appScope`)에서 실행한다. 디코딩에 성공한 뒤에만 행 삽입과 캐시 승격을 한 트랜잭션으로 공개하고, 실패하면 행·캐시·이번에 얻은 URI 권한을 되돌린다.
 - 곡 삭제는 같은 URI를 쓰는 다른 곡이 없을 때만 `content://` 영구 읽기 권한을 반납한다. 판정·반납·행 삭제는 `songRegistrationMutex` 안에서 해 같은 파일을 다시 등록하는 임포트와 겹치지 않게 한다. 이 잠금 안에서 `deleteSong`을 부르지 않는다(재진입 불가).
 - 로컬·유튜브 임포트는 `Locator.startupCleanup` 뒤에 시작한다. 시작 정리는 남아 있는 `local-mix-*.part`를 전부 지우므로, 그 전에 임포트 임시 파일을 만들지 않는다.
@@ -124,7 +124,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 믹스 내보내기는 전체 곡·원곡 템포. 볼륨·키만 적용하고 배속·A-B는 제외한다. 피치는 `PitchShifter.renderTo`를 공유한다. 스템 개별 내보내기는 분리 WAV를 그대로 복사한다.
 - 저장 문서 MIME은 `Exporter.WAV_MIME`(`audio/x-wav`)을 쓴다. `audio/wav`는 `.wav`와 연결되지 않아 같은 이름 저장 시 `….wav (1)`이 되고 오디오로 인식되지 않는다.
 - `writeMixWav`는 저장마다 고유 임시 WAV를 쓰며, close·취소 확인 후 목적지로 복사한다.
-- 스템 개별 저장은 열기·복사·close 실패 시 현재 문서만 삭제하고 앞서 완료한 파일은 보존한다. 성공 개수는 close 후 올린다. 입력 스템은 저장 시작 때 모두 연다. 저장 중 재분리가 확정돼도 한 분리 결과만 저장한다.
+- 스템 개별 저장은 열기·복사·close 실패 시 현재 문서만 삭제하고 앞서 완료한 파일은 보존한다. 성공 개수는 close 후 올린다. 입력 스템은 저장 시작 때 모두 열어, 저장 중 재분리가 확정돼도 한 분리 결과만 저장한다.
 - `ModelConfig.stemOrder`는 `Tier.stemOrder`와 일치시킨다. 모델 규격·경로는 ModelCatalog/Tier를 기준으로 한다.
 - 모델 재업로드 시 `ModelCatalog.kt`의 SHA-256 핀을 갱신한다. [라이선스 고지](THIRD_PARTY_NOTICES.md)는 유지한다.
 - 모델을 추가하면 고지에 가중치 출처·라이선스와 학습 데이터 조건을 적는다. 코드가 MIT여도 가중치는 따로 확인한다(Demucs 가중치는 연구용, MoisesDB는 비상업).
