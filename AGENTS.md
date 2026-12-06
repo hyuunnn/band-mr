@@ -52,7 +52,8 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 해제 시 `releaseEpoch`를 올려 열린 화면의 엔진 재준비를 알린다. 종료 중 알림 재등록은 `PlaybackService.stopping`으로 막는다.
 - 알림·잠금화면·블루투스 명령은 `setPlaying(Boolean)`. 토글은 화면의 `playPause()`만 사용한다.
 - 재생 FGS는 `setPlaying`의 재생 의도 시점에 시작한다. `isPlaying` 관찰로 기동하지 않는다.
-- 일시정지 중이고 대기 중인 재생 의도(`pendingPlayback`)도 없으면 FGS를 `STOP_FOREGROUND_DETACH`로 내린다. 그 뒤 백그라운드에서는 시스템이 약 1분 뒤 서비스를 정리할 수 있고, 이때 `onDestroy`가 알림과 세션을 지운다. 알림·미디어 카드의 재개는 FGS 승격 뒤에 포커스를 요청한다.
+- 일시정지해도 FGS를 바로 내리지 않는다. 일시정지 중이고 대기 중인 재생 의도(`pendingPlayback`)도 없는 상태가 10분 이어지면 알림과 서비스만 끝내고 플레이어는 해제하지 않는다(재생 위치 유지). 바로 내리면 백그라운드 진입 1분 뒤 시스템이 서비스를 정리해 카드·이어폰 재개가 끊긴다(SM-S931N 실측). 알림·미디어 카드의 재개는 FGS 승격 뒤에 포커스를 요청한다.
+- One UI는 일시정지 1분 뒤 알림창의 미디어 카드를 스스로 숨기고 빠른 설정창에는 남긴다. 앱 결함으로 보고 고치지 않는다.
 - `startForegroundService`로 온 기동(action 없음)은 제목이 비어 곧 종료할 때도 먼저 `startForeground`를 호출한다.
 - 자연 종료는 큐에 쓴 PCM을 재생한 뒤 알린다. 곡끝 콜백은 실행 시점에 `released`와 재시작 여부를 확인한다. `released`는 `release()`에서만 세운다.
 - 알림 종료는 제목·재생 상태 양쪽 변경에서 판정하고, 서비스 종료 요청 전에 `stopping`을 세워 재등록을 막는다.

@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
  * 이때 카드의 버튼은 알림 액션이 아니라 **세션이 선언한 동작**에서 나오므로,
  * 점프 4개는 [PlaybackState]의 커스텀 액션으로도 함께 등록해야 카드에 보인다.
  *
- * 일시정지 중에는 일반 서비스로 내려가며, 최근 앱 제거·알림 삭제·미디어 중지는 재생을 정리한다.
+ * 일시정지가 [PAUSED_SERVICE_TIMEOUT_MS] 동안 이어지면 서비스를 끝내며, 최근 앱 제거·알림 삭제·미디어 중지는 재생을 정리한다.
  */
 class PlaybackService : Service() {
 
@@ -161,6 +161,12 @@ class PlaybackService : Service() {
         if (stopping) return
         stopping = true
         Locator.playerController.release()
+        endService()
+    }
+
+    /** 플레이어는 건드리지 않고 알림과 서비스만 끝낸다. */
+    private fun endService() {
+        stopping = true
         promoted = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -238,32 +244,21 @@ class PlaybackService : Service() {
         // release는 제목과 재생 상태를 순서대로 비운다. 어느 값이 먼저 관찰돼도
         // 최종 해제를 판정하고, 열린 화면이 제목을 다시 채워도 재등록하지 않는다.
         if (ctrl.nowPlayingTitle.value == null && !playing) {
-            stopping = true
-            promoted = false
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            endService()
             return
         }
         syncSession(playing)
         if (playing || ctrl.pendingPlayback.value) {
             idleStop?.cancel()
             idleStop = null
-        } else {
+        } else if (idleStop == null) {
             // SystemUI에서 미디어 카드를 밀어 숨기면 앱에 알림 삭제 이벤트가 오지 않는다.
-            // 일시정지 상태부터 FGS를 반납하고, 잠시 동안 기존 미디어 재개 동작을 제공한다.
-            if (promoted) {
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
-                promoted = false
-            }
-            if (idleStop == null) {
-                idleStop = scope.launch {
-                    delay(PAUSED_SERVICE_TIMEOUT_MS)
-                    idleStop = null
-                    if (!ctrl.isPlaying.value && !ctrl.pendingPlayback.value) {
-                        stopping = true
-                        stopSelf()
-                    }
-                }
+            // 일시정지 뒤에도 한동안 FGS를 유지해 카드·이어폰 재개를 받고, 그 뒤에 서비스를 끝낸다.
+            // 바로 내리면 백그라운드에서 시스템이 약 1분 뒤 서비스를 정리해 재개가 끊긴다.
+            idleStop = scope.launch {
+                delay(PAUSED_SERVICE_TIMEOUT_MS)
+                idleStop = null
+                if (!ctrl.isPlaying.value && !ctrl.pendingPlayback.value) endService()
             }
         }
         notificationManager().notify(NOTIF_ID, buildNotification(playing))

@@ -48,7 +48,7 @@ class PlaybackChangesTest {
     }
 
     @Test
-    fun `대기 중인 재생 의도가 해제되면 FGS를 내릴 수 있다`() = runTest {
+    fun `대기 중인 재생 의도가 해제되면 종료 타이머를 시작할 수 있다`() = runTest {
         val playing = MutableStateFlow(false)
         val title = MutableStateFlow<String?>("song")
         val pending = MutableStateFlow(true)
