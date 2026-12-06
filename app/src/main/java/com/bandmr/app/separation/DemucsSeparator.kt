@@ -28,6 +28,10 @@ import java.util.concurrent.CancellationException
  *
  * [preferGpu]=true이고 기기에서 WebGPU(Vulkan) EP가 지원되면 GPU를 먼저 시도한다.
  * 세션 생성·추론 오류나 출력 비정상(NaN/Inf) 시 GPU 세션을 닫고 부분 파일을 지운 뒤 CPU로 폴백한다.
+ *
+ * GPU 드라이버가 네이티브에서 죽거나 멈추면 예외가 오지 않고 프로세스가 끝나 폴백할 기회가 없다.
+ * 그래서 GPU를 시도하는 동안 [separate]의 `gpuAttemptMarker` 파일을 두고, 다음 분리가
+ * [gpuCrashedLastTime]으로 남은 표시를 보고 GPU를 끈다.
  */
 class DemucsSeparator {
 
@@ -45,11 +49,13 @@ class DemucsSeparator {
         outDir: File,
         segmentSamples: Int,
         preferGpu: Boolean = true,
+        gpuAttemptMarker: File? = null,
         onProgress: (Float, String) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
     ): Map<Stem, File> = runWithGpuFallback(
         preferGpu = preferGpu,
         gpuAvailable = isWebGpuAvailable(),
+        gpuAttemptMarker = gpuAttemptMarker,
         isCancelled = isCancelled,
         onFallback = { error ->
             Log.w(TAG, "WebGPU 분리 실패, CPU로 폴백합니다: ${error.message}", error)
@@ -225,17 +231,24 @@ class DemucsSeparator {
         /**
          * GPU 실행이 가능하면 먼저 시도하고, 취소 외의 오류가 나면 GPU 리소스가 닫힌 뒤 CPU로 재실행한다.
          * GPU·CPU 세션을 동시에 열지 않기 위해 [runOn]은 호출이 끝날 때 자체 세션을 닫아야 한다.
+         * [gpuAttemptMarker]는 GPU 실행 동안만 존재한다. 성공·폴백·취소 어느 쪽이든 지운다.
          */
         internal fun <T> runWithGpuFallback(
             preferGpu: Boolean,
             gpuAvailable: Boolean,
             isCancelled: () -> Boolean,
             onFallback: (Throwable) -> Unit,
+            gpuAttemptMarker: File? = null,
             runOn: (ExecutionBackend) -> T,
         ): T {
             if (!preferGpu || !gpuAvailable) return runOn(ExecutionBackend.CPU)
             return try {
-                runOn(ExecutionBackend.GPU)
+                runCatching { gpuAttemptMarker?.createNewFile() }
+                try {
+                    runOn(ExecutionBackend.GPU)
+                } finally {
+                    gpuAttemptMarker?.delete()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -244,6 +257,17 @@ class DemucsSeparator {
                 onFallback(t)
                 runOn(ExecutionBackend.CPU)
             }
+        }
+
+        /**
+         * 지난 GPU 분리가 [marker]를 지우지 못하고 끝났으면(프로세스가 죽었으면) GPU 설정을 끄고
+         * true를 반환한다. 사용자가 설정에서 다시 켜면 다음 분리에서 GPU를 한 번 더 시도한다.
+         */
+        internal suspend fun gpuCrashedLastTime(marker: File, disableGpu: suspend () -> Unit): Boolean {
+            if (!marker.exists()) return false
+            disableGpu()
+            marker.delete()
+            return true
         }
 
         internal fun isAllFinite(values: FloatArray, count: Int = values.size): Boolean {

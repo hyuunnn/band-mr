@@ -5,7 +5,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import kotlinx.coroutines.test.runTest
+import java.io.File
 import java.util.concurrent.CancellationException
 
 /**
@@ -14,8 +18,12 @@ import java.util.concurrent.CancellationException
  * - GPU 세션·추론 오류 시에만 정리 콜백 후 CPU로 재시도한다.
  * - 사용자 취소([CancellationException])는 폴백으로 삼키지 않고 즉시 전파한다.
  * - 출력 NaN/Inf 감지로 깨진 GPU 결과가 스템으로 저장되는 것을 막는다.
+ * - GPU 시도 표시는 GPU 실행 동안만 남기고, 남은 표시를 본 다음 분리는 GPU 설정을 끈다.
  */
 class DemucsGpuFallbackTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
 
     @Test
     fun `GPU 가속이 꺼져 있으면 바로 CPU로 실행한다`() {
@@ -153,5 +161,81 @@ class DemucsGpuFallbackTest {
         assertFalse(DemucsSeparator.isAllFinite(floatArrayOf(0f, Float.POSITIVE_INFINITY)))
         assertFalse(DemucsSeparator.isAllFinite(floatArrayOf(Float.NEGATIVE_INFINITY, 0f)))
         assertTrue(DemucsSeparator.isAllFinite(floatArrayOf(0f, 1f, Float.NaN), count = 2))
+    }
+
+    @Test
+    fun `GPU 시도 표시는 GPU 실행 동안만 있고 성공하면 지운다`() {
+        val marker = File(tmp.root, "gpu")
+        var seenDuringGpu = false
+        DemucsSeparator.runWithGpuFallback(
+            preferGpu = true,
+            gpuAvailable = true,
+            isCancelled = { false },
+            onFallback = { fail("성공 시 폴백이 호출되면 안 된다") },
+            gpuAttemptMarker = marker,
+            runOn = { seenDuringGpu = marker.exists() },
+        )
+        assertTrue(seenDuringGpu)
+        assertFalse(marker.exists())
+    }
+
+    @Test
+    fun `GPU가 실패해 폴백하거나 취소돼도 표시를 지우고 CPU 실행에는 표시가 없다`() {
+        val marker = File(tmp.root, "gpu")
+        val seen = mutableListOf<String>()
+        DemucsSeparator.runWithGpuFallback(
+            preferGpu = true,
+            gpuAvailable = true,
+            isCancelled = { false },
+            onFallback = { seen += "fallback:${marker.exists()}" },
+            gpuAttemptMarker = marker,
+            runOn = { backend ->
+                seen += "$backend:${marker.exists()}"
+                if (backend == ExecutionBackend.GPU) throw IllegalStateException("vulkan lost")
+            },
+        )
+        assertEquals(listOf("GPU:true", "fallback:false", "CPU:false"), seen)
+
+        try {
+            DemucsSeparator.runWithGpuFallback(
+                preferGpu = true,
+                gpuAvailable = true,
+                isCancelled = { true },
+                onFallback = { fail("취소 시 폴백하면 안 된다") },
+                gpuAttemptMarker = marker,
+                runOn = { throw CancellationException("취소") },
+            )
+            fail("CancellationException이 전파되어야 한다")
+        } catch (_: CancellationException) {
+            // expected
+        }
+        assertFalse(marker.exists())
+    }
+
+    @Test
+    fun `GPU를 시도하지 않으면 표시를 만들지 않는다`() {
+        val marker = File(tmp.root, "gpu")
+        var seenDuringCpu = true
+        DemucsSeparator.runWithGpuFallback(
+            preferGpu = false,
+            gpuAvailable = true,
+            isCancelled = { false },
+            onFallback = { fail("폴백이 호출되면 안 된다") },
+            gpuAttemptMarker = marker,
+            runOn = { seenDuringCpu = marker.exists() },
+        )
+        assertFalse(seenDuringCpu)
+    }
+
+    @Test
+    fun `지난 GPU 분리의 표시가 남아 있으면 GPU 설정을 끄고 표시를 지운다`() = runTest {
+        val marker = tmp.newFile("gpu")
+        var disabled = 0
+        assertTrue(DemucsSeparator.gpuCrashedLastTime(marker) { disabled++ })
+        assertEquals(1, disabled)
+        assertFalse(marker.exists())
+
+        assertFalse(DemucsSeparator.gpuCrashedLastTime(marker) { disabled++ })
+        assertEquals(1, disabled)
     }
 }

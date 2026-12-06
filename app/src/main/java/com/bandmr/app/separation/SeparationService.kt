@@ -29,6 +29,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class SeparationService : Service() {
 
@@ -101,7 +102,11 @@ class SeparationService : Service() {
             setState(SepState.Running(songId, "준비 중…", 0f))
             val song = dao.get(songId) ?: error("곡을 찾을 수 없습니다")
             val tier = Tier.fromId(Locator.settings.modelTier.first())
-            val preferGpu = Locator.settings.gpuAcceleration.first()
+            val gpuMarker = File(filesDir, GPU_ATTEMPT_MARKER)
+            val gpuCrashed = DemucsSeparator.gpuCrashedLastTime(gpuMarker) {
+                Locator.settings.setGpuAcceleration(false)
+            }
+            val preferGpu = !gpuCrashed && Locator.settings.gpuAcceleration.first()
             val modelFile = Locator.modelManager.requireModel(tier)
 
             setState(SepState.Running(songId, "입력 준비 중…", 0f))
@@ -119,6 +124,7 @@ class SeparationService : Service() {
                     modelFile, ModelConfig(stemOrder = tier.stemOrder), wav, partDir,
                     segmentSamples = tier.segmentSamples,
                     preferGpu = preferGpu,
+                    gpuAttemptMarker = gpuMarker,
                     onProgress = { p, stage ->
                         // 추론 후 취소 확인과 이 콜백 사이에 취소돼도 상태를 되살리지 않는다.
                         if (self?.isActive == true) setState(SepState.Running(songId, stage, p))
@@ -219,6 +225,7 @@ class SeparationService : Service() {
         private const val EXTRA_SONG_ID = "song_id"
         private const val ACTION_CANCEL = "cancel"
         private const val WAKELOCK_MS = 60 * 60 * 1000L
+        private const val GPU_ATTEMPT_MARKER = "gpu_separation_in_progress"
 
         fun start(context: Context, songId: Long) {
             val intent = Intent(context, SeparationService::class.java)
