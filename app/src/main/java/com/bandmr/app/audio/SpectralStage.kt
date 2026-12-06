@@ -54,6 +54,8 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
     /** 보컬 대역 가중: 149Hz 아래 0(킥·베이스 보존), 420Hz 위 1 */
     private val vocalBand = FloatArray(bins)
     private val guitarBand = FloatArray(bins)
+    /** halfT[j] == 4가 끝까지 이어지기 시작하는 빈 (9-원소 분기 없는 중간값 경로 시작점) */
+    private val firstH4: Int
 
     init {
         for (j in 0 until bins) {
@@ -67,6 +69,10 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
             guitarBand[j] = (smoothstep(log - log2(GUITAR_LOW_HZ), -0.25, 0.25) *
                 (1.0 - smoothstep(log - log2(GUITAR_HIGH_HZ), -0.25, 0.25))).toFloat()
         }
+        var h4 = bins
+        while (h4 > 0 && halfT[h4 - 1] == 4) h4--
+        firstH4 = h4
+        check(STAT_HALF_F == 2) { "boxFreq는 STAT_HALF_F=2에 맞춰 언롤되어 있음" }
     }
 
     // ---------- 스트림 상태 ----------
@@ -81,8 +87,9 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
     // 프레임 번호를 링 크기로 나눈 자리에 둔다. 아직 오지 않은 자리는 리셋 때 0으로 비워 두므로
     // 스트림 시작 전(음수 번호) 프레임을 읽으면 0이 나온다
     private val magRing = Array(MAG_RING) { FloatArray(bins) }
-    private val specRe = Array(chCount) { Array(SPEC_RING) { FloatArray(bins) } }
-    private val specIm = Array(chCount) { Array(SPEC_RING) { FloatArray(bins) } }
+    // 스테레오는 Z = FFT(L + i·R) 전체(n빈), 모노는 0..n/2(bins) 저장
+    private val specRe = Array(SPEC_RING) { FloatArray(if (chCount == 2) n else bins) }
+    private val specIm = Array(SPEC_RING) { FloatArray(if (chCount == 2) n else bins) }
     // 주파수 방향으로 미리 합쳐 둔 좌우 통계 (|L|², |R|², Re(L·R*))
     private val statL = Array(STAT_RING) { FloatArray(if (chCount == 2) bins else 0) }
     private val statR = Array(STAT_RING) { FloatArray(if (chCount == 2) bins else 0) }
@@ -177,11 +184,9 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
         pendingLen = (n - hop) * chCount
         frames = 0
         magRing.forEach { it.fill(0f) }
-        for (ch in 0 until chCount) {
-            specRe[ch].forEach { it.fill(0f) }
-            specIm[ch].forEach { it.fill(0f) }
-            ola[ch].fill(0f)
-        }
+        specRe.forEach { it.fill(0f) }
+        specIm.forEach { it.fill(0f) }
+        for (ch in 0 until chCount) ola[ch].fill(0f)
         statL.forEach { it.fill(0f) }
         statR.forEach { it.fill(0f) }
         statC.forEach { it.fill(0f) }
@@ -194,46 +199,90 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
     private fun analyzeFrame(needStats: Boolean) {
         val k = frames
         val mag = magRing[k % MAG_RING]
-        for (ch in 0 until chCount) {
+        val slot = k % SPEC_RING
+        val zRe = specRe[slot]
+        val zIm = specIm[slot]
+        if (chCount == 1) {
             for (i in 0 until n) {
-                workRe[i] = pending[i * chCount + ch] * window[i]
+                workRe[i] = pending[i] * window[i]
                 workIm[i] = 0f
             }
             fft.run(workRe, workIm, inverse = false)
-            System.arraycopy(workRe, 0, specRe[ch][k % SPEC_RING], 0, bins)
-            System.arraycopy(workIm, 0, specIm[ch][k % SPEC_RING], 0, bins)
-        }
-        val reL = specRe[0][k % SPEC_RING]
-        val imL = specIm[0][k % SPEC_RING]
-        if (chCount == 1) {
-            for (j in 0 until bins) mag[j] = kotlin.math.sqrt(reL[j] * reL[j] + imL[j] * imL[j])
-        } else {
-            val reR = specRe[1][k % SPEC_RING]
-            val imR = specIm[1][k % SPEC_RING]
+            System.arraycopy(workRe, 0, zRe, 0, bins)
+            System.arraycopy(workIm, 0, zIm, 0, bins)
             for (j in 0 until bins) {
-                val pl = reL[j] * reL[j] + imL[j] * imL[j]
-                val pr = reR[j] * reR[j] + imR[j] * imR[j]
-                rawL[j] = pl
-                rawR[j] = pr
-                rawC[j] = reL[j] * reR[j] + imL[j] * imR[j]
-                mag[j] = kotlin.math.sqrt(pl + pr)
+                val re = zRe[j]
+                val im = zIm[j]
+                mag[j] = kotlin.math.sqrt(re * re + im * im)
             }
+        } else {
+            // 좌우 실수 신호를 L + i·R 복소수 하나로 묶어 분석 FFT를 1회만 수행한다
+            for (i in 0 until n) {
+                val w = window[i]
+                val p = i shl 1
+                workRe[i] = pending[p] * w
+                workIm[i] = pending[p + 1] * w
+            }
+            fft.run(workRe, workIm, inverse = false)
+            System.arraycopy(workRe, 0, zRe, 0, n)
+            System.arraycopy(workIm, 0, zIm, 0, n)
+            val half = n shr 1
             if (needStats) {
-                boxFreq(rawL, statL[k % STAT_RING])
-                boxFreq(rawR, statR[k % STAT_RING])
-                boxFreq(rawC, statC[k % STAT_RING])
+                // DC·나이퀴스트: L, R 모두 실수이므로 Z = L + i·R
+                val l0 = zRe[0]; val r0 = zIm[0]
+                val pl0 = l0 * l0; val pr0 = r0 * r0
+                rawL[0] = pl0; rawR[0] = pr0; rawC[0] = l0 * r0
+                mag[0] = kotlin.math.sqrt(pl0 + pr0)
+                // 켤레 대칭으로 L = (Z[j] + Z[n-j]*)/2, R = (Z[j] - Z[n-j]*)/(2i) 분리
+                for (j in 1 until half) {
+                    val a = zRe[j]; val b = zIm[j]
+                    val nj = n - j
+                    val c = zRe[nj]; val d = zIm[nj]
+                    val lr = 0.5f * (a + c); val li = 0.5f * (b - d)
+                    val rr = 0.5f * (b + d); val ri = 0.5f * (c - a)
+                    val pl = lr * lr + li * li
+                    val pr = rr * rr + ri * ri
+                    rawL[j] = pl
+                    rawR[j] = pr
+                    rawC[j] = lr * rr + li * ri
+                    mag[j] = kotlin.math.sqrt(pl + pr)
+                }
+                val lh = zRe[half]; val rh = zIm[half]
+                val plh = lh * lh; val prh = rh * rh
+                rawL[half] = plh; rawR[half] = prh; rawC[half] = lh * rh
+                mag[half] = kotlin.math.sqrt(plh + prh)
+
+                val statSlot = k % STAT_RING
+                boxFreq(rawL, statL[statSlot])
+                boxFreq(rawR, statR[statSlot])
+                boxFreq(rawC, statC[statSlot])
+            } else {
+                // |L|² + |R|² = (|Z[j]|² + |Z[n-j]|²) / 2
+                mag[0] = kotlin.math.sqrt(zRe[0] * zRe[0] + zIm[0] * zIm[0])
+                for (j in 1 until half) {
+                    val a = zRe[j]; val b = zIm[j]
+                    val nj = n - j
+                    val c = zRe[nj]; val d = zIm[nj]
+                    mag[j] = kotlin.math.sqrt(0.5f * (a * a + b * b + c * c + d * d))
+                }
+                mag[half] = kotlin.math.sqrt(zRe[half] * zRe[half] + zIm[half] * zIm[half])
             }
         }
         frames = k + 1
     }
 
-    /** 앞뒤 [STAT_HALF_F]빈 합 (가장자리는 있는 빈만) */
+    /** 앞뒤 [STAT_HALF_F](=2)빈 합 (가장자리는 있는 빈만) */
     private fun boxFreq(src: FloatArray, dst: FloatArray) {
-        for (j in 0 until bins) {
-            var sum = 0f
-            for (i in maxOf(0, j - STAT_HALF_F)..minOf(bins - 1, j + STAT_HALF_F)) sum += src[i]
-            dst[j] = sum
+        dst[0] = src[0] + src[1] + src[2]
+        dst[1] = src[0] + src[1] + src[2] + src[3]
+        var j = 2
+        val end = bins - 2
+        while (j < end) {
+            dst[j] = src[j - 2] + src[j - 1] + src[j] + src[j + 1] + src[j + 2]
+            j++
         }
+        dst[bins - 2] = src[bins - 4] + src[bins - 3] + src[bins - 2] + src[bins - 1]
+        dst[bins - 1] = src[bins - 3] + src[bins - 2] + src[bins - 1]
     }
 
     /** 프레임 [c]의 게인을 구해 합성하고 한 홉을 내보낸다 */
@@ -247,25 +296,41 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
 
         val s = vocalStrength.coerceIn(0f, 1f)
         val thr = (VOCAL_THR_SOFT + (VOCAL_THR_HARD - VOCAL_THR_SOFT) * s).toFloat()
+        val invVocalSpan = 1f / (1f - thr)
         val depthDb = VOCAL_DEPTH_SOFT_DB + (VOCAL_DEPTH_HARD_DB - VOCAL_DEPTH_SOFT_DB) * s
         val maxSuppress = (1.0 - Math.pow(10.0, -depthDb / 20.0)).toFloat() // dB → 선형 배율
+        val invGuitarSpan = 1f / (GUITAR_SIM_HI - GUITAR_SIM_LO)
 
         for (j in 0 until bins) {
             var g = 1f
             if (hp) {
-                val h2 = medH[j] * medH[j]
-                val p2 = medP[j] * medP[j]
+                val mh = medH[j]
+                val mp = medP[j]
+                val h2 = mh * mh
+                val p2 = mp * mp
                 if (drums) g *= (h2 + EPS) / (h2 + drumBeta2[j] * p2 + EPS)
-                if (bass) g *= 1f - bassBand[j] * h2 / (h2 + bassBeta2[j] * p2 + EPS)
+                if (bass) {
+                    val bb = bassBand[j]
+                    if (bb > 0f) g *= 1f - bb * h2 / (h2 + bassBeta2[j] * p2 + EPS)
+                }
                 if (guitar) {
-                    val u = ((sim[j] - GUITAR_SIM_LO) / (GUITAR_SIM_HI - GUITAR_SIM_LO)).coerceIn(0f, 1f)
-                    val side = 1f - u * u * (3f - 2f * u)
-                    g *= 1f - side * (h2 / (h2 + GUITAR_BETA2 * p2 + EPS)) * guitarBand[j]
+                    val gb = guitarBand[j]
+                    if (gb > 0f) {
+                        val u = ((sim[j] - GUITAR_SIM_LO) * invGuitarSpan).coerceIn(0f, 1f)
+                        val side = 1f - u * u * (3f - 2f * u)
+                        g *= 1f - side * (h2 / (h2 + GUITAR_BETA2 * p2 + EPS)) * gb
+                    }
                 }
             }
             if (vocal) {
-                val t = ((sim[j] - thr) / (1f - thr)).coerceIn(0f, 1f)
-                g *= 1f - maxSuppress * t * t * vocalBand[j] // 소프트 램프 (뮤지컬 노이즈 완화)
+                val vb = vocalBand[j]
+                if (vb > 0f) {
+                    val rawT = (sim[j] - thr) * invVocalSpan
+                    if (rawT > 0f) {
+                        val t = if (rawT >= 1f) 1f else rawT
+                        g *= 1f - maxSuppress * t * t * vb // 소프트 램프 (뮤지컬 노이즈 완화)
+                    }
+                }
             }
             gain[j] = g
         }
@@ -276,7 +341,7 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
     private fun medianTime(c: Int) {
         // 음수 프레임은 아직 쓰지 않은 자리(0)를 가리킨다
         for (d in -LOOKAHEAD..LOOKAHEAD) around[d + LOOKAHEAD] = magRing[(c + d + MAG_RING) % MAG_RING]
-        for (j in 0 until bins) {
+        for (j in 0 until firstH4) {
             val h = halfT[j]
             var cnt = 0
             for (d in -h..h) {
@@ -290,6 +355,45 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
             }
             medH[j] = sortT[h]
         }
+        // 나머지 97.7% 빈은 반폭 4(9개) 고정 — 분기 없는 19-비교 네트워크로 처리
+        val r0 = around[LOOKAHEAD - 4]
+        val r1 = around[LOOKAHEAD - 3]
+        val r2 = around[LOOKAHEAD - 2]
+        val r3 = around[LOOKAHEAD - 1]
+        val r4 = around[LOOKAHEAD]
+        val r5 = around[LOOKAHEAD + 1]
+        val r6 = around[LOOKAHEAD + 2]
+        val r7 = around[LOOKAHEAD + 3]
+        val r8 = around[LOOKAHEAD + 4]
+        for (j in firstH4 until bins) {
+            var a0 = r0[j]; var a1 = r1[j]; var a2 = r2[j]
+            var a3 = r3[j]; var a4 = r4[j]; var a5 = r5[j]
+            var a6 = r6[j]; var a7 = r7[j]; var a8 = r8[j]
+            var lo: Float; var hi: Float
+
+            lo = if (a1 < a2) a1 else a2; hi = if (a1 < a2) a2 else a1; a1 = lo; a2 = hi
+            lo = if (a0 < a2) a0 else a2; hi = if (a0 < a2) a2 else a0; a0 = lo; a2 = hi
+            lo = if (a0 < a1) a0 else a1; hi = if (a0 < a1) a1 else a0; a0 = lo; a1 = hi
+
+            lo = if (a4 < a5) a4 else a5; hi = if (a4 < a5) a5 else a4; a4 = lo; a5 = hi
+            lo = if (a3 < a5) a3 else a5; hi = if (a3 < a5) a5 else a3; a3 = lo; a5 = hi
+            lo = if (a3 < a4) a3 else a4; hi = if (a3 < a4) a4 else a3; a3 = lo; a4 = hi
+
+            lo = if (a7 < a8) a7 else a8; hi = if (a7 < a8) a8 else a7; a7 = lo; a8 = hi
+            lo = if (a6 < a8) a6 else a8; hi = if (a6 < a8) a8 else a6; a6 = lo; a8 = hi
+            lo = if (a6 < a7) a6 else a7; hi = if (a6 < a7) a7 else a6; a6 = lo; a7 = hi
+
+            // 세 최솟값의 최대, 세 최댓값의 최소, 세 중간값의 중간값 → 이 셋의 중간값이 9개 중간값
+            val mMin = (if (a0 > a3) a0 else a3).let { if (it > a6) it else a6 }
+            val mMax = (if (a2 < a5) a2 else a5).let { if (it < a8) it else a8 }
+            lo = if (a1 < a4) a1 else a4; hi = if (a1 < a4) a4 else a1
+            hi = if (hi < a7) hi else a7
+            val mMed = if (lo > hi) lo else hi
+
+            lo = if (mMin < mMed) mMin else mMed; hi = if (mMin < mMed) mMed else mMin
+            hi = if (hi < mMax) hi else mMax
+            medH[j] = if (lo > hi) lo else hi
+        }
     }
 
     /**
@@ -297,6 +401,7 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
      * 창이 한 빈씩 밀리므로 정렬된 창에 넣고 빼기만 한다.
      */
     private fun medianFreq(mag: FloatArray) {
+        val sf = sortF
         var lo = 0
         var hi = -1
         var cnt = 0
@@ -304,24 +409,60 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
             val h = halfF[j]
             val wantHi = minOf(bins - 1, j + h)
             val wantLo = maxOf(0, j - h)
-            // 빼기를 먼저 해야 창이 가득 찬 채로 밀릴 때 버퍼를 넘지 않는다
-            while (lo < wantLo) {
-                val v = mag[lo++]
-                var b = 0
-                while (b < cnt - 1 && sortF[b] != v) b++
-                System.arraycopy(sortF, b + 1, sortF, b, cnt - b - 1)
-                cnt--
-            }
-            while (hi < wantHi) {
-                val v = mag[++hi]
-                var b = cnt - 1
-                while (b >= 0 && sortF[b] > v) {
-                    sortF[b + 1] = sortF[b]; b--
+            if (wantLo == lo + 1 && wantHi == hi + 1) {
+                // 한 빈씩 미는 일반 구간(95% 이상): 삭제와 삽입을 한 패스로 묶는다
+                val oldV = mag[lo++]
+                val newV = mag[++hi]
+                if (newV != oldV) {
+                    var l = 0
+                    var r = cnt - 1
+                    while (l < r) {
+                        val m = (l + r) ushr 1
+                        if (sf[m] < oldV) l = m + 1 else r = m
+                    }
+                    var b = l
+                    if (newV > oldV) {
+                        val last = cnt - 1
+                        while (b < last && sf[b + 1] < newV) {
+                            sf[b] = sf[b + 1]
+                            b++
+                        }
+                        sf[b] = newV
+                    } else {
+                        while (b > 0 && sf[b - 1] > newV) {
+                            sf[b] = sf[b - 1]
+                            b--
+                        }
+                        sf[b] = newV
+                    }
                 }
-                sortF[b + 1] = v
-                cnt++
+            } else {
+                // 빼기를 먼저 해야 창이 가득 찬 채로 밀릴 때 버퍼를 넘지 않는다
+                while (lo < wantLo) {
+                    val v = mag[lo++]
+                    var l = 0
+                    var r = cnt - 1
+                    while (l < r) {
+                        val m = (l + r) ushr 1
+                        if (sf[m] < v) l = m + 1 else r = m
+                    }
+                    cnt--
+                    while (l < cnt) {
+                        sf[l] = sf[l + 1]
+                        l++
+                    }
+                }
+                while (hi < wantHi) {
+                    val v = mag[++hi]
+                    var b = cnt - 1
+                    while (b >= 0 && sf[b] > v) {
+                        sf[b + 1] = sf[b]; b--
+                    }
+                    sf[b + 1] = v
+                    cnt++
+                }
             }
-            medP[j] = sortF[cnt / 2]
+            medP[j] = sf[cnt shr 1]
         }
     }
 
@@ -333,21 +474,26 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
         val a = (c - 1 + STAT_RING) % STAT_RING
         val b = c % STAT_RING
         val d = (c + 1) % STAT_RING
+        val ca = statC[a]; val cb = statC[b]; val cd = statC[d]
+        val la = statL[a]; val lb = statL[b]; val ld = statL[d]
+        val ra = statR[a]; val rb = statR[b]; val rd = statR[d]
         for (j in 0 until bins) {
-            val cross = statC[a][j] + statC[b][j] + statC[d][j]
-            val power = statL[a][j] + statL[b][j] + statL[d][j] + statR[a][j] + statR[b][j] + statR[d][j]
+            val cross = ca[j] + cb[j] + cd[j]
+            val power = la[j] + lb[j] + ld[j] + ra[j] + rb[j] + rd[j]
             sim[j] = 2f * cross / (power + EPS)
         }
     }
 
     private fun synthesize(c: Int) {
-        val half = n / 2
-        for (ch in 0 until chCount) {
-            val re = specRe[ch][c % SPEC_RING]
-            val im = specIm[ch][c % SPEC_RING]
+        val half = n shr 1
+        val slot = c % SPEC_RING
+        val zRe = specRe[slot]
+        val zIm = specIm[slot]
+        if (chCount == 1) {
             for (j in 0..half) {
-                workRe[j] = re[j] * gain[j]
-                workIm[j] = im[j] * gain[j]
+                val g = gain[j]
+                workRe[j] = zRe[j] * g
+                workIm[j] = zIm[j] * g
             }
             // 실수 신호의 스펙트럼은 켤레 대칭
             for (j in 1 until half) {
@@ -355,14 +501,46 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
                 workIm[n - j] = -workIm[j]
             }
             fft.run(workRe, workIm, inverse = true)
-            val acc = ola[ch]
+            val acc = ola[0]
             for (i in 0 until n) acc[i] += workRe[i] * window[i]
+        } else {
+            // 실수 게인을 좌우에 똑같이 걸므로 G·(L + i·R)을 역변환 1회로 합성한다(실수부=L, 허수부=R)
+            val g0 = gain[0]
+            workRe[0] = zRe[0] * g0
+            workIm[0] = zIm[0] * g0
+            for (j in 1 until half) {
+                val g = gain[j]
+                val nj = n - j
+                workRe[j] = zRe[j] * g
+                workIm[j] = zIm[j] * g
+                workRe[nj] = zRe[nj] * g
+                workIm[nj] = zIm[nj] * g
+            }
+            val gh = gain[half]
+            workRe[half] = zRe[half] * gh
+            workIm[half] = zIm[half] * gh
+            fft.run(workRe, workIm, inverse = true)
+            val olaL = ola[0]
+            val olaR = ola[1]
+            for (i in 0 until n) {
+                val w = window[i]
+                olaL[i] += workRe[i] * w
+                olaR[i] += workIm[i] * w
+            }
         }
         // 앞 세 홉은 스트림 시작 전의 0 구간이라 내보내지 않는다
         if (c >= BLOCK / HOP - 1) {
-            for (ch in 0 until chCount) {
-                val acc = ola[ch]
-                for (i in 0 until hop) ilace[i * chCount + ch] = acc[i] * OLA_SCALE
+            if (chCount == 2) {
+                val olaL = ola[0]
+                val olaR = ola[1]
+                for (i in 0 until hop) {
+                    val p = i shl 1
+                    ilace[p] = olaL[i] * OLA_SCALE
+                    ilace[p + 1] = olaR[i] * OLA_SCALE
+                }
+            } else {
+                val acc = ola[0]
+                for (i in 0 until hop) ilace[i] = acc[i] * OLA_SCALE
             }
             appendOut(ilace, hop * chCount)
         }
