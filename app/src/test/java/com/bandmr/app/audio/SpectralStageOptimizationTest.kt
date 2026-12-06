@@ -10,9 +10,9 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 /**
- * 최적화한 [SpectralStage]·[Fft](좌우 복소 결합 FFT 2회/홉, radix-4, 분기 없는 9-원소 시간 중간값,
- * 단일 패스 주파수 중간값)와 최적화 전 기준 구현(채널별 radix-2 FFT 4회/홉)의 출력을 같은 입력에서
- * 직접 비교한다.
+ * 최적화한 [SpectralStage]·[Fft]와 최적화 전 구현(채널별 radix-2 FFT 4회/홉)의 출력을 같은 입력에서 비교한다.
+ * 최적화 경로는 좌우 복소 결합 FFT 2회/홉, radix-4, 9개 값의 고정 비교 네트워크(시간축 중간값),
+ * 단일 패스 주파수축 중간값을 사용한다.
  */
 class SpectralStageOptimizationTest {
 

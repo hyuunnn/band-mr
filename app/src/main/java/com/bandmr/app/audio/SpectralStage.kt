@@ -54,7 +54,7 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
     /** 보컬 대역 가중: 149Hz 아래 0(킥·베이스 보존), 420Hz 위 1 */
     private val vocalBand = FloatArray(bins)
     private val guitarBand = FloatArray(bins)
-    /** halfT[j] == 4가 끝까지 이어지기 시작하는 빈 (9-원소 분기 없는 중간값 경로 시작점) */
+    /** 시간축 중간값 반폭이 4로 고정되는 첫 빈 */
     private val firstH4: Int
 
     init {
@@ -355,7 +355,7 @@ class SpectralStage(sampleRate: Int, channels: Int = 2) {
             }
             medH[j] = sortT[h]
         }
-        // 나머지 97.7% 빈은 반폭 4(9개) 고정 — 분기 없는 19-비교 네트워크로 처리
+        // 반폭이 4인 나머지 빈은 9개 값의 고정 비교 네트워크로 중간값을 구한다.
         val r0 = around[LOOKAHEAD - 4]
         val r1 = around[LOOKAHEAD - 3]
         val r2 = around[LOOKAHEAD - 2]
