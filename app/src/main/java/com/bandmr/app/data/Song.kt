@@ -11,7 +11,7 @@ data class Song(
     val durationMs: Long,
     val addedAt: Long = System.currentTimeMillis(),
     /**
-     * v3까지 저장하던 체크된(제거할) 스템 비트마스크. 앱은 읽거나 쓰지 않는다.
+     * 체크된(제거할) 스템 비트마스크. 0.1.17까지는 볼륨 저장 때 함께 썼고, 지금은 읽거나 쓰지 않는다.
      * 재생·내보내기는 [stemGainsPacked]에서 마스크를 만든다.
      * 사용자 DB(v4)에 컬럼이 있어 스키마를 맞추려고 남겨 둔다. 지우려면 DB 버전을 올리고
      * 테이블을 다시 만드는 마이그레이션이 필요하다.

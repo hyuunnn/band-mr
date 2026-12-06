@@ -99,7 +99,11 @@ class SourceWavPlayer(
         runCatching { reader.close() }
     }
 
-    /** 앞서 읽은 덕에 곡 끝까지의 출력이 이미 나와 있다 — 밀어낼 잔여분이 없다 */
+    /**
+     * 위치를 곡 끝에 둔다. 캐시가 헤더보다 짧게 잘려 곡 끝 전에 끝났을 때도 다음 재생이
+     * 처음부터 시작하게 한다(그대로 두면 같은 자리에서 바로 끝난다).
+     * 앞서 읽은 덕에 곡 끝까지의 출력은 이미 나와 있어 밀어낼 잔여분은 없다.
+     */
     override fun finish() {
         framePos = totalFrames
         super.finish()
