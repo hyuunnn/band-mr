@@ -19,7 +19,7 @@ object PlaybackLoop {
         val base = PlaybackSkip.clamp(ms, durationMs)
         val start = startMs
         val end = endMs
-        return if (start != null && end != null && isArmed(start, end)) {
+        return if (start != null && end != null && isArmed(start, end) && start < durationMs) {
             base.coerceIn(start, end)
         } else {
             base

@@ -34,6 +34,13 @@ class PlaybackLoopTest {
     }
 
     @Test
+    fun `A가 곡 길이 밖이면 시크를 구간에 가두지 않는다`() {
+        assertEquals(1_000L, PlaybackLoop.clampSeek(1_000, 6_000, 8_000, 4_000))
+        assertEquals(3_000L, PlaybackLoop.clampSeek(3_000, 2_000, 8_000, 4_000))
+        assertEquals(2_000L, PlaybackLoop.clampSeek(1_000, 2_000, 8_000, 4_000))
+    }
+
+    @Test
     fun `마지막 청크는 끝을 넘기지 않는다`() {
         assertEquals(2048, PlaybackLoop.chunkFrames(0, 10_000, 2048))
         assertEquals(100, PlaybackLoop.chunkFrames(9_900, 10_000, 2048))
