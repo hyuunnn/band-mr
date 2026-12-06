@@ -228,6 +228,41 @@ class AudioTrackEngineTest {
         }
     }
 
+    @Test(timeout = 5000)
+    fun `A가 현재 곡 길이 밖이면 반복하지 않고 끝까지 재생한 뒤 종료한다`() {
+        val output = Output(capacityFrames = 10)
+        val engine = Engine(frames = 5, output = output)
+        try {
+            engine.setLoopFrames(6, 8)
+            engine.seekToFrame(5)
+            engine.play()
+            await { output.frames().size == 5 }
+            assertEquals(listOf(0, 1, 2, 3, 4), output.frames())
+            output.head = 5u
+            await { engine.hasCallback() }
+            assertFalse(engine.isPlaying)
+            assertTrue(output.stopped)
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun `A가 곡 안이고 B만 곡 끝을 넘으면 A부터 곡 끝까지 반복한다`() {
+        val output = Output(capacityFrames = 8)
+        val engine = Engine(frames = 5, output = output)
+        try {
+            engine.setLoopFrames(2, 9)
+            engine.seekToFrame(2)
+            engine.play()
+            await { output.frames().size == 8 }
+            assertEquals(listOf(2, 3, 4, 2, 3, 4, 2, 3), output.frames())
+            assertFalse(engine.hasCallback())
+        } finally {
+            engine.release()
+        }
+    }
+
     private fun await(condition: () -> Boolean) {
         val deadline = System.nanoTime() + 1_000_000_000L
         while (!condition() && System.nanoTime() < deadline) Thread.sleep(1)
