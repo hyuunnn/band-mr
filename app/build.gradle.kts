@@ -19,8 +19,8 @@ android {
         applicationId = "com.bandmr.app"
         minSdk = 33
         targetSdk = 36
-        versionCode = 18
-        versionName = "0.1.16"
+        versionCode = 19
+        versionName = "0.1.17"
 
         ndk {
             // ONNX Runtime 네이티브가 ABI당 23~38MB다. 4종을 다 넣으면 APK가 100MB 이상 불어나는데,
