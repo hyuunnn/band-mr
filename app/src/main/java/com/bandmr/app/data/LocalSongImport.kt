@@ -20,7 +20,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.UUID
 
 sealed interface LocalImportState {
     data object Idle : LocalImportState
@@ -72,12 +71,10 @@ class LocalImportTasks(
 internal val songRegistrationMutex = Mutex()
 
 private const val LOCAL_MIX_PREFIX = "local-mix-"
-private val processTempPrefix = LOCAL_MIX_PREFIX + UUID.randomUUID() + "-"
 
 internal fun cleanUpInterruptedLocalImports(context: Context) {
     context.cacheDir.listFiles { file ->
-        file.name.startsWith(LOCAL_MIX_PREFIX) && file.extension == "part" &&
-            !file.name.startsWith(processTempPrefix)
+        file.name.startsWith(LOCAL_MIX_PREFIX) && file.extension == "part"
     }?.forEach { it.delete() }
 }
 
@@ -90,7 +87,7 @@ internal suspend fun importLocalSong(
     durationMs: Long,
 ) = withContext(Dispatchers.IO) {
     // 시작 고아 정리는 mixcache를 훑으므로, 아직 곡 ID가 없는 임시 파일은 cacheDir에 둔다.
-    val part = File.createTempFile(processTempPrefix, ".part", context.cacheDir)
+    val part = File.createTempFile(LOCAL_MIX_PREFIX, ".part", context.cacheDir)
     try {
         val frames = MixCache.decodeToWav(context, uri, part) { ensureActive() }
         songRegistrationMutex.withLock {
