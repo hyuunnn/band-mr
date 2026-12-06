@@ -81,7 +81,7 @@ enum class Tier(
     SCNET_ROFORMER(
         id = "scnet-roformer",
         label = "SCNet-Roformer",
-        description = "보컬 · 드럼 · 베이스 · 그 외 반주를 빠르게 분리해요",
+        description = "보컬 · 드럼 · 베이스 · 그 외 반주. Demucs 4스템보다 더 깔끔하게 분리하지만 시간과 메모리를 더 써요",
         layout = StemLayout.FOUR,
         url = "https://github.com/hyuunnn/band-mr/releases/download/model-v4/scnet-roformer-fp32.onnx",
         sha256 = "7777822fe7728fda31ef71202004ada28997a056997b48c7b31542e258c4d620",

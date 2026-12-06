@@ -135,7 +135,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("GPU 가속", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "지원 기기에서 GPU로 스템을 더 빠르게 분리해요. 오류가 나면 자동으로 CPU로 전환돼요.",
+                        "지원 기기에서 GPU로 스템을 더 빠르게 분리해요. 분리 중에는 화면 반응이 다소 느려질 수 있고, 오류가 나면 자동으로 CPU로 전환돼요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -337,7 +337,7 @@ private fun ConfirmStemDeleteDialog(onDismiss: () -> Unit, onConfirm: () -> Unit
         text = {
             Text(
                 "모든 곡의 AI 분리 스템을 삭제합니다. " +
-                    "다시 쓰려면 곡마다 분리를 처음부터 해야 하며, 곡당 수 분이 걸립니다. 계속할까요?",
+                    "다시 쓰려면 곡마다 분리를 처음부터 해야 합니다. 계속할까요?",
             )
         },
         confirmButton = { TextButton(onClick = onConfirm) { Text("삭제") } },

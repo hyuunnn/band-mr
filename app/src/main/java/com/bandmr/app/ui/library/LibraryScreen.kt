@@ -397,7 +397,7 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit) {
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("곡 삭제") },
-            text = { Text("'${song.title}'을(를) 목록과 분리 캐시에서 삭제할까요?") },
+            text = { Text("'${song.title}'을(를) 목록에서 삭제할까요?\n\n앱에 저장된 캐시와 AI 분리 결과도 함께 삭제됩니다.") },
             confirmButton = {
                 TextButton(onClick = {
                     Locator.appScope.launch {

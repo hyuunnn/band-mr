@@ -219,9 +219,10 @@
     <circle cx="34" cy="464" r="8" fill="none" stroke="#85857D" stroke-width="1.6"/>
     <text x="52" y="460" font-size="15" font-weight="650" fill="#1B1B1B">SCNet-Roformer</text>
     <text x="52" y="480" font-size="12" fill="#64645F">약 152 MB</text>
-    <text x="22" y="506" font-size="12" fill="#64645F">보컬 · 드럼 · 베이스 · 그 외 반주를 빠르게 분리해요</text>
-    <rect x="22" y="522" width="316" height="40" rx="8" fill="#FAFAF8" stroke="#85857D"/>
-    <text x="180" y="547" font-size="13" fill="#1B1B1B" text-anchor="middle">모델 다운로드</text>
+    <text x="22" y="502" font-size="12" fill="#64645F">보컬 · 드럼 · 베이스 · 그 외 반주. Demucs 4스템보다</text>
+    <text x="22" y="518" font-size="12" fill="#64645F">더 깔끔하게 분리하지만 시간과 메모리를 더 써요</text>
+    <rect x="22" y="528" width="316" height="40" rx="8" fill="#FAFAF8" stroke="#85857D"/>
+    <text x="180" y="553" font-size="13" fill="#1B1B1B" text-anchor="middle">모델 다운로드</text>
 
     <rect x="22" y="582" width="316" height="66" rx="12" fill="#F0F0EC"/>
     <text x="36" y="604" font-size="12" font-weight="650" fill="#1B1B1B">어떤 모드를 사용할까요?</text>
