@@ -34,8 +34,8 @@ interface SongDao {
 
     // 컬럼별 UPDATE — get→update(copy) 방식 대비. 여러 설정을 겹쳐 저장할 때
     // 먼저 쓴 필드가 날아가는 lost-update를 원천 차단한다
-    @Query("UPDATE songs SET stemGainsPacked = :packed, muteMask = :mask WHERE id = :id")
-    suspend fun updateStemLevels(id: Long, packed: Long, mask: Int)
+    @Query("UPDATE songs SET stemGainsPacked = :packed WHERE id = :id")
+    suspend fun updateStemLevels(id: Long, packed: Long)
 
     @Query("UPDATE songs SET semitones = :semitones WHERE id = :id")
     suspend fun updateSemitones(id: Long, semitones: Int)

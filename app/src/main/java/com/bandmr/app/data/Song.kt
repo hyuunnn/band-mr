@@ -11,9 +11,8 @@ data class Song(
     val durationMs: Long,
     val addedAt: Long = System.currentTimeMillis(),
     /**
-     * 체크된(제거할) 스템 비트마스크.
-     * [stemGainsPacked]에서 파생해 같이 저장한다 (0%만 비트 ON).
-     * 재생·내보내기는 packed에서 마스크를 다시 만든다.
+     * v3까지 저장하던 체크된(제거할) 스템 비트마스크. 앱은 읽거나 쓰지 않는다.
+     * 재생·내보내기는 [stemGainsPacked]에서 마스크를 만든다.
      * 컬럼은 v3 muteMask를 v4 packed로 옮긴 마이그레이션 때문에 남아 있다.
      */
     val muteMask: Int = 0,

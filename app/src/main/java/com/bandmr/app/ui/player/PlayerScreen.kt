@@ -284,7 +284,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
 
     fun persistStemLevels(packed: Long = stemGainsPacked) {
         scope.launch {
-            Locator.songDao.updateStemLevels(songId, packed, Stem.muteMaskFromPacked(packed))
+            Locator.songDao.updateStemLevels(songId, packed)
         }
     }
 
