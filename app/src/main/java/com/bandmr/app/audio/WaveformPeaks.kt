@@ -98,21 +98,6 @@ object WaveformPeaks {
         return rmsPeaks(sumSq, counts, bars)
     }
 
-    /** interleaved PCM16 → 막대 RMS. 테스트와 [fromReader]가 같은 식을 쓴다. */
-    internal fun fromInterleaved(samples: ShortArray, channels: Int, bars: Int): FloatArray {
-        val ch = channels.coerceAtLeast(1)
-        val frames = samples.size / ch
-        if (frames <= 0 || bars <= 0) return FloatArray(0)
-        val sumSq = DoubleArray(bars)
-        val counts = LongArray(bars)
-        var i = 0
-        while (i < frames) {
-            accumulateFrame(sumSq, counts, barIndex(i.toLong(), frames.toLong(), bars), samples, i, ch)
-            i++
-        }
-        return rmsPeaks(sumSq, counts, bars)
-    }
-
     internal fun barIndex(frame: Long, totalFrames: Long, bars: Int): Int {
         if (totalFrames <= 0L || bars <= 0) return 0
         return (frame * bars / totalFrames).toInt().coerceIn(0, bars - 1)

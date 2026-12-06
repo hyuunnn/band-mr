@@ -12,6 +12,15 @@ import kotlin.math.sqrt
 
 class WaveformPeaksTest {
 
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private fun peaksOf(samples: ShortArray, channels: Int, bars: Int): FloatArray {
+        val f = tmp.newFile()
+        WavWriter.create(f, 44100, channels).use { it.writeShorts(samples, samples.size) }
+        return WavReader(f).use { WaveformPeaks.fromReader(it, bars) }
+    }
+
     @Test
     fun `막대별 RMS를 남긴다`() {
         val ch = 2
@@ -26,7 +35,7 @@ class WaveformPeaksTest {
             samples[i * ch] = 16384
             samples[i * ch + 1] = -200
         }
-        val peaks = WaveformPeaks.fromInterleaved(samples, ch, bars = 2)
+        val peaks = peaksOf(samples, ch, bars = 2)
         val expected0 = sqrt(5.0 * (8192.0 * 8192 + 100.0 * 100) / 10.0) / 32768.0
         val expected1 = sqrt(5.0 * (16384.0 * 16384 + 200.0 * 200) / 10.0) / 32768.0
         assertEquals(2, peaks.size)
@@ -38,7 +47,7 @@ class WaveformPeaksTest {
     fun `첨두가 있는 구간은 RMS가 피크보다 작다`() {
         // 16384, 0 반복: 피크는 0.5, RMS는 0.5/√2
         val samples = ShortArray(8) { if (it % 2 == 0) 16384 else 0 }
-        val peaks = WaveformPeaks.fromInterleaved(samples, 1, bars = 1)
+        val peaks = peaksOf(samples, 1, bars = 1)
         assertEquals(16384f / 32768f / sqrt(2f), peaks[0], 1e-5f)
         assertTrue(peaks[0] < 16384f / 32768f)
     }
@@ -52,8 +61,8 @@ class WaveformPeaksTest {
 
     @Test
     fun `빈 입력은 빈 파형`() {
-        assertEquals(0, WaveformPeaks.fromInterleaved(ShortArray(0), 2, 8).size)
-        assertEquals(0, WaveformPeaks.fromInterleaved(ShortArray(4), 2, 0).size)
+        assertEquals(0, peaksOf(ShortArray(0), 2, 8).size)
+        assertEquals(0, peaksOf(ShortArray(4), 2, 0).size)
     }
 
     @Test
@@ -91,7 +100,7 @@ class WaveformPeaksTest {
 
     @Test
     fun `모든 막대가 최대치여도 윤곽이 1로 수렴한다`() {
-        val peaks = WaveformPeaks.fromInterleaved(ShortArray(20) { 32767 }, 2, 4)
+        val peaks = peaksOf(ShortArray(20) { 32767 }, 2, 4)
         WaveformPeaks.normalize(peaks)
         for (p in peaks) assertEquals(1f, p, 1e-6f)
     }

@@ -113,8 +113,6 @@ class DspChain(sampleRate: Int, private val channels: Int) {
         if (floatIn.size < n) {
             floatIn = FloatArray(maxOf(n, floatIn.size * 2))
             floatOut = FloatArray(floatIn.size)
-        } else if (floatOut.size < n) {
-            floatOut = FloatArray(n)
         }
     }
 

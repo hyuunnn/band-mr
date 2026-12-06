@@ -11,13 +11,12 @@ class StemGainsTest {
         val percents = Stem.unpackPercents(Stem.DEFAULT_PACKED)
         assertEquals(Stem.entries.size, percents.size)
         percents.forEach { assertEquals(Stem.GAIN_FULL, it) }
-        assertEquals(Stem.DEFAULT_PACKED, Stem.packPercents(IntArray(Stem.entries.size) { Stem.GAIN_FULL }))
     }
 
     @Test
     fun `퍼센트 패킹을 왕복한다`() {
         val src = intArrayOf(0, 25, 50, 75, 100, 40)
-        val packed = Stem.packPercents(src)
+        val packed = packAll(src)
         assertArrayEquals(src, Stem.unpackPercents(packed))
         Stem.entries.forEachIndexed { i, stem ->
             assertEquals(src[i], Stem.percentOf(packed, stem))
@@ -35,7 +34,7 @@ class StemGainsTest {
 
     @Test
     fun `범위를 벗어난 값은 0_100으로 자른다`() {
-        val packed = Stem.packPercents(intArrayOf(-10, 250, 50, 50, 50, 50))
+        val packed = packAll(intArrayOf(-10, 250, 50, 50, 50, 50))
         val out = Stem.unpackPercents(packed)
         assertEquals(0, out[0])
         assertEquals(100, out[1])
@@ -71,4 +70,7 @@ class StemGainsTest {
         val vocalMuted = Stem.withPercent(bassMuted, Stem.VOCAL, 0)
         assertEquals(Stem.BASS.bit or Stem.VOCAL.bit, Stem.muteMaskFromPacked(vocalMuted))
     }
+
+    private fun packAll(percents: IntArray): Long =
+        Stem.entries.fold(Stem.DEFAULT_PACKED) { packed, stem -> Stem.withPercent(packed, stem, percents[stem.ordinal]) }
 }

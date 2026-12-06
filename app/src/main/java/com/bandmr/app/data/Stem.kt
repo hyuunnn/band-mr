@@ -36,15 +36,6 @@ enum class Stem(
         fun labelFor(stem: Stem, fourStem: Boolean): String =
             if (fourStem && stem == OTHER) "그 외 (기타·피아노·신스 등)" else stem.label
 
-        fun packPercents(percents: IntArray): Long {
-            var packed = 0L
-            for (i in entries.indices) {
-                val p = percents.getOrElse(i) { GAIN_FULL }.coerceIn(0, GAIN_FULL).toLong()
-                packed = packed or (p shl (i * 8))
-            }
-            return packed
-        }
-
         fun unpackPercents(packed: Long): IntArray =
             IntArray(entries.size) { i ->
                 ((packed ushr (i * 8)) and 0xFF).toInt().coerceIn(0, GAIN_FULL)
