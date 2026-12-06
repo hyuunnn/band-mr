@@ -62,7 +62,6 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - `ensureLoaded`는 `separatedTier`·`stemsDir` 변경 시 믹서를 다시 연다. 게인·키·배속은 setter로 적용한다.
 - 화면 편집값은 곡을 처음 열 때 저장값으로 초기화한다. 같은 곡의 엔진 재준비는 현재 편집값을 유지한다.
 - 플레이어의 곡 로딩과 실제 곡 부재를 구분한다. 곡 부재는 안내와 라이브러리 이동을 제공하고, 처음 읽은 목록 캐시를 편집값 초기화에 재사용하지 않는다.
-- A가 현재 곡 길이 이상이면 반복이 없는 것으로 본다. 엔진(`AudioTrackEngine`)과 시크 제한(`PlaybackLoop.clampSeek`)이 같은 규칙을 쓴다.
 - A-B 반복은 오디오 스레드에서 처리한다. B까지 큐에 쓴 샘플을 보존하고 다음 청크를 A부터 이어 쓴다. 곡 전환은 `setLoop(..., apply=false)` 후 새 엔진에 적용한다.
 - write 후 트랙 재시작은 `stateLock` 안에서 `isPlaying`을 확인해 pause와 직렬화한다.
 - pause·시크·`stopEngine`은 `discardQueuedOutput`으로 큐를 버리고 `outputEpoch`를 올린다. 락 밖에서 렌더한 청크는 에포크가 바뀌었으면 쓰지 않는다. pause의 flush만 따로 제거하지 않는다. 현재 최대 버퍼만큼의 위치 스킵은 허용된 동작이다.

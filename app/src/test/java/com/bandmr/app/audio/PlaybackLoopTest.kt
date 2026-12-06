@@ -34,6 +34,13 @@ class PlaybackLoopTest {
     }
 
     @Test
+    fun `A가 곡 길이와 같거나 넘으면 곡 밖이다`() {
+        assertTrue(PlaybackLoop.startsInside(3_999, 4_000))
+        assertFalse(PlaybackLoop.startsInside(4_000, 4_000))
+        assertFalse(PlaybackLoop.startsInside(6_000, 4_000))
+    }
+
+    @Test
     fun `A가 곡 길이 밖이면 시크를 구간에 가두지 않는다`() {
         assertEquals(1_000L, PlaybackLoop.clampSeek(1_000, 6_000, 8_000, 4_000))
         assertEquals(3_000L, PlaybackLoop.clampSeek(3_000, 2_000, 8_000, 4_000))

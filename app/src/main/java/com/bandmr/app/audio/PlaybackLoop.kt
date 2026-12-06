@@ -15,11 +15,17 @@ object PlaybackLoop {
     fun ordered(aMs: Long, bMs: Long): Pair<Long, Long> =
         if (bMs < aMs) bMs to aMs else aMs to bMs
 
+    /**
+     * A가 곡 안에 있는지. 밖이면 반복이 없는 것으로 본다. 엔진의 랩(프레임)과 시크 제한·안내
+     * 문구(ms)가 이 판정 하나를 쓴다. [start]와 [length]의 단위만 같으면 된다.
+     */
+    fun startsInside(start: Long, length: Long): Boolean = start < length
+
     fun clampSeek(ms: Long, startMs: Long?, endMs: Long?, durationMs: Long): Long {
         val base = PlaybackSkip.clamp(ms, durationMs)
         val start = startMs
         val end = endMs
-        return if (start != null && end != null && isArmed(start, end) && start < durationMs) {
+        return if (start != null && end != null && isArmed(start, end) && startsInside(start, durationMs)) {
             base.coerceIn(start, end)
         } else {
             base

@@ -88,10 +88,11 @@ abstract class AudioTrackEngine(
 
     private var requestedLoopStart = PlaybackLoop.DISABLED_FRAME
     private var requestedLoopEnd = PlaybackLoop.DISABLED_FRAME
+    private val loopInsideSong: Boolean get() = PlaybackLoop.startsInside(requestedLoopStart, totalFrames)
     private val loopStartFrame: Long
-        get() = if (requestedLoopStart < totalFrames) requestedLoopStart else PlaybackLoop.DISABLED_FRAME
+        get() = if (loopInsideSong) requestedLoopStart else PlaybackLoop.DISABLED_FRAME
     private val loopEndFrame: Long
-        get() = if (requestedLoopStart < totalFrames) requestedLoopEnd else PlaybackLoop.DISABLED_FRAME
+        get() = if (loopInsideSong) requestedLoopEnd else PlaybackLoop.DISABLED_FRAME
 
     fun setLoopFrames(start: Long, end: Long) {
         synchronized(stateLock) {

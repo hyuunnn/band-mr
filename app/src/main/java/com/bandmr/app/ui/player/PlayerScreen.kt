@@ -643,7 +643,7 @@ private fun TransportCard(
         }
         Text(
             when {
-                armed && start != null && durationMs > 0 && start >= durationMs -> "시작 지점이 곡 길이를 넘어 반복하지 않아요"
+                armed && start != null && durationMs > 0 && !PlaybackLoop.startsInside(start, durationMs) -> "시작 지점이 곡 길이를 넘어 반복하지 않아요"
                 armed && start != null && end != null -> "${formatTime(start)} – ${formatTime(end)} 구간을 반복해요"
                 start != null && end != null -> "구간은 ${PlaybackLoop.MIN_GAP_MS / 1000.0}초 이상이어야 해요"
                 start != null -> "끝 지점을 지정하면 반복이 시작돼요"
