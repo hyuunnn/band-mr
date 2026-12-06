@@ -124,7 +124,9 @@ class PlaybackService : Service() {
                 stopPlaybackAndSelf()
                 return START_NOT_STICKY
             }
-            Locator.playerController.nowPlayingTitle.value != null -> promoteForPlayback()
+            // startForegroundService(action == null)로 기동된 경우 제목이 이미 비었더라도
+            // startForeground를 먼저 맞춰야 ForegroundServiceDidNotStartInTimeException이 나지 않는다.
+            action == null -> promoteForPlayback()
         }
         updateNotification()
         return START_NOT_STICKY

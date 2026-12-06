@@ -2,7 +2,6 @@ package com.bandmr.app.ui.library
 
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -73,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import com.bandmr.app.Locator
 import com.bandmr.app.R
 import com.bandmr.app.data.AppDesign
+import com.bandmr.app.data.LocalImportState
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.deleteSong
 import com.bandmr.app.data.importLocalSong
@@ -84,12 +84,9 @@ import com.bandmr.app.ui.components.formatTime
 import com.bandmr.app.ui.theme.LocalAppDesign
 import com.bandmr.app.youtube.ImportState
 import com.bandmr.app.youtube.YouTubeImport
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private const val TAG = "Library"
 
 @Composable
 fun LibraryScreen(onOpenSong: (Long) -> Unit) {
@@ -98,10 +95,11 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit) {
     val scope = rememberCoroutineScope()
     var pendingDelete by remember { mutableStateOf<Song?>(null) }
     val importState by YouTubeImport.state.collectAsState()
+    val localImportState by Locator.localImports.state.collectAsState()
+    val addingFile = localImportState == LocalImportState.Running
     var showLinkDialog by remember { mutableStateOf(false) }
     var linkUrl by remember { mutableStateOf("") }
     val snackbar = remember { SnackbarHostState() }
-    var addingFile by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var separatedOnly by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -128,27 +126,31 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit) {
         }
     }
 
+    // 디코딩 중 화면을 벗어났다가 돌아와도 완료·실패 결과를 이어서 반영한다.
+    LaunchedEffect(localImportState) {
+        when (localImportState) {
+            LocalImportState.Done -> {
+                Locator.localImports.consume(LocalImportState.Done)
+                revealAddedSong()
+            }
+            LocalImportState.Failed -> {
+                Locator.localImports.consume(LocalImportState.Failed)
+                scope.launch {
+                    snackbar.showSnackbar("곡을 추가하지 못했습니다. 재생 가능한 오디오 파일인지 확인해 주세요.")
+                }
+            }
+            else -> Unit
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null && !addingFile) {
-            addingFile = true
-            scope.launch {
-                val added = try {
-                    Locator.startupCleanup.await()
-                    val (title, durationMs) = readMetadata(uri)
-                    importLocalSong(Locator.context, Locator.database, uri, title, durationMs)
-                    true
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    Log.w(TAG, "곡 추가 실패", failure)
-                    false
-                } finally {
-                    addingFile = false
-                }
-                if (added) revealAddedSong()
-                else snackbar.showSnackbar("곡을 추가하지 못했습니다. 재생 가능한 오디오 파일인지 확인해 주세요.")
+        if (uri != null) {
+            Locator.localImports.start {
+                Locator.startupCleanup.await()
+                val (title, durationMs) = readMetadata(uri)
+                importLocalSong(Locator.context, Locator.database, uri, title, durationMs)
             }
         }
     }

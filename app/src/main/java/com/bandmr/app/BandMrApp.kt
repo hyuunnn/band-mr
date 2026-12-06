@@ -6,6 +6,7 @@ import androidx.core.net.toUri
 import com.bandmr.app.audio.MixCache
 import com.bandmr.app.audio.PlayerController
 import com.bandmr.app.data.AppDatabase
+import com.bandmr.app.data.LocalImportTasks
 import com.bandmr.app.data.cleanUpInterruptedLocalImports
 import com.bandmr.app.data.SettingsStore
 import com.bandmr.app.data.Song
@@ -128,4 +129,7 @@ object Locator {
     val playerController: PlayerController by lazy { PlayerController(appContext) }
     val exporter: Exporter by lazy { Exporter(appContext) }
     val exportTasks by lazy { ExportTasks(appScope) }
+    val localImports by lazy {
+        LocalImportTasks(appScope) { Log.w(TAG, "곡 추가 실패", it) }
+    }
 }

@@ -194,6 +194,40 @@ class AudioTrackEngineTest {
         }
     }
 
+    @Test(timeout = 5000)
+    fun `A B 반복 중 렌더가 음수를 반환하면 무한 반복하지 않고 종료한다`() {
+        val output = Output(capacityFrames = 10)
+        val engine = Engine(frames = 20, output = output, renderResult = -1)
+        try {
+            engine.setLoopFrames(2, 5)
+            engine.seekToFrame(2)
+            engine.play()
+            await { engine.hasCallback() }
+            assertFalse(engine.isPlaying)
+            assertEquals(1, engine.renderCalls)
+            assertTrue(output.stopped)
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun `A B 반복 시작 위치에서 0프레임이 반환되면 무한 반복하지 않고 종료한다`() {
+        val output = Output(capacityFrames = 10)
+        val engine = Engine(frames = 20, output = output, renderResult = 0)
+        try {
+            engine.setLoopFrames(2, 5)
+            engine.seekToFrame(2)
+            engine.play()
+            await { engine.hasCallback() }
+            assertFalse(engine.isPlaying)
+            assertEquals(1, engine.renderCalls)
+            assertTrue(output.stopped)
+        } finally {
+            engine.release()
+        }
+    }
+
     private fun await(condition: () -> Boolean) {
         val deadline = System.nanoTime() + 1_000_000_000L
         while (!condition() && System.nanoTime() < deadline) Thread.sleep(1)
@@ -236,16 +270,20 @@ class AudioTrackEngineTest {
     private class Engine(
         frames: Long = 44_100,
         private val output: Output? = null,
+        private val renderResult: Int? = null,
         onEnded: () -> Unit = {},
     ) : AudioTrackEngine("test", onEnded) {
         private val callbacks = ConcurrentLinkedQueue<() -> Unit>()
         var finishCalls = 0
+        @Volatile var renderCalls = 0
         override val totalFrames = frames
         override val sampleRate = PIPELINE_SAMPLE_RATE
 
         override fun openOutput(): PlaybackOutput = checkNotNull(output)
 
         override fun renderChunk(posFrames: Long, request: Int): Int {
+            renderCalls++
+            renderResult?.let { return it }
             repeat(request) { frame ->
                 val sample = (posFrames + frame).toShort()
                 outShort[frame * 2] = sample

@@ -163,7 +163,7 @@ abstract class AudioTrackEngine(
 
     /**
      * [posFrames]부터 최대 [request]프레임을 [outShort]에 렌더하고 실제 프레임 수를 반환한다.
-     * <=0을 반환하면 곡 끝(또는 읽기 실패)으로 보고 랩 또는 종료 처리한다.
+     * 0은 곡 끝으로 보고 랩 또는 종료 처리하며, 음수는 읽기 실패로 보고 즉시 종료한다.
      * 내부 파이프라인 순서(피치 → 제거 DSP 등)는 서브클래스가 소유한다.
      */
     protected abstract fun renderChunk(posFrames: Long, request: Int): Int
@@ -182,6 +182,7 @@ abstract class AudioTrackEngine(
     protected open fun finish() {
         synchronized(stateLock) {
             isPlaying = false
+            submittedFrames = 0
             output?.stop()
         }
         // 대기 중 해제되거나 다시 재생됐으면 이전 종료 통보는 폐기한다.
@@ -318,8 +319,20 @@ abstract class AudioTrackEngine(
                     continue
                 }
                 val produced = renderChunk(pos, PlaybackLoop.chunkFrames(pos, limit, CHUNK))
-                if (produced <= 0) {
-                    synchronized(stateLock) { wrapOrFinish(epoch, sink) }
+                if (produced < 0) {
+                    synchronized(stateLock) {
+                        if (isCurrentOutput(epoch)) finish()
+                    }
+                    continue
+                }
+                if (produced == 0) {
+                    synchronized(stateLock) {
+                        if (PlaybackLoop.restartFrame(loopStartFrame, loopEndFrame) == pos) {
+                            if (isCurrentOutput(epoch)) finish()
+                        } else {
+                            wrapOrFinish(epoch, sink)
+                        }
+                    }
                     continue
                 }
                 if (!writeChunk(epoch, sink, produced)) {
