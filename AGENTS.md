@@ -52,15 +52,18 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 해제 시 `releaseEpoch`를 올려 열린 화면의 엔진 재준비를 알린다. 종료 중 알림 재등록은 `PlaybackService.stopping`으로 막는다.
 - 알림·잠금화면·블루투스 명령은 `setPlaying(Boolean)`. 토글은 화면의 `playPause()`만 사용한다.
 - 재생 FGS는 `setPlaying`의 재생 의도 시점에 시작한다. `isPlaying` 관찰로 기동하지 않는다.
+- 일시정지 중이고 대기 중인 재생 의도(`pendingPlayback`)도 없으면 FGS를 `STOP_FOREGROUND_DETACH`로 내린다. 그 뒤 백그라운드에서는 시스템이 약 1분 뒤 서비스를 정리할 수 있고, 이때 `onDestroy`가 알림과 세션을 지운다. 알림·미디어 카드의 재개는 FGS 승격 뒤에 포커스를 요청한다.
+- `startForegroundService`로 온 기동(action 없음)은 제목이 비어 곧 종료할 때도 먼저 `startForeground`를 호출한다.
 - 자연 종료는 큐에 쓴 PCM을 재생한 뒤 알린다. 곡끝 콜백은 실행 시점에 `released`와 재시작 여부를 확인한다. `released`는 `release()`에서만 세운다.
 - 알림 종료는 제목·재생 상태 양쪽 변경에서 판정하고, 서비스 종료 요청 전에 `stopping`을 세워 재등록을 막는다.
 - `StemMixPlayer.renderChunk`는 양수를 반환한다. 입력이 없으면 무음, 닫힌 리더 예외는 스템별로 처리한다.
+- 엔진은 `renderChunk`의 0을 곡 끝으로 보고 랩·종료하고, 음수는 읽기 실패로 보고 랩 없이 종료한다. A-B 시작점에서 0이 나와도 종료한다(같은 지점으로 되돌아가 무한 반복하지 않게 한다).
 - `ensureLoaded`는 `separatedTier`·`stemsDir` 변경 시 믹서를 다시 연다. 게인·키·배속은 setter로 적용한다.
 - 화면 편집값은 곡을 처음 열 때 저장값으로 초기화한다. 같은 곡의 엔진 재준비는 현재 편집값을 유지한다.
 - 플레이어의 곡 로딩과 실제 곡 부재를 구분한다. 곡 부재는 안내와 라이브러리 이동을 제공하고, 처음 읽은 목록 캐시를 편집값 초기화에 재사용하지 않는다.
 - A-B 반복은 오디오 스레드에서 처리한다. B까지 큐에 쓴 샘플을 보존하고 다음 청크를 A부터 이어 쓴다. 곡 전환은 `setLoop(..., apply=false)` 후 새 엔진에 적용한다.
 - write 후 트랙 재시작은 `stateLock` 안에서 `isPlaying`을 확인해 pause와 직렬화한다.
-- pause의 flush만 제거하지 않는다. 변경하려면 재개 시 트랙 시작, `stopEngine`의 join 전 flush, 스테일 청크 flush도 함께 처리한다. 현재 최대 버퍼만큼의 위치 스킵은 허용된 동작이다.
+- pause·시크·`stopEngine`은 `discardQueuedOutput`으로 큐를 버리고 `outputEpoch`를 올린다. 락 밖에서 렌더한 청크는 에포크가 바뀌었으면 쓰지 않는다. pause의 flush만 따로 제거하지 않는다. 현재 최대 버퍼만큼의 위치 스킵은 허용된 동작이다.
 - 배속은 `AudioTrack.setPlaybackParams(speed, pitch=1)`로만 적용하고 시크·재개 때 다시 건다.
 
 ## DSP
@@ -83,6 +86,8 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 열 수 없거나 길이가 0인 캐시는 `MixCache.delete`로 WAV·peaks를 함께 버린다.
 - 캐시 표시 용량·버튼·삭제 대상은 `CacheStorage.clearable*`로 맞춘다. 집계·삭제는 같은 술어를 쓰고, 일반 정리에서 작업 중 `.part/.tmp`를 제외한다.
 - 앱 시작 때 재생 캐시를 일괄 생성하지 않는다. 캐시는 곡 추가 때 만들고, 없으면 재생·분리·내보내기·파형이 그 자리에서 만든다(비운 캐시가 다음 실행에 되살아나지 않게 한다).
+- 로컬 곡 추가는 `LocalImportTasks`(`appScope`)에서 실행한다. 디코딩에 성공한 뒤에만 행 삽입과 캐시 승격을 한 트랜잭션으로 공개하고, 실패하면 행·캐시·이번에 얻은 URI 권한을 되돌린다.
+- 로컬·유튜브 임포트는 `Locator.startupCleanup` 뒤에 시작한다. 시작 정리는 남아 있는 `local-mix-*.part`를 전부 지우므로, 그 전에 임포트 임시 파일을 만들지 않는다.
 - 재생 캐시 비우기는 기존 재생 준비에 디코딩 취소를 전달하고 종료한 뒤 삭제한다. 일반 재생 해제는 완료 콜백만 무효화하며, 곡 추가·내보내기가 요청한 캐시 생성은 일괄 차단하지 않는다.
 - 전체 스템 삭제는 분리를 취소하고 `withStemMutation` 안에서 `.part` 포함 삭제(`includeInFlight`)와 DB 해제를 함께 수행한다.
 - 스템 경로는 `StemFiles`로 통일한다. 분리·고아 정리·용량 집계·삭제에서 별도로 조합하지 않는다.
