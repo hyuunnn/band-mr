@@ -365,7 +365,6 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                 )
                 loopStartMs = start
                 loopEndMs = end
-                dragging = false
                 ctrl.setLoop(start, end)
                 posMs = ctrl.positionMs()
                 scope.launch {
