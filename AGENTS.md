@@ -88,6 +88,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 캐시 표시 용량·버튼·삭제 대상은 `CacheStorage.clearable*`로 맞춘다. 집계·삭제는 같은 술어를 쓰고, 일반 정리에서 작업 중 `.part/.tmp`를 제외한다.
 - 앱 시작 때 재생 캐시를 일괄 생성하지 않는다. 캐시는 곡 추가 때 만들고, 없으면 재생·분리·내보내기·파형이 그 자리에서 만든다(비운 캐시가 다음 실행에 되살아나지 않게 한다).
 - 로컬 곡 추가는 `LocalImportTasks`(`appScope`)에서 실행한다. 디코딩에 성공한 뒤에만 행 삽입과 캐시 승격을 한 트랜잭션으로 공개하고, 실패하면 행·캐시·이번에 얻은 URI 권한을 되돌린다.
+- 곡 삭제는 같은 URI를 쓰는 다른 곡이 없을 때만 `content://` 영구 읽기 권한을 반납한다. 판정·반납·행 삭제는 `songRegistrationMutex` 안에서 해 같은 파일을 다시 등록하는 임포트와 겹치지 않게 한다. 이 잠금 안에서 `deleteSong`을 부르지 않는다(재진입 불가).
 - 로컬·유튜브 임포트는 `Locator.startupCleanup` 뒤에 시작한다. 시작 정리는 남아 있는 `local-mix-*.part`를 전부 지우므로, 그 전에 임포트 임시 파일을 만들지 않는다.
 - 재생 캐시 비우기는 기존 재생 준비에 디코딩 취소를 전달하고 종료한 뒤 삭제한다. 일반 재생 해제는 완료 콜백만 무효화하며, 곡 추가·내보내기가 요청한 캐시 생성은 일괄 차단하지 않는다.
 - 전체 스템 삭제는 분리를 취소하고 `withStemMutation` 안에서 `.part` 포함 삭제(`includeInFlight`)와 DB 해제를 함께 수행한다.

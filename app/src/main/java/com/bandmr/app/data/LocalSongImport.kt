@@ -67,7 +67,7 @@ class LocalImportTasks(
     }
 }
 
-/** 곡 ID 배정과 캐시 승격·실패 정리를 직렬화한다. */
+/** 곡 ID 배정과 캐시 승격·실패 정리, 곡 삭제의 원본 권한 반납을 직렬화한다. */
 internal val songRegistrationMutex = Mutex()
 
 private const val LOCAL_MIX_PREFIX = "local-mix-"

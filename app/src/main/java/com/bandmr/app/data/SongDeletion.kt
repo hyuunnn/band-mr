@@ -1,5 +1,6 @@
 package com.bandmr.app.data
 
+import android.content.Intent
 import androidx.core.net.toUri
 import com.bandmr.app.Locator
 import com.bandmr.app.audio.MixCache
@@ -9,6 +10,7 @@ import com.bandmr.app.separation.SepState
 import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.separation.withStemMutation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -23,7 +25,16 @@ internal suspend fun deleteSong(song: Song, keepSource: Boolean = false) {
         SeparationService.cancel(context)
     }
     withContext(Dispatchers.IO) {
-        deleteSong(song, Locator.songDao, SourceFiles.dir(context), keepSource) {
+        deleteSong(
+            song, Locator.songDao, SourceFiles.dir(context), keepSource,
+            releaseSourceAccess = { uri ->
+                runCatching {
+                    context.contentResolver.releasePersistableUriPermission(
+                        uri.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+            },
+        ) {
             MixCache.delete(context, song.id)
         }
     }
@@ -39,6 +50,7 @@ internal suspend fun deleteSong(
     dao: SongDao,
     sourcesDir: File,
     keepSource: Boolean = false,
+    releaseSourceAccess: (String) -> Unit = {},
     deleteMixCache: () -> Unit,
 ) {
     withStemMutation {
@@ -46,16 +58,18 @@ internal suspend fun deleteSong(
         val latest = dao.get(song.id) ?: song
         latest.stemsDir?.let { File(it).deleteRecursively() }
         deleteMixCache()
-        // 다른 곡이 참조하지 않는 앱 내부 다운로드 원본만 정리한다.
-        if (!keepSource) {
+        // 다른 곡이 참조하지 않는 원본만 정리한다. 로컬 파일은 영구 읽기 권한을 반납하는데,
+        // 같은 파일을 다시 등록하는 임포트와 겹치지 않도록 곡 등록 잠금 안에서 판정한다.
+        songRegistrationMutex.withLock {
             val shared = dao.getAllOnce().any { it.id != song.id && it.uri == latest.uri }
-            if (!shared && latest.uri.startsWith("file://")) {
+            if (!shared && latest.uri.startsWith("content://")) releaseSourceAccess(latest.uri)
+            if (!keepSource && !shared && latest.uri.startsWith("file://")) {
                 val sourceRoot = sourcesDir.canonicalFile
                 latest.uri.toUri().path?.let { path ->
                     File(path).takeIf { it.canonicalFile.parentFile == sourceRoot }?.delete()
                 }
             }
+            dao.delete(song)
         }
-        dao.delete(song)
     }
 }

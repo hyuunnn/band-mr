@@ -126,6 +126,40 @@ class SongDeletionTest {
         assertNull(dao.row)
     }
 
+    @Test
+    fun `다른 곡이 쓰지 않는 로컬 파일은 읽기 권한을 반납한다`() = runBlocking {
+        val song = song(null)
+        val released = mutableListOf<String>()
+        withContext(Dispatchers.IO) {
+            deleteSong(song, RecordingSongDao(song), temp.root, releaseSourceAccess = { released += it }) {}
+        }
+        assertEquals(listOf("content://test/song"), released)
+    }
+
+    @Test
+    fun `같은 파일을 쓰는 곡이 남아 있으면 읽기 권한을 유지한다`() = runBlocking {
+        val song = song(null)
+        val dao = RecordingSongDao(song).apply { others = listOf(song.copy(id = 2L)) }
+        val released = mutableListOf<String>()
+        withContext(Dispatchers.IO) {
+            deleteSong(song, dao, temp.root, releaseSourceAccess = { released += it }) {}
+        }
+        assertTrue(released.isEmpty())
+        assertNull(dao.row)
+    }
+
+    @Test
+    fun `유튜브 원본은 권한 반납 대상이 아니다`() = runBlocking {
+        val sources = temp.newFolder("sources")
+        val source = File(sources, "video.m4a").apply { writeBytes(byteArrayOf(1)) }
+        val song = song(null).copy(uri = "file://${source.absolutePath}")
+        val released = mutableListOf<String>()
+        withContext(Dispatchers.IO) {
+            deleteSong(song, RecordingSongDao(song), sources, keepSource = true, releaseSourceAccess = { released += it }) {}
+        }
+        assertTrue(released.isEmpty())
+    }
+
     private fun song(stems: File?) = Song(
         id = 1L,
         title = "test",
@@ -137,10 +171,11 @@ class SongDeletionTest {
 
     private class RecordingSongDao(var row: Song?) : SongDao {
         var beforeDelete: suspend () -> Unit = {}
+        var others: List<Song> = emptyList()
 
         override fun observeAll() = flowOf(listOfNotNull(row))
         override fun observe(id: Long) = flowOf(row?.takeIf { it.id == id })
-        override suspend fun getAllOnce() = listOfNotNull(row)
+        override suspend fun getAllOnce() = listOfNotNull(row) + others
         override suspend fun get(id: Long) = row?.takeIf { it.id == id }
         override suspend fun delete(song: Song) {
             beforeDelete()
