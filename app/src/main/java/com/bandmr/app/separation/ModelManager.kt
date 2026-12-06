@@ -2,6 +2,7 @@ package com.bandmr.app.separation
 
 import android.content.Context
 import com.bandmr.app.io.FilePromote
+import com.bandmr.app.transfer.BackgroundTransfers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -79,7 +80,13 @@ class ModelManager internal constructor(
         return modelFile(tier)
     }
 
+    /** 앱 밖으로 나가도 이어지도록 [BackgroundTransfers]로 FGS를 유지한다. */
     suspend fun download(tier: Tier) {
+        if (isDownloaded(tier)) return
+        BackgroundTransfers.keepAlive { downloadInBackground(tier) }
+    }
+
+    private suspend fun downloadInBackground(tier: Tier) {
         initialization.await()
         if (isDownloaded(tier)) return
         withContext(ioDispatcher) {

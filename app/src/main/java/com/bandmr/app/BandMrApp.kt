@@ -15,6 +15,8 @@ import com.bandmr.app.export.ExportTasks
 import com.bandmr.app.io.SourceFiles
 import com.bandmr.app.separation.ModelManager
 import com.bandmr.app.separation.StemFiles
+import com.bandmr.app.transfer.BackgroundTransfers
+import com.bandmr.app.transfer.TransferService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +35,7 @@ class BandMrApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Locator.init(this)
+        BackgroundTransfers.onTaskStarted = { TransferService.start(this) }
         cleanUpStaleFiles()
     }
 

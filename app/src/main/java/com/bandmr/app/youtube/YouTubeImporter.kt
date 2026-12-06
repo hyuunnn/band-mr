@@ -9,6 +9,7 @@ import com.bandmr.app.data.Song
 import com.bandmr.app.data.deleteSong
 import com.bandmr.app.io.FilePromote
 import com.bandmr.app.io.SourceFiles
+import com.bandmr.app.transfer.BackgroundTransfers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +70,7 @@ sealed interface ImportState {
 /**
  * 유튜브 링크로 곡을 추가하는 임포터. 화면 수명과 무관하게 끝까지 진행되어야 하므로
  * [Locator.appScope]에서 실행한다 (PlayerController 스코프 취소 버그 교훈 준수).
+ * 실행 중에는 [BackgroundTransfers]로 FGS를 유지해 앱 밖에서도 프로세스가 동결되지 않는다.
  *
  * 링크 파싱 → 정보 추출(NewPipeExtractor) → 오디오 스트림 선택
  * → `filesDir/sources/<videoId>.<ext>` 다운로드 → Song 등록(file:// URI) → MixCache 준비 순서다.
@@ -100,7 +102,7 @@ object YouTubeImport {
         if (input.isEmpty()) return false
         if (job?.isActive == true) return false
         val next = Locator.appScope.launch(start = CoroutineStart.LAZY) {
-            importMutex.withLock { runCatchingImport(input) }
+            BackgroundTransfers.keepAlive { importMutex.withLock { runCatchingImport(input) } }
         }
         job = next
         // 이전 작업 정리를 기다리는 동안에도 화면의 진행 상태와 중단 버튼을 갱신한다.
