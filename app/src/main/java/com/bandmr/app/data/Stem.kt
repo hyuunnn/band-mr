@@ -59,13 +59,6 @@ enum class Stem(
             return (packed and (0xFFL shl shift).inv()) or (p shl shift)
         }
 
-        fun packedFromMuteMask(muteMask: Int): Long {
-            val percents = IntArray(entries.size) { i ->
-                if (muteMask and entries[i].bit != 0) 0 else GAIN_FULL
-            }
-            return packPercents(percents)
-        }
-
         /** 0%인 스템만 제거 비트로 켠다 (AI OFF 체크박스와 동기화) */
         fun muteMaskFromPacked(packed: Long): Int {
             var mask = 0
