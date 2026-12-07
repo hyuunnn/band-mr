@@ -267,7 +267,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit, onOpenRoom: () -> Unit) {
             OutlinedButton(onClick = onOpenRoom, enabled = hosting == null, modifier = Modifier.fillMaxWidth()) {
                 Text("합주방 열기")
             }
-            if (hosting != null) RoomHostStatusText(hosting)
+            hosting?.let { RoomHostStatusText(it) }
         }
 
         if (preparingSongId == songId) {

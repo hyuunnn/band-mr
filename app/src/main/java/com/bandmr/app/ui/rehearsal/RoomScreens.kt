@@ -156,8 +156,8 @@ internal fun RoomHostScreen(songId: Long, isCurrent: () -> Boolean, onLeave: () 
                 if (mode != null) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Text(if (hosting?.phase == RoomHostPhase.CLOSING) "합주방을 닫는 중…" else "합주방을 여는 중…")
-                } else if (hosting != null) {
-                    RoomHostStatusText(hosting)
+                } else {
+                    hosting?.let { RoomHostStatusText(it) }
                 }
                 error?.let { RoomError(it) }
                 Button(
@@ -180,7 +180,7 @@ internal fun RoomHostScreen(songId: Long, isCurrent: () -> Boolean, onLeave: () 
             val participants by room.server.participants.collectAsState()
             val prepareFailedSongId by Locator.playerController.prepareFailedSongId.collectAsState()
             val peaks = rememberPlayerWaveform(room.song.id, room.song.uri, prepareFailedSongId)
-            PlayerHeading(room.song.id, playback.title, "내 합주방 1개 · 참가자 ${participants}명")
+            PlayerHeading(room.song.id, playback.title, "메인폰에서 재생 · 참가자 ${participants}명")
             StudioPanel {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -476,11 +476,10 @@ private fun RoomPage(seed: Long? = null, content: @Composable ColumnScope.() -> 
 }
 
 @Composable
-internal fun RoomHostStatusText(status: RoomHostStatus?) {
-    val text = when (status?.phase) {
-        null -> "이 폰에서 연 합주방 0개"
+internal fun RoomHostStatusText(status: RoomHostStatus) {
+    val text = when (status.phase) {
         RoomHostPhase.OPENING -> "합주방 여는 중 · ${status.songTitle}"
-        RoomHostPhase.OPEN -> "이 폰에서 연 합주방 1개 · ${status.songTitle}"
+        RoomHostPhase.OPEN -> "열린 합주방 · ${status.songTitle}"
         RoomHostPhase.CLOSING -> "합주방 닫는 중 · ${status.songTitle}"
     }
     Text(

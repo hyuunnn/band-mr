@@ -207,7 +207,7 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit, onJoinRoom: () -> Unit) {
                     OutlinedButton(onClick = onJoinRoom, modifier = Modifier.fillMaxWidth()) {
                         Text("합주방 참가")
                     }
-                    RoomHostStatusText(hosting)
+                    hosting?.let { RoomHostStatusText(it) }
                 }
             }
             if (songs.isEmpty()) {
