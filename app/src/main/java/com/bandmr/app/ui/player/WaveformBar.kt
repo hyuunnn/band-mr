@@ -1,5 +1,7 @@
 package com.bandmr.app.ui.player
 
+import android.util.Log
+import androidx.core.net.toUri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -7,8 +9,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -22,7 +28,16 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
+import com.bandmr.app.Locator
+import com.bandmr.app.audio.MixCache
 import com.bandmr.app.audio.PlaybackLoop
+import com.bandmr.app.audio.WaveformPeaks
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /**
  * MixCache 개요 파형. 탭/드래그로 시크하고, A-B 구간과 재생 위치를 표시한다.
@@ -152,3 +167,44 @@ private fun xToMs(x: Float, width: Int, durationMs: Long): Float {
     val w = width.coerceAtLeast(1)
     return (x / w * durationMs).coerceIn(0f, durationMs.toFloat())
 }
+
+@Composable
+internal fun rememberPlayerWaveform(songId: Long, sourceUri: String?, prepareFailedSongId: Long?): FloatArray? {
+    var waveformPeaks by remember(songId) { mutableStateOf<FloatArray?>(null) }
+    LaunchedEffect(songId, sourceUri, prepareFailedSongId) {
+        if (sourceUri == null) return@LaunchedEffect
+        val file = MixCache.cacheFile(Locator.context, songId)
+        if (!file.exists() && prepareFailedSongId == songId) return@LaunchedEffect
+        try {
+            waveformPeaks = withContext(Dispatchers.IO) {
+                val waveformContext = currentCoroutineContext()
+                prepareWaveformPeaks(
+                    file, MixCache.peaksFile(Locator.context, songId),
+                    prepare = {
+                        MixCache.prepare(
+                            Locator.context, songId, sourceUri.toUri(),
+                            checkCancelled = { waveformContext.ensureActive() },
+                        )
+                    },
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w("Waveform", "파형 준비 실패", failure)
+        }
+    }
+    return waveformPeaks
+}
+
+/** AI ON도 캐시를 비운 뒤에는 파형 입력을 먼저 만든다. IO 디스패처에서 호출한다. */
+internal suspend fun prepareWaveformPeaks(
+    file: File,
+    peaksFile: File,
+    prepare: suspend () -> Unit,
+): FloatArray {
+    if (!file.exists()) prepare()
+    return WaveformPeaks.fromWavCached(file, peaksFile)
+}
+
+/** 선택한 모델의 검증 완료를 관찰해 분리 버튼을 다시 활성화한다. */

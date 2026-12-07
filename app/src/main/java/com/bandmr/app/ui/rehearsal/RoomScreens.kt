@@ -62,7 +62,9 @@ import com.bandmr.app.rehearsal.withRoomHotspot
 import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.ui.components.DesignBackdrop
+import com.bandmr.app.ui.components.PlayerHeading
 import com.bandmr.app.ui.components.StudioPanel
+import com.bandmr.app.ui.player.rememberPlayerWaveform
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -84,7 +86,12 @@ private const val TAG = "RehearsalRoom"
 
 private enum class HostMode { WIFI, HOTSPOT }
 
-private data class OpenRoom(val invite: RoomInvitation, val playback: RoomPlaybackHost, val server: RoomServer)
+private data class OpenRoom(
+    val invite: RoomInvitation,
+    val playback: RoomPlaybackHost,
+    val server: RoomServer,
+    val song: Song,
+)
 
 @Composable
 internal fun RoomHostScreen(songId: Long, isCurrent: () -> Boolean, onLeave: () -> Unit) {
@@ -126,7 +133,7 @@ internal fun RoomHostScreen(songId: Long, isCurrent: () -> Boolean, onLeave: () 
 
     val room = open
     KeepRoomScreenOn(room != null)
-    RoomPage {
+    RoomPage(seed = room?.song?.id) {
         if (room == null) {
             StudioPanel {
                 Text("연결 방식", style = MaterialTheme.typography.titleMedium)
@@ -153,7 +160,9 @@ internal fun RoomHostScreen(songId: Long, isCurrent: () -> Boolean, onLeave: () 
         } else {
             val playback by room.playback.playback.collectAsState()
             val participants by room.server.participants.collectAsState()
-            RoomHeader(playback.title, "메인폰에서 재생 · 참가자 ${participants}명")
+            val prepareFailedSongId by Locator.playerController.prepareFailedSongId.collectAsState()
+            val peaks = rememberPlayerWaveform(room.song.id, room.song.uri, prepareFailedSongId)
+            PlayerHeading(room.song.id, playback.title, "메인폰에서 재생 · 참가자 ${participants}명")
             StudioPanel {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -167,7 +176,7 @@ internal fun RoomHostScreen(songId: Long, isCurrent: () -> Boolean, onLeave: () 
                     Text("멤버의 밴드 MR에서 ‘합주방 참가’를 누르고 이 QR을 찍어 주세요.", style = MaterialTheme.typography.bodySmall)
                 }
             }
-            RoomControls(playback, room.playback::apply)
+            RoomControls(playback, waveformPeaks = peaks, send = room.playback::apply)
             OutlinedButton(onClick = onLeave, modifier = Modifier.fillMaxWidth()) { Text("합주방 닫기") }
         }
     }
@@ -207,7 +216,7 @@ private suspend fun hostRoom(
         player.setVocalStrength(vocalStrength)
         playback.load(song, initialLayout)
         accepting = true
-        onOpen(OpenRoom(invitation, playback, listener))
+        onOpen(OpenRoom(invitation, playback, listener, song))
 
         launch {
             var loaded = Triple(song.separatedTier, song.stemsDir, player.releaseEpoch.value)
@@ -408,7 +417,8 @@ private fun RoomParticipant(
     }
     val current by frames.collectAsState()
     val playback = current
-    RoomPage {
+    val artworkSeed = playback?.title?.hashCode()?.toLong() ?: 0L
+    RoomPage(seed = artworkSeed) {
         when {
             error != null -> StudioPanel {
                 RoomError(checkNotNull(error))
@@ -420,7 +430,12 @@ private fun RoomParticipant(
                 Text(status)
             }
             else -> {
-                RoomHeader(playback.title, "참가자 · 소리는 메인폰에서 재생돼요")
+                PlayerHeading(
+                    songId = artworkSeed,
+                    title = playback.title,
+                    subtitle = "참가자 · 소리는 메인폰에서 재생돼요",
+                    sessionNumber = null,
+                )
                 RoomControls(playback) { commands.trySend(it) }
                 OutlinedButton(onClick = onLeave, modifier = Modifier.fillMaxWidth()) { Text("합주방 나가기") }
             }
@@ -429,21 +444,15 @@ private fun RoomParticipant(
 }
 
 @Composable
-private fun RoomPage(content: @Composable ColumnScope.() -> Unit) {
+private fun RoomPage(seed: Long? = null, content: @Composable ColumnScope.() -> Unit) {
     Box(Modifier.fillMaxSize()) {
-        DesignBackdrop()
+        DesignBackdrop(seed = seed)
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
             content = content,
         )
     }
-}
-
-@Composable
-private fun RoomHeader(title: String, description: String) {
-    Text(title, style = MaterialTheme.typography.headlineSmall)
-    Text(description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

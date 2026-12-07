@@ -17,7 +17,7 @@ import com.bandmr.app.data.AppDesign
 import com.bandmr.app.ui.theme.LocalAppDesign
 
 @Composable
-fun PlayerHeading(songId: Long, title: String, subtitle: String) {
+fun PlayerHeading(songId: Long, title: String, subtitle: String, sessionNumber: Long? = songId) {
     when (LocalAppDesign.current) {
         AppDesign.MONO -> Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("NOW IN SESSION", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -28,7 +28,9 @@ fun PlayerHeading(songId: Long, title: String, subtitle: String) {
             }
         }
         AppDesign.AMP -> Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("SESSION / %02d".format(songId), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            if (sessionNumber != null) {
+                Text("SESSION / %02d".format(sessionNumber), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 TrackArtwork(seed = songId, size = 76.dp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -66,7 +68,9 @@ fun PlayerHeading(songId: Long, title: String, subtitle: String) {
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         AppDesign.CONSOLE -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("CH·%02d".format(songId), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            if (sessionNumber != null) {
+                Text("CH·%02d".format(sessionNumber), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 TrackArtwork(seed = songId, size = 56.dp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -77,7 +81,9 @@ fun PlayerHeading(songId: Long, title: String, subtitle: String) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
         AppDesign.AURORA -> Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("SESSION %02d · LIVE".format(songId), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            if (sessionNumber != null) {
+                Text("SESSION %02d · LIVE".format(sessionNumber), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 TrackArtwork(seed = songId, size = 56.dp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
