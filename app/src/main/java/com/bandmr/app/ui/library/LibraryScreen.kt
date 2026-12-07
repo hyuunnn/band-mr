@@ -91,7 +91,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun LibraryScreen(onOpenSong: (Long) -> Unit, onJoinRoom: () -> Unit) {
+fun LibraryScreen(onOpenSong: (Long) -> Unit) {
     val songs by Locator.librarySongState.collectAsState()
     val hosting by roomHostSlot.status.collectAsState()
     val design = LocalAppDesign.current
@@ -194,13 +194,6 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit, onJoinRoom: () -> Unit) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
                             Text(if (addingFile) "곡 준비 중…" else "곡 추가", Modifier.padding(start = 8.dp))
                         }
-                    }
-                    OutlinedButton(
-                        onClick = onJoinRoom,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        shape = MaterialTheme.shapes.medium,
-                    ) {
-                        Text("합주방 참가")
                     }
                 }
             }

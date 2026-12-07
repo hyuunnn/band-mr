@@ -126,6 +126,11 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
                     }
                 },
                 actions = {
+                    if (route == "library") {
+                        TextButton(onClick = { nav.navigate("rehearsal/join") { launchSingleTop = true } }) {
+                            Text("합주방 참가")
+                        }
+                    }
                     TextButton(onClick = { showDesigns = true }) { Text("테마") }
                     if (!inRoom && route != "settings" && route != "licenses") {
                         IconButton(onClick = { nav.navigate("settings") }) {
@@ -142,10 +147,7 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
         ) {
             composable("library") {
-                LibraryScreen(
-                    onOpenSong = { id -> nav.navigate("player/$id") },
-                    onJoinRoom = { nav.navigate("rehearsal/join") { launchSingleTop = true } },
-                )
+                LibraryScreen(onOpenSong = { id -> nav.navigate("player/$id") })
             }
             composable(
                 "player/{songId}",
