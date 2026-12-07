@@ -29,6 +29,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 | `io/` | FilePromote, CacheStorage, SourceFiles |
 | `separation/` | 모델 관리, MixCache 입력 분리, StemFiles, SeparationCommit, SepBus |
 | `playback/` | PlaybackService, MediaSession·알림, SkipButton 공통 정의 |
+| `rehearsal/`, `ui/rehearsal/` | 합주방 생명주기, QR 인증, Wi-Fi·전용 핫스팟 연결, 공동 조작 |
 | `export/` | 믹스·스템 WAV 저장, writeMixWav |
 | `transfer/` | BackgroundTransfers(앱 밖 지속 작업 수), TransferService(다운로드 FGS·알림) |
 | `youtube/` | NewPipeExtractor → 원본 파일 → Song → MixCache |
@@ -67,6 +68,13 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - write 후 트랙 재시작은 `stateLock` 안에서 `isPlaying`을 확인해 pause와 직렬화한다.
 - pause·시크·`stopEngine`은 `discardQueuedOutput`으로 큐를 버리고 `outputEpoch`를 올린다. 락 밖에서 렌더한 청크는 에포크가 바뀌었으면 쓰지 않는다. pause의 flush만 따로 제거하지 않는다. 현재 최대 버퍼만큼의 위치 스킵은 허용된 동작이다.
 - 배속은 `AudioTrack.setPlaybackParams(speed, pitch=1)`로만 적용하고 시크·재개 때 다시 건다.
+
+## 합주방
+
+- 재생과 공동 조작값은 메인폰의 `PlayerController`와 방 상태로 관리한다. 참가폰의 로컬 재생은 첫 인증된 방 상태를 받은 뒤 해제한다.
+- `RoomHostSlot`은 방을 열기 시작할 때부터 소켓·전용 핫스팟 정리가 끝날 때까지 점유한다. 메인폰이 방 화면을 나간 시점부터 늦게 도착한 원격 조작을 버린다.
+- 5·10초 이동, 키 증감, 배속 증감은 메인폰의 현재 값에 누적한다. 믹서 초기화는 한 명령으로 적용한다.
+- 실기기 연결 검증은 같은 빌드의 Android폰 두 대로 진행한다. 같은 Wi-Fi와 전용 핫스팟의 QR 참가, 핫스팟 연결 승인, 양방향 조작과 화면 갱신, 방을 닫았을 때 연결 해제를 점검한다.
 
 ## DSP
 
