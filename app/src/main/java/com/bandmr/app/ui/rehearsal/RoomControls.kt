@@ -71,10 +71,6 @@ internal fun RoomControls(
             send(RoomCommand.LoopPoint(isStart, position))
         },
         onClearLoop = { send(RoomCommand.ClearLoop) },
-        onStop = {
-            dragging = false
-            send(RoomCommand.Stop)
-        },
         pendingPlay = state.pendingPlay,
     )
 

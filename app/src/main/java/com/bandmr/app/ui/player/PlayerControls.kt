@@ -67,15 +67,13 @@ internal fun TransportCard(
     waveformPeaks: FloatArray?,
     onSetLoopPoint: (isStart: Boolean) -> Unit,
     onClearLoop: () -> Unit,
-    onStop: (() -> Unit)? = null,
     pendingPlay: Boolean = false,
 ) {
     val design = LocalAppDesign.current
     val showPause = isPlaying || pendingPlay
     StudioPanel {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("플레이어", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-            if (onStop != null) TextButton(onClick = onStop) { Text("정지") }
+            Text("플레이어", style = MaterialTheme.typography.labelLarge)
             val status = when {
                 isPlaying -> "재생 중"
                 pendingPlay -> "재생 준비 중"
