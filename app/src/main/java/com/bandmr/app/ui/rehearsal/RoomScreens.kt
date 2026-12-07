@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -51,12 +52,15 @@ import com.bandmr.app.data.Song
 import com.bandmr.app.rehearsal.RoomAccess
 import com.bandmr.app.rehearsal.RoomClient
 import com.bandmr.app.rehearsal.RoomCommand
+import com.bandmr.app.rehearsal.RoomHostPhase
+import com.bandmr.app.rehearsal.RoomHostStatus
 import com.bandmr.app.rehearsal.RoomIdentity
 import com.bandmr.app.rehearsal.RoomInvitation
 import com.bandmr.app.rehearsal.RoomNetworkException
 import com.bandmr.app.rehearsal.RoomPlayback
 import com.bandmr.app.rehearsal.RoomPlaybackHost
 import com.bandmr.app.rehearsal.RoomServer
+import com.bandmr.app.rehearsal.roomHostSlot
 import com.bandmr.app.rehearsal.roomWifiAddress
 import com.bandmr.app.rehearsal.withRoomHotspot
 import com.bandmr.app.separation.StemFiles
@@ -97,6 +101,7 @@ private data class OpenRoom(
 internal fun RoomHostScreen(songId: Long, isCurrent: () -> Boolean, onLeave: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val hosting by roomHostSlot.status.collectAsState()
     var mode by remember { mutableStateOf<HostMode?>(null) }
     var open by remember { mutableStateOf<OpenRoom?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -111,14 +116,25 @@ internal fun RoomHostScreen(songId: Long, isCurrent: () -> Boolean, onLeave: () 
         showQr = true
         try {
             val song = Locator.songDao.get(songId) ?: throw RoomNetworkException("곡을 찾을 수 없어요.")
-            when (selected) {
-                HostMode.WIFI -> {
-                    val address = roomWifiAddress(context)
-                        ?: throw RoomNetworkException("메인폰을 Wi-Fi에 연결하거나 전용 핫스팟으로 열어 주세요.")
-                    hostRoom(context, song, RoomAccess.Wifi(address), lifecycle, isCurrent) { open = it }
+            if (!isCurrent()) return@LaunchedEffect
+            roomHostSlot.withRoom(song.title) { updatePhase ->
+                val onOpen: (OpenRoom) -> Unit = {
+                    updatePhase(RoomHostPhase.OPEN)
+                    open = it
                 }
-                HostMode.HOTSPOT -> withRoomHotspot(context) { access ->
-                    hostRoom(context, song, access, lifecycle, isCurrent) { open = it }
+                val onClosing: () -> Unit = {
+                    updatePhase(RoomHostPhase.CLOSING)
+                    open = null
+                }
+                when (selected) {
+                    HostMode.WIFI -> {
+                        val address = roomWifiAddress(context)
+                            ?: throw RoomNetworkException("메인폰을 Wi-Fi에 연결하거나 전용 핫스팟으로 열어 주세요.")
+                        hostRoom(context, song, RoomAccess.Wifi(address), lifecycle, isCurrent, onClosing, onOpen)
+                    }
+                    HostMode.HOTSPOT -> withRoomHotspot(context, onClosing) { access ->
+                        hostRoom(context, song, access, lifecycle, isCurrent, onClosing, onOpen)
+                    }
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -139,12 +155,14 @@ internal fun RoomHostScreen(songId: Long, isCurrent: () -> Boolean, onLeave: () 
                 Text("연결 방식", style = MaterialTheme.typography.titleMedium)
                 if (mode != null) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text("합주방을 여는 중…")
+                    Text(if (hosting?.phase == RoomHostPhase.CLOSING) "합주방을 닫는 중…" else "합주방을 여는 중…")
+                } else if (hosting != null) {
+                    RoomHostStatusText(hosting)
                 }
                 error?.let { RoomError(it) }
                 Button(
                     onClick = { mode = HostMode.WIFI },
-                    enabled = mode == null,
+                    enabled = mode == null && hosting == null,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("같은 Wi-Fi로 열기") }
                 OutlinedButton(
@@ -153,7 +171,7 @@ internal fun RoomHostScreen(songId: Long, isCurrent: () -> Boolean, onLeave: () 
                         if (context.hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES)) mode = HostMode.HOTSPOT
                         else permission.launch(Manifest.permission.NEARBY_WIFI_DEVICES)
                     },
-                    enabled = mode == null,
+                    enabled = mode == null && hosting == null,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("전용 핫스팟으로 열기") }
             }
@@ -162,7 +180,7 @@ internal fun RoomHostScreen(songId: Long, isCurrent: () -> Boolean, onLeave: () 
             val participants by room.server.participants.collectAsState()
             val prepareFailedSongId by Locator.playerController.prepareFailedSongId.collectAsState()
             val peaks = rememberPlayerWaveform(room.song.id, room.song.uri, prepareFailedSongId)
-            PlayerHeading(room.song.id, playback.title, "메인폰에서 재생 · 참가자 ${participants}명")
+            PlayerHeading(room.song.id, playback.title, "내 합주방 1개 · 참가자 ${participants}명")
             StudioPanel {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -188,6 +206,7 @@ private suspend fun hostRoom(
     access: RoomAccess,
     lifecycle: Lifecycle,
     isCurrent: () -> Boolean,
+    onClosing: () -> Unit,
     onOpen: (OpenRoom) -> Unit,
 ): Unit = coroutineScope {
     val player = Locator.playerController
@@ -259,6 +278,7 @@ private suspend fun hostRoom(
         }
         awaitCancellation()
     } finally {
+        onClosing()
         if (accepting) {
             accepting = false
             playback.pause()
@@ -453,6 +473,23 @@ private fun RoomPage(seed: Long? = null, content: @Composable ColumnScope.() -> 
             content = content,
         )
     }
+}
+
+@Composable
+internal fun RoomHostStatusText(status: RoomHostStatus?) {
+    val text = when (status?.phase) {
+        null -> "이 폰에서 연 합주방 0개"
+        RoomHostPhase.OPENING -> "합주방 여는 중 · ${status.songTitle}"
+        RoomHostPhase.OPEN -> "이 폰에서 연 합주방 1개 · ${status.songTitle}"
+        RoomHostPhase.CLOSING -> "합주방 닫는 중 · ${status.songTitle}"
+    }
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable

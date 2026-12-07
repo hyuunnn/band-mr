@@ -81,6 +81,8 @@ import com.bandmr.app.ui.components.DesignBackdrop
 import com.bandmr.app.ui.components.StatusBadge
 import com.bandmr.app.ui.components.TrackArtwork
 import com.bandmr.app.ui.components.formatTime
+import com.bandmr.app.rehearsal.roomHostSlot
+import com.bandmr.app.ui.rehearsal.RoomHostStatusText
 import com.bandmr.app.ui.theme.LocalAppDesign
 import com.bandmr.app.youtube.ImportState
 import com.bandmr.app.youtube.YouTubeImport
@@ -91,6 +93,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun LibraryScreen(onOpenSong: (Long) -> Unit, onJoinRoom: () -> Unit) {
     val songs by Locator.librarySongState.collectAsState()
+    val hosting by roomHostSlot.status.collectAsState()
     val design = LocalAppDesign.current
     val scope = rememberCoroutineScope()
     var pendingDelete by remember { mutableStateOf<Song?>(null) }
@@ -200,8 +203,11 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit, onJoinRoom: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                OutlinedButton(onClick = onJoinRoom, modifier = Modifier.fillMaxWidth()) {
-                    Text("합주방 참가")
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(onClick = onJoinRoom, modifier = Modifier.fillMaxWidth()) {
+                        Text("합주방 참가")
+                    }
+                    RoomHostStatusText(hosting)
                 }
             }
             if (songs.isEmpty()) {

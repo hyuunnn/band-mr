@@ -12,6 +12,7 @@ import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -19,6 +20,7 @@ import java.net.Socket
 import javax.net.ssl.SSLContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -29,6 +31,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal class RoomNetworkException(message: String) : IOException(message)
 
+private const val HOTSPOT_START_TIMEOUT_MS = 20_000L
+
 internal fun roomWifiAddress(context: Context): Inet4Address? =
     context.getSystemService(ConnectivityManager::class.java).wifiLinks()
         .firstNotNullOfOrNull { (_, link) ->
@@ -36,17 +40,26 @@ internal fun roomWifiAddress(context: Context): Inet4Address? =
         }
 
 /** Android releases the hotspot when the host leaves the room, including during startup. */
-internal suspend fun withRoomHotspot(context: Context, block: suspend (RoomAccess.Hotspot) -> Unit) =
+internal suspend fun withRoomHotspot(
+    context: Context,
+    onClosing: () -> Unit,
+    block: suspend (RoomAccess.Hotspot) -> Unit,
+) =
     coroutineScope {
         val wifi = context.getSystemService(WifiManager::class.java)
         val ready = CompletableDeferred<RoomAccess.Hotspot>()
-        val stopped = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<RoomNetworkException>()
         var reservation: WifiManager.LocalOnlyHotspotReservation? = null
         var closing = false
+        var startupDeadline = 0L
         val callback = object : WifiManager.LocalOnlyHotspotCallback() {
             override fun onStarted(newReservation: WifiManager.LocalOnlyHotspotReservation) {
                 if (closing) {
-                    newReservation.close()
+                    try {
+                        newReservation.close()
+                    } finally {
+                        ready.cancel()
+                    }
                     return
                 }
                 reservation = newReservation
@@ -61,7 +74,8 @@ internal suspend fun withRoomHotspot(context: Context, block: suspend (RoomAcces
             }
 
             override fun onStopped() {
-                stopped.complete(Unit)
+                val failure = RoomNetworkException("전용 핫스팟이 종료됐어요.")
+                if (!ready.completeExceptionally(failure)) stopped.complete(failure)
             }
 
             override fun onFailed(reason: Int) {
@@ -74,8 +88,7 @@ internal suspend fun withRoomHotspot(context: Context, block: suspend (RoomAcces
             }
         }
         val watcher = launch {
-            stopped.await()
-            throw RoomNetworkException("전용 핫스팟이 종료됐어요.")
+            throw stopped.await()
         }
         try {
             try {
@@ -83,13 +96,21 @@ internal suspend fun withRoomHotspot(context: Context, block: suspend (RoomAcces
             } catch (_: SecurityException) {
                 throw RoomNetworkException("핫스팟을 열려면 주변 Wi-Fi 기기 권한이 필요해요.")
             }
-            val access = withTimeoutOrNull(20_000) { ready.await() }
+            startupDeadline = SystemClock.elapsedRealtime() + HOTSPOT_START_TIMEOUT_MS
+            val access = withTimeoutOrNull(HOTSPOT_START_TIMEOUT_MS) { ready.await() }
                 ?: throw RoomNetworkException("핫스팟을 여는 데 시간이 너무 오래 걸려요.")
             block(access)
         } finally {
             closing = true
+            onClosing()
             watcher.cancel()
-            reservation?.close()
+            val remaining = startupDeadline - SystemClock.elapsedRealtime()
+            if (!ready.isCompleted && remaining > 0) {
+                // 시작 요청은 예약을 받기 전에는 취소할 수 없으므로 콜백에서 닫을 때까지 자리를 잡아 둔다.
+                withContext(NonCancellable) { withTimeoutOrNull(remaining) { ready.join() } }
+            } else {
+                reservation?.close()
+            }
         }
     }
 

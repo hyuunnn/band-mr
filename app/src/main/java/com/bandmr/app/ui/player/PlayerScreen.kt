@@ -62,6 +62,7 @@ import com.bandmr.app.separation.ModelState
 import com.bandmr.app.separation.SepState
 import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.separation.StemFiles
+import com.bandmr.app.rehearsal.roomHostSlot
 import com.bandmr.app.separation.StemLayout
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.ui.components.DesignBackdrop
@@ -70,6 +71,7 @@ import com.bandmr.app.ui.components.SectionHeading
 import com.bandmr.app.ui.components.StatusBadge
 import com.bandmr.app.ui.components.StudioPanel
 import com.bandmr.app.ui.components.formatTime
+import com.bandmr.app.ui.rehearsal.RoomHostStatusText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -88,6 +90,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit, onOpenRoom: () -> Unit) {
     val song = (songState as? PlayerSongState.Ready)?.song
     val scope = rememberCoroutineScope()
     val ctrl = remember { Locator.playerController }
+    val hosting by roomHostSlot.status.collectAsState()
     LaunchedEffect(songId, songState == PlayerSongState.Missing) {
         if (songState == PlayerSongState.Missing && ctrl.currentSongId() == songId) {
             // 임포트 롤백 등으로 열린 곡이 삭제되면, 삭제 직전 재준비 요청도 무효화한다.
@@ -260,8 +263,11 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit, onOpenRoom: () -> Unit) {
             title = s.title,
             subtitle = formatTime(s.durationMs) + if (aiOn && separated) " · AI $separatedChipLabel" else " · 원본 오디오",
         )
-        OutlinedButton(onClick = onOpenRoom, modifier = Modifier.fillMaxWidth()) {
-            Text("합주방 열기")
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedButton(onClick = onOpenRoom, enabled = hosting == null, modifier = Modifier.fillMaxWidth()) {
+                Text("합주방 열기")
+            }
+            if (hosting != null) RoomHostStatusText(hosting)
         }
 
         if (preparingSongId == songId) {
