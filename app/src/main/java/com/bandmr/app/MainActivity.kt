@@ -162,10 +162,16 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
                 "rehearsal/host/{songId}",
                 arguments = listOf(navArgument("songId") { type = NavType.LongType }),
             ) { entry ->
-                RoomHostScreen(songId = entry.arguments?.getLong("songId") ?: 0L, onLeave = { nav.popBackStack() })
+                if (backStack?.id == entry.id) {
+                    RoomHostScreen(
+                        songId = entry.arguments?.getLong("songId") ?: 0L,
+                        isCurrent = { nav.currentBackStackEntry?.id == entry.id },
+                        onLeave = { nav.popBackStack() },
+                    )
+                }
             }
-            composable("rehearsal/join") {
-                RoomJoinScreen(onLeave = { nav.popBackStack() })
+            composable("rehearsal/join") { entry ->
+                if (backStack?.id == entry.id) RoomJoinScreen(onLeave = { nav.popBackStack() })
             }
             composable("settings") {
                 SettingsScreen(onOpenLicenses = { nav.navigate("licenses") })

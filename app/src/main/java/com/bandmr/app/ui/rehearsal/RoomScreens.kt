@@ -87,7 +87,7 @@ private enum class HostMode { WIFI, HOTSPOT }
 private data class OpenRoom(val invite: RoomInvitation, val playback: RoomPlaybackHost, val server: RoomServer)
 
 @Composable
-internal fun RoomHostScreen(songId: Long, onLeave: () -> Unit) {
+internal fun RoomHostScreen(songId: Long, isCurrent: () -> Boolean, onLeave: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var mode by remember { mutableStateOf<HostMode?>(null) }
@@ -108,10 +108,10 @@ internal fun RoomHostScreen(songId: Long, onLeave: () -> Unit) {
                 HostMode.WIFI -> {
                     val address = roomWifiAddress(context)
                         ?: throw RoomNetworkException("메인폰을 Wi-Fi에 연결하거나 전용 핫스팟으로 열어 주세요.")
-                    hostRoom(context, song, RoomAccess.Wifi(address), lifecycle) { open = it }
+                    hostRoom(context, song, RoomAccess.Wifi(address), lifecycle, isCurrent) { open = it }
                 }
                 HostMode.HOTSPOT -> withRoomHotspot(context) { access ->
-                    hostRoom(context, song, access, lifecycle) { open = it }
+                    hostRoom(context, song, access, lifecycle, isCurrent) { open = it }
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -178,10 +178,13 @@ private suspend fun hostRoom(
     song: Song,
     access: RoomAccess,
     lifecycle: Lifecycle,
+    isCurrent: () -> Boolean,
     onOpen: (OpenRoom) -> Unit,
 ): Unit = coroutineScope {
     val player = Locator.playerController
-    val playback = RoomPlaybackHost(player, song) { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+    val playback = RoomPlaybackHost(player, song, isCurrent) {
+        lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+    }
     var identity: RoomIdentity? = null
     var server: RoomServer? = null
     var accepting = false
@@ -199,7 +202,9 @@ private suspend fun hostRoom(
         val listener = checkNotNull(server)
         val invitation = RoomInvitation(access, listener.port, checkNotNull(identity).fingerprint, token)
         val initialLayout = song.roomLayout()
-        player.setVocalStrength(Locator.settings.vocalStrength.first())
+        val vocalStrength = Locator.settings.vocalStrength.first()
+        if (!isCurrent()) return@coroutineScope
+        player.setVocalStrength(vocalStrength)
         playback.load(song, initialLayout)
         accepting = true
         onOpen(OpenRoom(invitation, playback, listener))

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 internal class RoomPlaybackHost(
     private val player: PlayerController,
     song: Song,
+    private val isCurrent: () -> Boolean,
     private val mayStartPlayback: () -> Boolean,
 ) {
     private val songId = song.id
@@ -32,6 +33,7 @@ internal class RoomPlaybackHost(
     val playback = state.asStateFlow()
 
     fun load(song: Song, layout: StemLayout?) {
+        if (!isCurrent()) return
         val settings = state.value
         player.setLoop(settings.loopStartMs, settings.loopEndMs, apply = false)
         player.ensureLoaded(song, layout != null, settings.stemGainsPacked, settings.semitones, settings.speed)
@@ -55,7 +57,8 @@ internal class RoomPlaybackHost(
     }
 
     fun apply(command: RoomCommand) {
-        if (player.currentSongId() != songId) return
+        // The outgoing destination can still be composed while its navigation animation finishes.
+        if (!isCurrent() || player.currentSongId() != songId) return
         val settings = state.value
         when (command) {
             RoomCommand.Play -> if (mayStartPlayback() && !player.isPlaying.value && !player.pendingPlayback.value) {
