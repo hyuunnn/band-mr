@@ -99,7 +99,7 @@ class RoomTransportTest {
                     assertEquals(initialPlayback, firstState.first { it != null })
                     assertEquals(initialPlayback, secondState.first { it != null })
                     val actions = listOf(
-                        RoomCommand.Play, RoomCommand.Pause, RoomCommand.Stop, RoomCommand.Seek(9_500),
+                        RoomCommand.Play, RoomCommand.Pause, RoomCommand.Seek(9_500),
                         RoomCommand.LoopPoint(true, 2_000), RoomCommand.LoopPoint(false, 4_000),
                         RoomCommand.ClearLoop, RoomCommand.Pitch(-12), RoomCommand.Speed(1.4f),
                         RoomCommand.StemLevel(Stem.GUITAR, 42), RoomCommand.ResetLevels,
@@ -109,6 +109,14 @@ class RoomTransportTest {
                         commands.send(command)
                         assertEquals(command, received.receive())
                     }
+                    val backgroundHost = initialPlayback.copy(canStartPlayback = false)
+                    state.value = backgroundHost
+                    assertNotNull(firstState.first { it == backgroundHost })
+                    assertNotNull(secondState.first { it == backgroundHost })
+                    state.value = initialPlayback
+                    assertNotNull(firstState.first { it == initialPlayback })
+                    assertNotNull(secondState.first { it == initialPlayback })
+
                     val fromHost = initialPlayback.copy(
                         playing = true, positionMs = 2_031, loopStartMs = 2_000, loopEndMs = 4_000,
                         semitones = -12, speed = 1.4f, stemGainsPacked = Stem.withPercent(Stem.DEFAULT_PACKED, Stem.GUITAR, 42),
@@ -138,6 +146,7 @@ class RoomTransportTest {
         private val loopback = InetAddress.getByName("127.0.0.1") as Inet4Address
         private val initialPlayback = RoomPlayback(
             title = "합주곡", durationMs = 30_000, loopStartMs = null, loopEndMs = null,
+            canStartPlayback = true,
             semitones = 0, speed = 1f, stemGainsPacked = Stem.DEFAULT_PACKED, mixStems = 6,
         )
         private lateinit var serverTls: SSLContext

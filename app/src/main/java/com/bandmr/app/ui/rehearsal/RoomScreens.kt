@@ -229,7 +229,8 @@ private suspend fun hostRoom(
         }
         val listener = checkNotNull(server)
         val invitation = RoomInvitation(access, listener.port, checkNotNull(identity).fingerprint, token)
-        val initialLayout = song.roomLayout()
+        val aiOn = Locator.settings.aiEnabled.first()
+        val initialLayout = song.roomLayout(aiOn)
         val vocalStrength = Locator.settings.vocalStrength.first()
         if (!isCurrent()) return@coroutineScope
         player.setVocalStrength(vocalStrength)
@@ -244,7 +245,7 @@ private suspend fun hostRoom(
                     if (current == null) throw RoomNetworkException("곡이 삭제되어 합주방이 닫혔어요.")
                     val version = Triple(current.separatedTier, current.stemsDir, epoch)
                     if (version != loaded) {
-                        val layout = current.roomLayout()
+                        val layout = current.roomLayout(aiOn)
                         playback.load(current, layout)
                         loaded = version
                     }
@@ -268,6 +269,7 @@ private suspend fun hostRoom(
             combine<Any?, Boolean>(
                 player.isPlaying, player.pendingPlayback, player.seekEpoch,
                 player.preparingSongId, player.prepareFailedSongId, player.durationMs,
+                lifecycle.currentStateFlow,
             ) { player.isPlaying.value }.collectLatest { playing ->
                 playback.refresh()
                 while (playing) {
@@ -290,8 +292,8 @@ private suspend fun hostRoom(
     }
 }
 
-private suspend fun Song.roomLayout() =
-    if (isSeparated) {
+private suspend fun Song.roomLayout(aiOn: Boolean) =
+    if (aiOn && isSeparated) {
         Tier.findById(separatedTier)?.layout ?: withContext(Dispatchers.IO) {
             stemsDir?.let { StemFiles.detectLayout(File(it)) }
         }

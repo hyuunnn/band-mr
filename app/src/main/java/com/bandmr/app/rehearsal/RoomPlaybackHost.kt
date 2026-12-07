@@ -53,6 +53,7 @@ internal class RoomPlaybackHost(
             failed = player.prepareFailedSongId.value == songId ||
                 (settings.mixStems > 0 && player.durationMs.value == 0L),
             pendingPlay = player.pendingPlayback.value,
+            canStartPlayback = mayStartPlayback(),
         )
     }
 
@@ -65,10 +66,6 @@ internal class RoomPlaybackHost(
                 player.setPlaying(true)
             }
             RoomCommand.Pause -> player.setPlaying(false)
-            RoomCommand.Stop -> {
-                player.setPlaying(false)
-                player.seekTo(0)
-            }
             is RoomCommand.Seek -> player.seekTo(command.positionMs)
             is RoomCommand.Skip -> player.skipBy(command.deltaMs.coerceIn(-PlaybackSkip.LARGE_MS, PlaybackSkip.LARGE_MS))
             is RoomCommand.LoopPoint -> {

@@ -42,7 +42,15 @@ internal fun RoomControls(
         )
     }
 
-    val playing = state.playing || state.pendingPlay
+    val canPause = state.playing || state.pendingPlay
+    val playPauseEnabled = canPause || state.canStartPlayback
+    if (!playPauseEnabled) {
+        Text(
+            "메인폰에서 합주방 화면을 열면 재생할 수 있어요.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     var dragging by remember { mutableStateOf(false) }
     var dragPosMs by remember { mutableFloatStateOf(0f) }
     TransportCard(
@@ -62,7 +70,7 @@ internal fun RoomControls(
             dragging = false
             send(RoomCommand.Skip(delta))
         },
-        onPlayPause = { send(if (playing) RoomCommand.Pause else RoomCommand.Play) },
+        onPlayPause = { send(if (canPause) RoomCommand.Pause else RoomCommand.Play) },
         loopStartMs = state.loopStartMs,
         loopEndMs = state.loopEndMs,
         waveformPeaks = waveformPeaks,
@@ -72,6 +80,7 @@ internal fun RoomControls(
         },
         onClearLoop = { send(RoomCommand.ClearLoop) },
         pendingPlay = state.pendingPlay,
+        playPauseEnabled = playPauseEnabled,
     )
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }

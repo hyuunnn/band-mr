@@ -68,6 +68,7 @@ internal fun TransportCard(
     onSetLoopPoint: (isStart: Boolean) -> Unit,
     onClearLoop: () -> Unit,
     pendingPlay: Boolean = false,
+    playPauseEnabled: Boolean = true,
 ) {
     val design = LocalAppDesign.current
     val showPause = isPlaying || pendingPlay
@@ -141,6 +142,7 @@ internal fun TransportCard(
                 }
                 FilledIconButton(
                     onClick = onPlayPause,
+                    enabled = playPauseEnabled,
                     modifier = Modifier.size(72.dp),
                     shape = when (design) {
                         AppDesign.AMP -> MaterialTheme.shapes.small

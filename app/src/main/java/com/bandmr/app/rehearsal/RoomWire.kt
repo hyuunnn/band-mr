@@ -91,6 +91,7 @@ internal data class RoomPlayback(
     val preparing: Boolean = false,
     val failed: Boolean = false,
     val pendingPlay: Boolean = false,
+    val canStartPlayback: Boolean = false,
     val loopStartMs: Long?,
     val loopEndMs: Long?,
     val semitones: Int,
@@ -102,7 +103,6 @@ internal data class RoomPlayback(
 internal sealed interface RoomCommand {
     data object Play : RoomCommand
     data object Pause : RoomCommand
-    data object Stop : RoomCommand
     data class Seek(val positionMs: Long) : RoomCommand
     data class Skip(val deltaMs: Long) : RoomCommand
     data class LoopPoint(val isStart: Boolean, val positionMs: Long) : RoomCommand
@@ -116,7 +116,7 @@ internal sealed interface RoomCommand {
 }
 
 internal object RoomWire {
-    const val VERSION = 2
+    const val VERSION = 3
     const val HELLO = 0x424D5200 + VERSION
     const val PING = 0
 
@@ -128,6 +128,7 @@ internal object RoomWire {
         writeBoolean(state.preparing)
         writeBoolean(state.failed)
         writeBoolean(state.pendingPlay)
+        writeBoolean(state.canStartPlayback)
         writeLong(state.loopStartMs ?: -1L)
         writeLong(state.loopEndMs ?: -1L)
         writeInt(state.semitones)
@@ -145,6 +146,7 @@ internal object RoomWire {
         preparing = readBoolean(),
         failed = readBoolean(),
         pendingPlay = readBoolean(),
+        canStartPlayback = readBoolean(),
         loopStartMs = readLong().takeIf { it >= 0 },
         loopEndMs = readLong().takeIf { it >= 0 },
         semitones = readInt(),
@@ -157,7 +159,6 @@ internal object RoomWire {
         when (command) {
             RoomCommand.Play -> writeByte(1)
             RoomCommand.Pause -> writeByte(2)
-            RoomCommand.Stop -> writeByte(3)
             is RoomCommand.Seek -> {
                 writeByte(4)
                 writeLong(command.positionMs)
@@ -202,7 +203,6 @@ internal object RoomWire {
         PING -> null
         1 -> RoomCommand.Play
         2 -> RoomCommand.Pause
-        3 -> RoomCommand.Stop
         4 -> RoomCommand.Seek(readLong())
         5 -> RoomCommand.LoopPoint(readBoolean(), readLong())
         6 -> RoomCommand.ClearLoop
