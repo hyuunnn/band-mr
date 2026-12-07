@@ -167,30 +167,40 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit, onJoinRoom: () -> Unit) {
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.background) {
-                Row(
+                Column(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            linkUrl = ""
-                            YouTubeImport.dismiss()
-                            showLinkDialog = true
-                        },
-                        modifier = Modifier.weight(1f).heightIn(min = 54.dp),
-                        shape = MaterialTheme.shapes.medium,
-                    ) {
-                        Icon(painterResource(R.drawable.ic_link), contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("링크로 추가", Modifier.padding(start = 8.dp))
+                    hosting?.let { RoomHostStatusText(it) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                linkUrl = ""
+                                YouTubeImport.dismiss()
+                                showLinkDialog = true
+                            },
+                            modifier = Modifier.weight(1f).heightIn(min = 54.dp),
+                            shape = MaterialTheme.shapes.medium,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_link), contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("링크로 추가", Modifier.padding(start = 8.dp))
+                        }
+                        Button(
+                            onClick = { picker.launch(arrayOf("audio/*")) },
+                            enabled = !addingFile,
+                            modifier = Modifier.weight(1f).heightIn(min = 54.dp),
+                            shape = MaterialTheme.shapes.medium,
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Text(if (addingFile) "곡 준비 중…" else "곡 추가", Modifier.padding(start = 8.dp))
+                        }
                     }
-                    Button(
-                        onClick = { picker.launch(arrayOf("audio/*")) },
-                        enabled = !addingFile,
-                        modifier = Modifier.weight(1f).heightIn(min = 54.dp),
+                    OutlinedButton(
+                        onClick = onJoinRoom,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = MaterialTheme.shapes.medium,
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Text(if (addingFile) "곡 준비 중…" else "곡 추가", Modifier.padding(start = 8.dp))
+                        Text("합주방 참가")
                     }
                 }
             }
@@ -202,14 +212,6 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit, onJoinRoom: () -> Unit) {
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedButton(onClick = onJoinRoom, modifier = Modifier.fillMaxWidth()) {
-                        Text("합주방 참가")
-                    }
-                    hosting?.let { RoomHostStatusText(it) }
-                }
-            }
             if (songs.isEmpty()) {
                 item {
                     Surface(
