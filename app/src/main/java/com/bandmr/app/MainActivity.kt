@@ -44,6 +44,8 @@ import com.bandmr.app.ui.components.BrandMark
 import com.bandmr.app.ui.components.DesignPicker
 import com.bandmr.app.ui.library.LibraryScreen
 import com.bandmr.app.ui.player.PlayerScreen
+import com.bandmr.app.ui.rehearsal.RoomHostScreen
+import com.bandmr.app.ui.rehearsal.RoomJoinScreen
 import com.bandmr.app.ui.settings.LicensesScreen
 import com.bandmr.app.ui.settings.SettingsScreen
 import com.bandmr.app.ui.theme.BandMrTheme
@@ -95,9 +97,12 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: "library"
+    val inRoom = route.startsWith("rehearsal/")
 
     val title = when {
         route.startsWith("player/") -> "연습 스튜디오"
+        route == "rehearsal/host/{songId}" -> "합주방"
+        route == "rehearsal/join" -> "합주방 참가"
         route == "settings" -> "설정"
         route == "licenses" -> "오픈소스 라이선스"
         else -> "밴드 MR"
@@ -122,7 +127,7 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
                 },
                 actions = {
                     TextButton(onClick = { showDesigns = true }) { Text("테마") }
-                    if (route != "settings" && route != "licenses") {
+                    if (!inRoom && route != "settings" && route != "licenses") {
                         IconButton(onClick = { nav.navigate("settings") }) {
                             Icon(Icons.Default.Settings, contentDescription = "설정")
                         }
@@ -137,14 +142,30 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
         ) {
             composable("library") {
-                LibraryScreen(onOpenSong = { id -> nav.navigate("player/$id") })
+                LibraryScreen(
+                    onOpenSong = { id -> nav.navigate("player/$id") },
+                    onJoinRoom = { nav.navigate("rehearsal/join") },
+                )
             }
             composable(
                 "player/{songId}",
                 arguments = listOf(navArgument("songId") { type = NavType.LongType }),
             ) { entry ->
                 val songId = entry.arguments?.getLong("songId") ?: 0L
-                PlayerScreen(songId = songId, onLibrary = { nav.popBackStack("library", inclusive = false) })
+                PlayerScreen(
+                    songId = songId,
+                    onLibrary = { nav.popBackStack("library", inclusive = false) },
+                    onOpenRoom = { nav.navigate("rehearsal/host/$songId") },
+                )
+            }
+            composable(
+                "rehearsal/host/{songId}",
+                arguments = listOf(navArgument("songId") { type = NavType.LongType }),
+            ) { entry ->
+                RoomHostScreen(songId = entry.arguments?.getLong("songId") ?: 0L, onLeave = { nav.popBackStack() })
+            }
+            composable("rehearsal/join") {
+                RoomJoinScreen(onLeave = { nav.popBackStack() })
             }
             composable("settings") {
                 SettingsScreen(onOpenLicenses = { nav.navigate("licenses") })

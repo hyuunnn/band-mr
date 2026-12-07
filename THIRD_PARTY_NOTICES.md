@@ -90,6 +90,11 @@ Apache License 2.0 — Copyright The Android Open Source Project.
 
 Apache License 2.0 — Copyright JetBrains s.r.o. 및 기여자들.
 
+## ZXing
+
+합주방 초대 QR 생성·스캔에 [ZXing Core](https://github.com/zxing/zxing)를 사용합니다.
+Apache License 2.0 — Copyright ZXing authors.
+
 ## Material Design Icons / Material Symbols
 
 다음 벡터 드로어블은 [google/material-design-icons](https://github.com/google/material-design-icons)의

@@ -89,7 +89,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun LibraryScreen(onOpenSong: (Long) -> Unit) {
+fun LibraryScreen(onOpenSong: (Long) -> Unit, onJoinRoom: () -> Unit) {
     val songs by Locator.librarySongState.collectAsState()
     val design = LocalAppDesign.current
     val scope = rememberCoroutineScope()
@@ -199,6 +199,11 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit) {
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item {
+                OutlinedButton(onClick = onJoinRoom, modifier = Modifier.fillMaxWidth()) {
+                    Text("합주방 참가")
+                }
+            }
             if (songs.isEmpty()) {
                 item {
                     Surface(

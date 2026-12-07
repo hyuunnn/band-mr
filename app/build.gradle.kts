@@ -110,6 +110,12 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.navigation:navigation-compose:2.10.0")
 
+    val camera = "1.5.3"
+    implementation("androidx.camera:camera-camera2:$camera")
+    implementation("androidx.camera:camera-lifecycle:$camera")
+    implementation("androidx.camera:camera-view:$camera")
+    implementation("com.google.zxing:core:3.5.4")
+
     val room = "2.8.4"
     implementation("androidx.room:room-runtime:$room")
     ksp("androidx.room:room-compiler:$room")
