@@ -53,6 +53,19 @@ class RoomTransportTest {
     }
 
     @Test
+    fun hotspotWaitsForARealIpv4AddressAndPrefersTheDhcpServer() {
+        val emptyGateway = InetAddress.getByName("0.0.0.0") as Inet4Address
+        val dhcp = InetAddress.getByName("192.168.20.1") as Inet4Address
+        val gateway = InetAddress.getByName("192.168.20.254")
+        val unrelated = listOf(
+            emptyGateway, InetAddress.getLoopbackAddress(), InetAddress.getByName("ff02::1"), null,
+        )
+        assertEquals(emptyList<Inet4Address>(), hotspotServerAddresses(null, unrelated))
+        assertEquals(listOf(gateway), hotspotServerAddresses(emptyGateway, unrelated + gateway))
+        assertEquals(listOf(dhcp, gateway), hotspotServerAddresses(dhcp, unrelated + listOf(gateway, dhcp)))
+    }
+
+    @Test
     fun authenticatesBothRoomAndParticipantBeforeSendingState() {
         val token = RoomInvitation.newToken()
         val state = MutableStateFlow(initialPlayback)

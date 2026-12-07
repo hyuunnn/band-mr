@@ -157,7 +157,7 @@ internal class RoomConnection private constructor(
     private val input: DataInputStream,
     private val out: DataOutputStream,
 ) : AutoCloseable {
-    suspend fun receive(commands: ReceiveChannel<RoomCommand>, onState: (RoomPlayback) -> Unit) =
+    suspend fun receive(commands: ReceiveChannel<RoomCommand>, onState: suspend (RoomPlayback) -> Unit) =
         withContext(Dispatchers.IO) {
             coroutineScope {
                 val writer = launch {

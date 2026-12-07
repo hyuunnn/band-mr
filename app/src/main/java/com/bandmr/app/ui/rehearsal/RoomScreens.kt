@@ -232,9 +232,15 @@ private suspend fun hostRoom(
             }
         }
         launch {
-            while (true) {
-                delay(180)
+            combine<Any?, Boolean>(
+                player.isPlaying, player.pendingPlayback, player.seekEpoch,
+                player.preparingSongId, player.prepareFailedSongId, player.durationMs,
+            ) { player.isPlaying.value }.collectLatest { playing ->
                 playback.refresh()
+                while (playing) {
+                    delay(180)
+                    playback.refresh()
+                }
             }
         }
         awaitCancellation()
@@ -268,7 +274,6 @@ internal fun RoomJoinScreen(onLeave: () -> Unit) {
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { cameraGranted = it }
 
     LaunchedEffect(Unit) {
-        Locator.playerController.release()
         if (!cameraGranted) cameraPermission.launch(Manifest.permission.CAMERA)
     }
     val invite = invitation
@@ -380,7 +385,12 @@ private fun RoomParticipant(
                     }
                     granted
                 },
-                onState = { frames.value = it },
+                onState = { state ->
+                    if (frames.value == null) {
+                        withContext(Dispatchers.Main.immediate) { Locator.playerController.release() }
+                    }
+                    frames.value = state
+                },
             )
         } catch (cancelled: CancellationException) {
             throw cancelled

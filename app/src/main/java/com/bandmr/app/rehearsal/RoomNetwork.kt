@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import java.io.IOException
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.Socket
 import javax.net.ssl.SSLContext
 import kotlinx.coroutines.CompletableDeferred
@@ -31,7 +32,7 @@ internal class RoomNetworkException(message: String) : IOException(message)
 internal fun roomWifiAddress(context: Context): Inet4Address? =
     context.getSystemService(ConnectivityManager::class.java).wifiLinks()
         .firstNotNullOfOrNull { (_, link) ->
-            link.linkAddresses.map { it.address }.filterIsInstance<Inet4Address>().firstOrNull()
+            link.linkAddresses.firstNotNullOfOrNull { it.address.roomIpv4OrNull() }
         }
 
 /** Android releases the hotspot when the host leaves the room, including during startup. */
@@ -77,7 +78,11 @@ internal suspend fun withRoomHotspot(context: Context, block: suspend (RoomAcces
             throw RoomNetworkException("전용 핫스팟이 종료됐어요.")
         }
         try {
-            wifi.startLocalOnlyHotspot(callback, Handler(Looper.getMainLooper()))
+            try {
+                wifi.startLocalOnlyHotspot(callback, Handler(Looper.getMainLooper()))
+            } catch (_: SecurityException) {
+                throw RoomNetworkException("핫스팟을 열려면 주변 Wi-Fi 기기 권한이 필요해요.")
+            }
             val access = withTimeoutOrNull(20_000) { ready.await() }
                 ?: throw RoomNetworkException("핫스팟을 여는 데 시간이 너무 오래 걸려요.")
             block(access)
@@ -100,7 +105,7 @@ internal class RoomClient(
     suspend fun run(
         commands: ReceiveChannel<RoomCommand>,
         approveHotspot: suspend () -> Boolean,
-        onState: (RoomPlayback) -> Unit,
+        onState: suspend (RoomPlayback) -> Unit,
     ) {
         val tls = RoomIdentity.clientContext(invitation.fingerprint)
         val access = invitation.access
@@ -171,6 +176,7 @@ internal class RoomClient(
         val lost = CompletableDeferred<Unit>()
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                if (linkProperties.linkAddresses.none { it.address.roomIpv4OrNull() != null }) return
                 val addresses = linkProperties.hotspotAddresses()
                 if (addresses.isNotEmpty()) ready.complete(RoomRoute(network, addresses))
             }
@@ -214,7 +220,10 @@ private data class RoomRoute(val network: Network, val addresses: List<Inet4Addr
 private fun ConnectivityManager.wifiLinks(): List<Pair<Network, LinkProperties>> {
     val preferred = activeNetwork
     return allNetworks.sortedByDescending { it == preferred }.mapNotNull { network ->
-        if (getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) {
+        val capabilities = getNetworkCapabilities(network)
+        if (capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        ) {
             return@mapNotNull null
         }
         getLinkProperties(network)?.let { network to it }
@@ -222,6 +231,13 @@ private fun ConnectivityManager.wifiLinks(): List<Pair<Network, LinkProperties>>
 }
 
 private fun LinkProperties.hotspotAddresses(): List<Inet4Address> =
-    listOfNotNull(dhcpServerAddress)
-        .plus(routes.mapNotNull { it.gateway as? Inet4Address })
+    hotspotServerAddresses(dhcpServerAddress, routes.map { it.gateway })
+
+/** Directly connected Android routes can report 0.0.0.0 while DHCP is still pending. */
+internal fun hotspotServerAddresses(dhcpServer: Inet4Address?, gateways: List<InetAddress?>): List<Inet4Address> =
+    (listOf(dhcpServer) + gateways)
+        .mapNotNull { it?.roomIpv4OrNull() }
         .distinct()
+
+internal fun InetAddress.roomIpv4OrNull(): Inet4Address? =
+    (this as? Inet4Address)?.takeUnless { it.isAnyLocalAddress || it.isLoopbackAddress || it.isMulticastAddress }

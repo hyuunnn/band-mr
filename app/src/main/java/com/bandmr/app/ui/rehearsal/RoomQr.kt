@@ -31,7 +31,6 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.google.zxing.qrcode.QRCodeWriter
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 internal fun RoomQr(invitation: RoomInvitation) {
@@ -70,9 +69,11 @@ internal fun RoomQrScanner(
         val main = ContextCompat.getMainExecutor(context)
         val analyzer = Executors.newSingleThreadExecutor()
         val future = ProcessCameraProvider.getInstance(context)
-        val accepted = AtomicBoolean(false)
         val reader = QRCodeReader()
         var disposed = false
+        var accepted = false
+        var invalidReported = false
+        var luma = ByteArray(0)
         var provider: ProcessCameraProvider? = null
         val preview = Preview.Builder().build().apply { surfaceProvider = previewView.surfaceProvider }
         val analysis = ImageAnalysis.Builder()
@@ -80,16 +81,17 @@ internal fun RoomQrScanner(
             .build()
         analysis.setAnalyzer(analyzer) { image ->
             try {
-                if (!accepted.get()) {
-                    val code = reader.decodeQr(image)
-                    if (code != null) {
-                        val invitation = RoomInvitation.decode(code)
-                        if (invitation == null) {
-                            main.execute { if (!disposed) onInvalidCode.value() }
-                        } else if (accepted.compareAndSet(false, true)) {
-                            main.execute { if (!disposed) onInvitation.value(invitation) }
-                        }
-                    }
+                if (accepted) return@setAnalyzer
+                val size = image.width * image.height
+                if (luma.size != size) luma = ByteArray(size)
+                val code = reader.decodeQr(image, luma) ?: return@setAnalyzer
+                val invitation = RoomInvitation.decode(code)
+                if (invitation != null) {
+                    accepted = true
+                    main.execute { if (!disposed) onInvitation.value(invitation) }
+                } else if (!invalidReported) {
+                    invalidReported = true
+                    main.execute { if (!disposed) onInvalidCode.value() }
                 }
             } finally {
                 image.close()
@@ -116,13 +118,12 @@ internal fun RoomQrScanner(
     }
 }
 
-private fun QRCodeReader.decodeQr(image: ImageProxy): String? {
+private fun QRCodeReader.decodeQr(image: ImageProxy, luma: ByteArray): String? {
     val plane = image.planes[0]
     val width = image.width
     val height = image.height
     val buffer = plane.buffer
     val start = buffer.position()
-    val luma = ByteArray(width * height)
     for (row in 0 until height) {
         buffer.position(start + row * plane.rowStride)
         buffer.get(luma, row * width, width)

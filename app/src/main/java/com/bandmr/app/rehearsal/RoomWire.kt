@@ -64,8 +64,7 @@ internal class RoomInvitation(
                     val access = when (val type = input.readUnsignedByte()) {
                         WIFI -> {
                             val address = ByteArray(4).also(input::readFully)
-                            val ip = InetAddress.getByAddress(address) as Inet4Address
-                            require(!ip.isAnyLocalAddress && !ip.isLoopbackAddress && !ip.isMulticastAddress)
+                            val ip = requireNotNull(InetAddress.getByAddress(address).roomIpv4OrNull())
                             RoomAccess.Wifi(ip)
                         }
                         WPA2, WPA3 -> {

@@ -144,7 +144,7 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
             composable("library") {
                 LibraryScreen(
                     onOpenSong = { id -> nav.navigate("player/$id") },
-                    onJoinRoom = { nav.navigate("rehearsal/join") },
+                    onJoinRoom = { nav.navigate("rehearsal/join") { launchSingleTop = true } },
                 )
             }
             composable(
@@ -155,7 +155,7 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
                 PlayerScreen(
                     songId = songId,
                     onLibrary = { nav.popBackStack("library", inclusive = false) },
-                    onOpenRoom = { nav.navigate("rehearsal/host/$songId") },
+                    onOpenRoom = { nav.navigate("rehearsal/host/$songId") { launchSingleTop = true } },
                 )
             }
             composable(
