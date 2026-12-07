@@ -44,7 +44,7 @@ internal class RoomInvitation(
     }
 
     companion object {
-        private const val PREFIX = "bandmr-room:1:"
+        private const val PREFIX = "bandmr-room:${RoomWire.VERSION}:"
         private const val WIFI = 1
         private const val WPA2 = 2
         private const val WPA3 = 3
@@ -104,15 +104,20 @@ internal sealed interface RoomCommand {
     data object Pause : RoomCommand
     data object Stop : RoomCommand
     data class Seek(val positionMs: Long) : RoomCommand
+    data class Skip(val deltaMs: Long) : RoomCommand
     data class LoopPoint(val isStart: Boolean, val positionMs: Long) : RoomCommand
     data object ClearLoop : RoomCommand
     data class Pitch(val semitones: Int) : RoomCommand
+    data class PitchStep(val deltaSemitones: Int) : RoomCommand
     data class Speed(val speed: Float) : RoomCommand
+    data class SpeedStep(val deltaSteps: Int) : RoomCommand
     data class StemLevel(val stem: Stem, val percent: Int) : RoomCommand
+    data object ResetLevels : RoomCommand
 }
 
 internal object RoomWire {
-    const val HELLO = 0x424D5201
+    const val VERSION = 2
+    const val HELLO = 0x424D5200 + VERSION
     const val PING = 0
 
     fun DataOutputStream.writePlayback(state: RoomPlayback) {
@@ -176,6 +181,19 @@ internal object RoomWire {
                 writeByte(command.stem.ordinal)
                 writeByte(command.percent)
             }
+            is RoomCommand.Skip -> {
+                writeByte(10)
+                writeLong(command.deltaMs)
+            }
+            is RoomCommand.PitchStep -> {
+                writeByte(11)
+                writeByte(command.deltaSemitones)
+            }
+            is RoomCommand.SpeedStep -> {
+                writeByte(12)
+                writeByte(command.deltaSteps)
+            }
+            RoomCommand.ResetLevels -> writeByte(13)
         }
         flush()
     }
@@ -194,6 +212,10 @@ internal object RoomWire {
             val stem = Stem.entries.getOrNull(readUnsignedByte()) ?: throw IOException("Unknown stem")
             RoomCommand.StemLevel(stem, readUnsignedByte())
         }
+        10 -> RoomCommand.Skip(readLong())
+        11 -> RoomCommand.PitchStep(readByte().toInt())
+        12 -> RoomCommand.SpeedStep(readByte().toInt())
+        13 -> RoomCommand.ResetLevels
         else -> throw IOException("Unknown room command")
     }
 }

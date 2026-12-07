@@ -60,7 +60,7 @@ internal fun RoomControls(
         onSeek = { send(RoomCommand.Seek(it)) },
         onSkip = { delta ->
             dragging = false
-            send(RoomCommand.Seek(state.positionMs + delta))
+            send(RoomCommand.Skip(delta))
         },
         onPlayPause = { send(if (playing) RoomCommand.Pause else RoomCommand.Play) },
         loopStartMs = state.loopStartMs,
@@ -103,7 +103,7 @@ internal fun RoomControls(
             },
             onResetLevels = {
                 pendingLevels.clear()
-                stems.forEach { send(RoomCommand.StemLevel(it, Stem.GAIN_FULL)) }
+                send(RoomCommand.ResetLevels)
             },
         )
     } else {
@@ -121,6 +121,10 @@ internal fun RoomControls(
                 pitchPreview = null
             },
             showOctave = true,
+            onStep = {
+                pitchPreview = null
+                send(RoomCommand.PitchStep(it))
+            },
         )
         SpeedCard(
             speed = speedPreview ?: state.speed,
@@ -134,6 +138,10 @@ internal fun RoomControls(
                 speedPreview = null
             },
             showExportHint = false,
+            onStep = {
+                speedPreview = null
+                send(RoomCommand.SpeedStep(it))
+            },
         )
     }
 }

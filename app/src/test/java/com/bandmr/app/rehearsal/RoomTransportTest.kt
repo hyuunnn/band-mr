@@ -47,7 +47,8 @@ class RoomTransportTest {
             assertArrayEquals(invite.fingerprint, decoded.fingerprint)
             assertArrayEquals(invite.token, decoded.token)
             assertNull(RoomInvitation.decode(invite.encode() + "ABCD"))
-            assertNull(RoomInvitation.decode(invite.encode().replace(":1:", ":2:")))
+            val previousVersion = invite.encode().replace(":${RoomWire.VERSION}:", ":${RoomWire.VERSION - 1}:")
+            assertNull(RoomInvitation.decode(previousVersion))
         }
         assertNull(RoomInvitation.decode("WIFI:S:Other network;;"))
     }
@@ -101,7 +102,8 @@ class RoomTransportTest {
                         RoomCommand.Play, RoomCommand.Pause, RoomCommand.Stop, RoomCommand.Seek(9_500),
                         RoomCommand.LoopPoint(true, 2_000), RoomCommand.LoopPoint(false, 4_000),
                         RoomCommand.ClearLoop, RoomCommand.Pitch(-12), RoomCommand.Speed(1.4f),
-                        RoomCommand.StemLevel(Stem.GUITAR, 42),
+                        RoomCommand.StemLevel(Stem.GUITAR, 42), RoomCommand.ResetLevels,
+                        RoomCommand.Skip(-5_000), RoomCommand.PitchStep(-12), RoomCommand.SpeedStep(-1),
                     )
                     for (command in actions) {
                         commands.send(command)

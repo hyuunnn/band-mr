@@ -206,5 +206,3 @@ internal suspend fun prepareWaveformPeaks(
     if (!file.exists()) prepare()
     return WaveformPeaks.fromWavCached(file, peaksFile)
 }
-
-/** 선택한 모델의 검증 완료를 관찰해 분리 버튼을 다시 활성화한다. */

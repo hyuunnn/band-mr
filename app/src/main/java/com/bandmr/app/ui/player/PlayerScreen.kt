@@ -463,6 +463,7 @@ internal fun rememberPlayerSongState(songId: Long, songs: Flow<com.bandmr.app.da
     state
 }
 
+/** 선택한 모델의 검증 완료를 관찰해 분리 버튼을 다시 활성화한다. */
 @Composable
 internal fun isModelChecking(states: StateFlow<Map<Tier, ModelState>>, tier: Tier): Boolean {
     val models by states.collectAsState()

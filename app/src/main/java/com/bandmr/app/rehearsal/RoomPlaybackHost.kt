@@ -70,6 +70,7 @@ internal class RoomPlaybackHost(
                 player.seekTo(0)
             }
             is RoomCommand.Seek -> player.seekTo(command.positionMs)
+            is RoomCommand.Skip -> player.skipBy(command.deltaMs.coerceIn(-PlaybackSkip.LARGE_MS, PlaybackSkip.LARGE_MS))
             is RoomCommand.LoopPoint -> {
                 val (start, end) = PlaybackLoop.applyPoint(
                     settings.loopStartMs, settings.loopEndMs,
@@ -82,16 +83,10 @@ internal class RoomPlaybackHost(
                 player.setLoop(null, null)
                 state.value = settings.copy(loopStartMs = null, loopEndMs = null)
             }
-            is RoomCommand.Pitch -> {
-                val pitch = command.semitones.coerceIn(-12, 12)
-                player.setSemitones(pitch)
-                state.value = settings.copy(semitones = pitch)
-            }
-            is RoomCommand.Speed -> if (command.speed.isFinite()) {
-                val speed = PlaybackSpeed.snap(command.speed)
-                player.setSpeed(speed)
-                state.value = settings.copy(speed = speed)
-            }
+            is RoomCommand.Pitch -> setPitch(command.semitones)
+            is RoomCommand.PitchStep -> setPitch(settings.semitones + command.deltaSemitones.coerceIn(-12, 12))
+            is RoomCommand.Speed -> if (command.speed.isFinite()) setSpeed(command.speed)
+            is RoomCommand.SpeedStep -> setSpeed(PlaybackSpeed.step(settings.speed, command.deltaSteps.coerceIn(-1, 1)))
             is RoomCommand.StemLevel -> {
                 val stem = command.stem
                 val stems = when (settings.mixStems) {
@@ -105,13 +100,29 @@ internal class RoomPlaybackHost(
                         command.percent == 0 -> 0
                         else -> Stem.GAIN_FULL
                     }
-                    val packed = Stem.withPercent(settings.stemGainsPacked, stem, percent)
-                    player.setStemLevels(packed)
-                    state.value = settings.copy(stemGainsPacked = packed)
+                    setStemLevels(Stem.withPercent(settings.stemGainsPacked, stem, percent))
                 }
             }
+            RoomCommand.ResetLevels -> if (settings.mixStems > 0) setStemLevels(Stem.DEFAULT_PACKED)
         }
         refresh()
+    }
+
+    private fun setPitch(semitones: Int) {
+        val pitch = semitones.coerceIn(-12, 12)
+        player.setSemitones(pitch)
+        state.value = state.value.copy(semitones = pitch)
+    }
+
+    private fun setSpeed(value: Float) {
+        val speed = PlaybackSpeed.snap(value)
+        player.setSpeed(speed)
+        state.value = state.value.copy(speed = speed)
+    }
+
+    private fun setStemLevels(packed: Long) {
+        player.setStemLevels(packed)
+        state.value = state.value.copy(stemGainsPacked = packed)
     }
 
     fun pause() {

@@ -310,7 +310,7 @@ internal fun RoomJoinScreen(onLeave: () -> Unit) {
                     onError = { cameraError = true },
                 )
             }
-            if (invalidQr) RoomError("밴드 MR의 합주방 초대 QR을 찍어 주세요.")
+            if (invalidQr) RoomError("밴드 MR의 합주방 QR인지, 두 폰의 앱 버전이 같은지 확인해 주세요.")
         }
     } else {
         RoomParticipant(

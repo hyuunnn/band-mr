@@ -388,6 +388,7 @@ internal fun PitchCard(
     onSlide: (Int) -> Unit = onChange,
     onSlideEnd: (() -> Unit)? = null,
     showOctave: Boolean = false,
+    onStep: (Int) -> Unit = { onChange((semitones + it).coerceIn(-12, 12)) },
 ) {
     StudioPanel {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -400,7 +401,7 @@ internal fun PitchCard(
             color = MaterialTheme.colorScheme.primary,
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AdjustButton("−", "키 한 반음 낮추기", semitones > -12) { onChange((semitones - 1).coerceIn(-12, 12)) }
+            AdjustButton("−", "키 한 반음 낮추기", semitones > -12) { onStep(-1) }
             Slider(
                 value = semitones.toFloat(),
                 onValueChange = { onSlide(it.roundToInt()) },
@@ -410,12 +411,12 @@ internal fun PitchCard(
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp).semantics { contentDescription = "키 조절" },
                 colors = SliderDefaults.colors(inactiveTickColor = MaterialTheme.colorScheme.outlineVariant),
             )
-            AdjustButton("+", "키 한 반음 높이기", semitones < 12) { onChange((semitones + 1).coerceIn(-12, 12)) }
+            AdjustButton("+", "키 한 반음 높이기", semitones < 12) { onStep(1) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             if (showOctave) {
-                TextButton(onClick = { onChange(semitones - 12) }, enabled = semitones >= 0) { Text("−1 옥타브") }
-                TextButton(onClick = { onChange(semitones + 12) }, enabled = semitones <= 0) { Text("+1 옥타브") }
+                TextButton(onClick = { onStep(-12) }, enabled = semitones >= 0) { Text("−1 옥타브") }
+                TextButton(onClick = { onStep(12) }, enabled = semitones <= 0) { Text("+1 옥타브") }
             } else {
                 Text("−12 반음", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("+12 반음", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -431,6 +432,7 @@ internal fun SpeedCard(
     onSlide: (Float) -> Unit = onChange,
     onSlideEnd: (() -> Unit)? = null,
     showExportHint: Boolean = true,
+    onStep: (Int) -> Unit = { onChange(PlaybackSpeed.step(speed, it)) },
 ) {
     StudioPanel {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -439,7 +441,7 @@ internal fun SpeedCard(
         }
         Text(PlaybackSpeed.formatLabel(speed), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AdjustButton("−", "재생 속도 낮추기", speed > PlaybackSpeed.MIN) { onChange(PlaybackSpeed.step(speed, -1)) }
+            AdjustButton("−", "재생 속도 낮추기", speed > PlaybackSpeed.MIN) { onStep(-1) }
             Slider(
                 value = speed,
                 onValueChange = onSlide,
@@ -449,7 +451,7 @@ internal fun SpeedCard(
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp).semantics { contentDescription = "재생 속도" },
                 colors = SliderDefaults.colors(inactiveTickColor = MaterialTheme.colorScheme.outlineVariant),
             )
-            AdjustButton("+", "재생 속도 높이기", speed < PlaybackSpeed.MAX) { onChange(PlaybackSpeed.step(speed, 1)) }
+            AdjustButton("+", "재생 속도 높이기", speed < PlaybackSpeed.MAX) { onStep(1) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = { onChange(PlaybackSpeed.MIN) }) { Text("0.25×") }
