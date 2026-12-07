@@ -40,6 +40,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.bandmr.app.data.AppDesign
+import com.bandmr.app.rehearsal.roomHostSlot
 import com.bandmr.app.ui.components.BrandMark
 import com.bandmr.app.ui.components.DesignPicker
 import com.bandmr.app.ui.library.LibraryScreen
@@ -97,6 +98,7 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: "library"
+    val playerSongId = if (route == "player/{songId}") backStack?.arguments?.getLong("songId") else null
     val inRoom = route.startsWith("rehearsal/")
 
     val title = when {
@@ -130,6 +132,17 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
                         TextButton(onClick = { nav.navigate("rehearsal/join") { launchSingleTop = true } }) {
                             Text("합주방 참가")
                         }
+                    } else if (playerSongId != null) {
+                        val songs by Locator.librarySongState.collectAsState()
+                        if (songs.any { it.id == playerSongId }) {
+                            val hosting by roomHostSlot.status.collectAsState()
+                            TextButton(
+                                onClick = { nav.navigate("rehearsal/host/$playerSongId") { launchSingleTop = true } },
+                                enabled = hosting == null,
+                            ) {
+                                Text("합주방 열기")
+                            }
+                        }
                     }
                     TextButton(onClick = { showDesigns = true }) { Text("테마") }
                     if (!inRoom && route != "settings" && route != "licenses") {
@@ -157,7 +170,6 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
                 PlayerScreen(
                     songId = songId,
                     onLibrary = { nav.popBackStack("library", inclusive = false) },
-                    onOpenRoom = { nav.navigate("rehearsal/host/$songId") { launchSingleTop = true } },
                 )
             }
             composable(

@@ -84,7 +84,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-fun PlayerScreen(songId: Long, onLibrary: () -> Unit, onOpenRoom: () -> Unit) {
+fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
     val songs = remember(songId) { Locator.songDao.observe(songId) }
     val songState = rememberPlayerSongState(songId, songs)
     val song = (songState as? PlayerSongState.Ready)?.song
@@ -263,12 +263,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit, onOpenRoom: () -> Unit) {
             title = s.title,
             subtitle = formatTime(s.durationMs) + if (aiOn && separated) " · AI $separatedChipLabel" else " · 원본 오디오",
         )
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedButton(onClick = onOpenRoom, enabled = hosting == null, modifier = Modifier.fillMaxWidth()) {
-                Text("합주방 열기")
-            }
-            hosting?.let { RoomHostStatusText(it) }
-        }
+        hosting?.let { RoomHostStatusText(it) }
 
         if (preparingSongId == songId) {
             Text(
