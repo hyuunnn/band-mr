@@ -30,6 +30,23 @@ abstract class AudioTrackEngine(
     private var output: PlaybackOutput? = null
     private var outputEpoch = 0L
     private var submittedFrames = 0L
+    private val beatClock = QueuedBeatClock()
+    private var countIn: CountIn? = null
+    private var countInFrame = 0L
+    private var countInOnPlay = true
+
+    @Volatile
+    internal var metronome: MetronomeSettings? = null
+        set(value) {
+            synchronized(stateLock) {
+                val previous = field
+                field = value
+                // 일시정지 중 카운트인을 새로 켜거나 박 수를 바꾸면 다음 재생에서 바로 카운트인한다.
+                if (!isPlaying && value != null && value.countInBeats > 0 && previous?.countInBeats != value.countInBeats) {
+                    countInOnPlay = true
+                }
+            }
+        }
 
     // wait/notify가 필요한 모니터 객체 — kotlin.Any에는 이 메서드가 없어 java.lang.Object를 쓴다
     protected val stateLock = Object()
@@ -120,7 +137,7 @@ abstract class AudioTrackEngine(
 
     fun positionFrames(): Long = framePos
 
-    fun play() {
+    fun play(withCountIn: Boolean = true) {
         synchronized(stateLock) {
             if (released || totalFrames == 0L || isPlaying) return
             val limit = PlaybackLoop.limitFrames(totalFrames, loopStartFrame, loopEndFrame)
@@ -128,6 +145,13 @@ abstract class AudioTrackEngine(
             if (PlaybackLoop.isAtLimit(framePos, limit, sampleRate)) {
                 seekToFrame(PlaybackLoop.restartFrame(loopStartFrame, loopEndFrame) ?: 0)
             }
+            val rhythm = metronome
+            if (withCountIn && countInOnPlay && rhythm != null && rhythm.countInBeats > 0) {
+                val lead = rhythm.grid.countIn(framePos, rhythm.countInBeats)
+                countIn = lead
+                countInFrame = lead.firstFrame
+            }
+            countInOnPlay = false
             isPlaying = true
             startEngineIfNeeded()
             stateLock.notifyAll()
@@ -137,6 +161,11 @@ abstract class AudioTrackEngine(
     fun pause() {
         synchronized(stateLock) {
             if (!isPlaying) return
+            val lead = output?.let { beatClock.at(it.playbackHead)?.countIn } ?: countIn
+            if (lead != null) {
+                framePos = lead.endFrame
+                countInOnPlay = true
+            }
             isPlaying = false
             discardQueuedOutput()
         }
@@ -145,6 +174,7 @@ abstract class AudioTrackEngine(
     fun seekToFrame(frame: Long) {
         synchronized(stateLock) {
             framePos = frame.coerceIn(0, maxOf(0, totalFrames))
+            countInOnPlay = !isPlaying
             discardQueuedOutput()
         }
     }
@@ -153,6 +183,8 @@ abstract class AudioTrackEngine(
     private fun discardQueuedOutput() {
         outputEpoch++
         submittedFrames = 0
+        beatClock.clear()
+        countIn = null
         processorsDirty = true
         output?.let { runCatching { it.pause(); it.flush() } }
         stateLock.notifyAll()
@@ -188,6 +220,7 @@ abstract class AudioTrackEngine(
         synchronized(stateLock) {
             isPlaying = false
             submittedFrames = 0
+            beatClock.clear()
             output?.stop()
         }
         // 대기 중 해제되거나 다시 재생됐으면 이전 종료 통보는 폐기한다.
@@ -286,6 +319,22 @@ abstract class AudioTrackEngine(
     private fun isCurrentOutput(epoch: Long): Boolean =
         running && isPlaying && outputEpoch == epoch && thread === Thread.currentThread()
 
+    internal fun metronomeVisual(includeScrollBeats: Boolean = false): MetronomeVisual? = synchronized(stateLock) {
+        if (!isPlaying) return@synchronized null
+        val sink = output ?: return@synchronized null
+        val rhythm = metronome ?: return@synchronized null
+        val beat = beatClock.at(sink.playbackHead) ?: return@synchronized null
+        val lead = beat.countIn
+        if (lead != null) {
+            val phase = lead.phase(beat.frame)
+            MetronomeVisual(phase.beatInBar, phase.beatProgress, lead.beatNumber(beat.frame))
+        } else if (rhythm.clickEnabled) {
+            val phase = rhythm.grid.phase(beat.frame)
+            val scrollBeats = if (includeScrollBeats) rhythm.grid.scrollBeats(beat.frame) else null
+            MetronomeVisual(phase.beatInBar, phase.beatProgress, null, scrollBeats)
+        } else null
+    }
+
     private fun loop() {
         val sink = try {
             openOutput()
@@ -307,6 +356,8 @@ abstract class AudioTrackEngine(
                 val pos: Long
                 val limit: Long
                 val epoch: Long
+                val lead: CountIn?
+                val leadFrame: Long
                 synchronized(stateLock) {
                     epoch = outputEpoch
                     if (!running || thread !== Thread.currentThread()) break
@@ -314,6 +365,18 @@ abstract class AudioTrackEngine(
                     consumeResetRequest()
                     pos = framePos
                     limit = PlaybackLoop.limitFrames(totalFrames, loopStartFrame, loopEndFrame)
+                    lead = countIn
+                    leadFrame = countInFrame
+                }
+                val rhythm = metronome
+                if (lead != null) {
+                    val frames = minOf(lead.endFrame - leadFrame, CHUNK.toLong()).toInt()
+                    lead.render(outShort, leadFrame, frames, rhythm?.volume ?: 0)
+                    if (!writeChunk(epoch, sink, frames, leadFrame, lead)) {
+                        closedAfterError = true
+                        break
+                    }
+                    continue
                 }
                 if (pos >= limit) {
                     synchronized(stateLock) {
@@ -340,7 +403,10 @@ abstract class AudioTrackEngine(
                     }
                     continue
                 }
-                if (!writeChunk(epoch, sink, produced)) {
+                if (rhythm?.clickEnabled == true && rhythm.volume > 0) {
+                    rhythm.grid.mixClicks(outShort, pos, produced, rhythm.volume)
+                }
+                if (!writeChunk(epoch, sink, produced, pos)) {
                     closedAfterError = true
                     break
                 }
@@ -356,7 +422,7 @@ abstract class AudioTrackEngine(
     }
 
     /** 짧은 쓰기는 남은 샘플부터 계속한다. 실패하면 락 안에서 트랙을 닫고 false를 반환한다. */
-    private fun writeChunk(epoch: Long, sink: PlaybackOutput, frames: Int): Boolean =
+    private fun writeChunk(epoch: Long, sink: PlaybackOutput, frames: Int, position: Long, lead: CountIn? = null): Boolean =
         synchronized(stateLock) {
             val samples = frames * 2
             var offset = 0
@@ -373,8 +439,15 @@ abstract class AudioTrackEngine(
                     stateLock.wait(OUTPUT_WAIT_MS)
                     continue
                 }
-                submittedFrames += written / 2
-                framePos += written / 2
+                val writtenFrames = written / 2
+                beatClock.record(sink.playbackHead, submittedFrames, position + offset / 2, writtenFrames, lead)
+                submittedFrames += writtenFrames
+                if (lead == null) {
+                    framePos += writtenFrames
+                } else {
+                    countInFrame += writtenFrames
+                    if (countInFrame >= lead.endFrame) countIn = null
+                }
                 offset += written
                 if (!sink.playing) {
                     sink.play()
@@ -389,6 +462,8 @@ abstract class AudioTrackEngine(
         synchronized(stateLock) {
             isPlaying = false
             running = false
+            countIn = null
+            beatClock.clear()
             // 중단 통보 직후 재생을 누르면, 아직 반환 중인 이전 스레드 대신 새 트랙을 연다.
             thread = null
         }

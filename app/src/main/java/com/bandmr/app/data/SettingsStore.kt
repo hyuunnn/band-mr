@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.separation.Tier
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -22,12 +23,16 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
 
     private val selectionVersion = AtomicLong()
     val modelSelectionVersion: Long get() = selectionVersion.get()
+    private val beatSelectionVersion = AtomicLong()
+    internal val beatModelSelectionVersion: Long get() = beatSelectionVersion.get()
 
     private val aiKey = booleanPreferencesKey("ai_enabled")
     private val tierKey = stringPreferencesKey("model_tier")
     private val vocalStrengthKey = floatPreferencesKey("vocal_strength")
     private val designKey = stringPreferencesKey("app_design")
     private val gpuAccelerationKey = booleanPreferencesKey("gpu_acceleration")
+    private val beatModelKey = stringPreferencesKey("beat_model")
+    private val metronomeStyleKey = stringPreferencesKey("metronome_style")
 
     val design: Flow<AppDesign> = dataStore.data.map { AppDesign.fromId(it[designKey]) }
 
@@ -49,6 +54,25 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     /** AI 분리 시 WebGPU(Vulkan) 가속 사용 여부 (기본 켜짐, 오류 시 CPU 자동 폴백) */
     val gpuAcceleration: Flow<Boolean> =
         dataStore.data.map { it[gpuAccelerationKey] ?: true }
+
+    internal val beatModel: Flow<BeatModel> = dataStore.data.map { BeatModel.fromId(it[beatModelKey]) }
+    val metronomeStyle: Flow<MetronomeStyle> = dataStore.data.map { MetronomeStyle.fromId(it[metronomeStyleKey]) }
+
+    suspend fun setMetronomeStyle(style: MetronomeStyle) {
+        dataStore.edit { it[metronomeStyleKey] = style.id }
+    }
+
+    internal suspend fun setBeatModel(model: BeatModel) {
+        beatSelectionVersion.incrementAndGet()
+        dataStore.edit { it[beatModelKey] = model.id }
+    }
+
+    /** 다운로드 중 사용자가 BPM 모델을 다시 골랐다면 그 선택을 보존한다. */
+    internal suspend fun selectDownloadedBeatModel(model: BeatModel, expectedVersion: Long) {
+        dataStore.edit {
+            if (beatSelectionVersion.get() == expectedVersion) it[beatModelKey] = model.id
+        }
+    }
 
     suspend fun setAiEnabled(value: Boolean) {
         dataStore.edit { it[aiKey] = value }

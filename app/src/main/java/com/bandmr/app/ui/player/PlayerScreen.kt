@@ -81,6 +81,7 @@ import com.bandmr.app.playback.PlaybackService
 import com.bandmr.app.separation.SepBus
 import com.bandmr.app.separation.ModelState
 import com.bandmr.app.separation.SepState
+import com.bandmr.app.separation.SepTask
 import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.StemLayout
@@ -258,9 +259,14 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
     val mixerStems = separatedLayout?.displayStems ?: Stem.entries
     val fourStemMixer = separatedLayout == StemLayout.FOUR
     val runningSep = sepState as? SepState.Running
-    val running = runningSep?.songId == songId
-    val otherRunning = runningSep != null && runningSep.songId != songId
-    val sepProgress = runningSep
+    val running = runningSep?.songId == songId && runningSep.task == SepTask.SEPARATION
+    val otherRunning = runningSep != null && !running
+    val busyLabel = when {
+        runningSep == null || running -> null
+        runningSep.task == SepTask.TEMPO -> "BPM 측정 중…"
+        else -> "다른 곡 분리 중…"
+    }
+    val sepProgress = runningSep.takeIf { running }
     val loadedDurationMs by ctrl.durationMs.collectAsState()
     var confirmReseparation by remember(songId, selectedTier, s.separatedTier, aiOn, running, otherRunning) {
         mutableStateOf(false)
@@ -379,6 +385,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                     Locator.songDao.updateLoop(songId, null, null)
                 }
             },
+            metronome = { MetronomeControls(songId, ctrl, playing) },
         )
 
         PlayerTabs(selected = selectedTab, exporting = exporting, onSelect = { selectedTab = it })
@@ -393,6 +400,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                 modelChecking = modelChecking,
                 running = running,
                 otherRunning = otherRunning,
+                busyLabel = busyLabel,
                 stage = sepProgress?.stage,
                 progress = sepProgress?.progress,
                 error = (sepState as? SepState.Error)?.takeIf { it.songId == songId }?.message,
@@ -537,6 +545,7 @@ private fun TransportCard(
     waveformPeaks: FloatArray?,
     onSetLoopPoint: (isStart: Boolean) -> Unit,
     onClearLoop: () -> Unit,
+    metronome: @Composable () -> Unit,
 ) {
     val isPlaying by ctrl.isPlaying.collectAsState()
     val design = LocalAppDesign.current
@@ -629,6 +638,8 @@ private fun TransportCard(
                 }
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        metronome()
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         val start = loopStartMs
         val end = loopEndMs
@@ -735,6 +746,7 @@ private fun ModeCard(
     modelChecking: Boolean,
     running: Boolean,
     otherRunning: Boolean,
+    busyLabel: String?,
     stage: String?,
     progress: Float?,
     error: String?,
@@ -767,7 +779,7 @@ private fun ModeCard(
         } else if (aiOn && !separated) {
             Text("$selectedLabel · 처음 한 번만 분리하면 돼요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = onStartSeparation, enabled = !otherRunning && !modelChecking, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = MaterialTheme.shapes.small) {
-                Text(if (otherRunning) "다른 곡 분리 중…" else "이 곡 분리하기")
+                Text(busyLabel ?: "이 곡 분리하기")
             }
         } else if (aiOn && separated) {
             StatusBadge("분리 완료 · ${separatedLabel.orEmpty()}", active = true)
@@ -779,7 +791,7 @@ private fun ModeCard(
                     shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) {
-                    Text(if (otherRunning) "다른 곡 분리 중…" else "$selectedLabel 모델로 다시 분리")
+                    Text(busyLabel ?: "$selectedLabel 모델로 다시 분리")
                 }
                 Text(
                     "분리가 완료되면 기존 분리 결과가 교체됩니다.",

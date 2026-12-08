@@ -13,6 +13,8 @@ import com.bandmr.app.data.Song
 import com.bandmr.app.export.Exporter
 import com.bandmr.app.export.ExportTasks
 import com.bandmr.app.io.SourceFiles
+import com.bandmr.app.rhythm.BeatModelManager
+import com.bandmr.app.rhythm.RhythmAnalysis
 import com.bandmr.app.separation.ModelManager
 import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.transfer.BackgroundTransfers
@@ -46,8 +48,9 @@ class BandMrApp : Application() {
     private fun cleanUpStaleFiles() {
         Locator.appScope.launch(Dispatchers.IO) {
             try {
-                // 구 모델 정리·이전을 설정/AI 화면 진입 여부와 무관하게 시작 IO에서 기동한다.
+                // 구 모델 정리·이전과 BPM 모델 핀 검증을 화면 진입 여부와 무관하게 시작 IO에서 기동한다.
                 Locator.modelManager
+                Locator.beatModels
                 cleanUpInterruptedLocalImports(this@BandMrApp)
                 val songs = Locator.songDao.getAllOnce()
                 cleanUpOrphans(songs.mapTo(HashSet()) { it.id })
@@ -130,6 +133,8 @@ object Locator {
         }
     }
     val playerController: PlayerController by lazy { PlayerController(appContext) }
+    internal val beatModels by lazy { BeatModelManager(appContext, appScope) }
+    internal val rhythmAnalysis by lazy { RhythmAnalysis(appContext, database, settings, beatModels) }
     val exporter: Exporter by lazy { Exporter(appContext) }
     val exportTasks by lazy { ExportTasks(appScope) }
     val localImports by lazy {

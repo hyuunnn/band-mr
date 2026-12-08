@@ -13,10 +13,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 
 sealed interface ModelState {
@@ -26,9 +22,6 @@ sealed interface ModelState {
     data object Ready : ModelState
     data class Failed(val message: String) : ModelState
 }
-
-/** 다운받은 파일 자체가 손상된 경우(부분 파일을 남기면 안 됨) */
-private class IntegrityException(message: String) : IOException(message)
 
 /** 카탈로그 [Tier] 모델의 다운로드·삭제·상태 관리 */
 class ModelManager internal constructor(
@@ -93,83 +86,8 @@ class ModelManager internal constructor(
             setState(tier, ModelState.Downloading(0f))
             val tmp = File(cacheDir, "$TMP_PREFIX${tier.id}$TMP_SUFFIX")
             try {
-                // 이어받기 준비: 기존 부분 파일의 프리픽스 해시 선계산
-                val digest = MessageDigest.getInstance("SHA-256")
-                var offset = if (tmp.exists()) tmp.length() else 0L
-                if (offset > 0L) {
-                    tmp.inputStream().use { input ->
-                        val buf = ByteArray(DEFAULT_BUF)
-                        var r: Int
-                        while (input.read(buf).also { r = it } >= 0) digest.update(buf, 0, r)
-                    }
-                }
-
-                val url = URL(tier.url)
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 15_000
-                    readTimeout = 60_000
-                    instanceFollowRedirects = true
-                }
-                try {
-                    if (offset > 0L) conn.setRequestProperty("Range", "bytes=$offset-")
-                    val code = conn.responseCode
-                    if (code == 416) {
-                        // 부분 파일이 이미 전체 크기 — 해시가 맞으면 그대로 승격, 아니면 폐기
-                        // (그냥 던지면 완전한 tmp가 계속 남아 영원히 416으로 실패한다)
-                        if (hex(digest.digest()).equals(tier.sha256, ignoreCase = true)) {
-                            promoteTmp(tmp, tier)
-                            return@withContext
-                        }
-                        tmp.delete()
-                        throw IOException("손상된 임시 파일을 정리했습니다. 다시 시도해 주세요")
-                    }
-                    if (code !in 200..299) {
-                        throw IOException("다운로드 실패: HTTP $code")
-                    }
-                    // 서버가 이어받기를 지원하지 않으면(200 응답) 처음부터 다시
-                    val resuming = code == HttpURLConnection.HTTP_PARTIAL && offset > 0L
-                    if (!resuming) {
-                        offset = 0L
-                        digest.reset()
-                        if (tmp.exists()) tmp.delete()
-                    }
-                    val remaining = conn.contentLengthLong
-                    val totalBytes = if (resuming) offset + remaining else remaining
-
-                    conn.inputStream.use { input ->
-                        val output = if (resuming) {
-                            FileOutputStream(tmp, true)
-                        } else {
-                            tmp.outputStream()
-                        }
-                        output.use { out ->
-                            val buf = ByteArray(DEFAULT_BUF)
-                            var read: Int
-                            var done = offset
-                            var lastPct = if (totalBytes > 0) ((done * 100) / totalBytes).toInt() else -1
-                            while (input.read(buf).also { read = it } >= 0) {
-                                if (read > 0) {
-                                    out.write(buf, 0, read)
-                                    digest.update(buf, 0, read)
-                                    done += read
-                                    if (totalBytes > 0) {
-                                        // % 단위로만 갱신해 StateFlow 업데이트 빈도를 줄인다
-                                        val pct = ((done * 100) / totalBytes).toInt()
-                                        if (pct != lastPct) {
-                                            lastPct = pct
-                                            setState(tier, ModelState.Downloading(done.toFloat() / totalBytes))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // 무결성 검증: SHA-256 불일치면 부분 파일까지 폐기
-                    if (!hex(digest.digest()).equals(tier.sha256, ignoreCase = true)) {
-                        throw IntegrityException("모델 파일 무결성 오류 (해시 불일치)")
-                    }
-                } finally {
-                    conn.disconnect()
+                downloadPinnedModel(tmp, tier.url, tier.sha256) { progress ->
+                    setState(tier, ModelState.Downloading(progress))
                 }
                 promoteTmp(tmp, tier)
             } catch (e: CancellationException) {
@@ -177,8 +95,6 @@ class ModelManager internal constructor(
                 setState(tier, ModelState.NotDownloaded)
                 throw e
             } catch (t: Throwable) {
-                // 손상된 파일은 삭제, 네트워크 실패는 부분 파일을 남겨 이어받기 유도
-                if (t is IntegrityException) tmp.delete()
                 setState(tier, ModelState.Failed(t.message ?: "알 수 없는 오류"))
                 throw t
             }
@@ -266,7 +182,6 @@ class ModelManager internal constructor(
     }
 
     companion object {
-        private const val DEFAULT_BUF = 128 * 1024
         private const val TMP_PREFIX = "model_"
         private const val TMP_SUFFIX = ".tmp"
         internal const val SHA_MARKER = "sha256"
@@ -293,7 +208,7 @@ class ModelManager internal constructor(
         internal fun sha256Hex(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")
             file.inputStream().use { input ->
-                val buf = ByteArray(DEFAULT_BUF)
+                val buf = ByteArray(MODEL_DOWNLOAD_BUFFER)
                 var n: Int
                 while (input.read(buf).also { n = it } >= 0) {
                     if (n > 0) digest.update(buf, 0, n)
@@ -302,6 +217,5 @@ class ModelManager internal constructor(
             return hex(digest.digest())
         }
 
-        private fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
     }
 }

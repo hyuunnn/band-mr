@@ -1,5 +1,6 @@
 package com.bandmr.app.transfer
 
+import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.separation.ModelState
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.youtube.ImportState
@@ -37,7 +38,11 @@ internal data class TransferNotice(val title: String, val text: String, val perc
 private const val YOUTUBE_TITLE = "유튜브 곡 추가"
 
 /** 진행 중인 작업들의 상태를 알림 한 개로 요약한다. */
-internal fun transferNotice(importState: ImportState, models: Map<Tier, ModelState>): TransferNotice {
+internal fun transferNotice(
+    importState: ImportState,
+    models: Map<Tier, ModelState>,
+    beatModels: Map<BeatModel, ModelState> = emptyMap(),
+): TransferNotice {
     val items = buildList {
         when (importState) {
             ImportState.Resolving -> add(TransferNotice(YOUTUBE_TITLE, "영상 정보를 가져오는 중…", null))
@@ -59,6 +64,11 @@ internal fun transferNotice(importState: ImportState, models: Map<Tier, ModelSta
             val state = models[tier] as? ModelState.Downloading ?: return@forEach
             val pct = (state.progress * 100).toInt().coerceIn(0, 100)
             add(TransferNotice("${tier.label} 모델 다운로드", "$pct%", pct))
+        }
+        BeatModel.entries.forEach { model ->
+            val state = beatModels[model] as? ModelState.Downloading ?: return@forEach
+            val pct = (state.progress * 100).toInt().coerceIn(0, 100)
+            add(TransferNotice("${model.label} BPM 모델 다운로드", "$pct%", pct))
         }
     }
     return when (items.size) {

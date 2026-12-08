@@ -25,7 +25,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,9 +46,11 @@ import com.bandmr.app.Locator
 import com.bandmr.app.R
 import com.bandmr.app.audio.MixCache
 import com.bandmr.app.io.CacheStorage
+import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.separation.ModelState
 import com.bandmr.app.separation.SepBus
 import com.bandmr.app.separation.SepState
+import com.bandmr.app.separation.SepTask
 import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.Tier
@@ -69,9 +70,13 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     val currentTierId by Locator.settings.modelTier.collectAsState(initial = Tier.DEMUCS_6.id)
     val currentTier = Tier.fromId(currentTierId)
     val gpuAcceleration by Locator.settings.gpuAcceleration.collectAsState(initial = true)
+    val currentBeatModel by Locator.settings.beatModel.collectAsState(initial = BeatModel.SMALL)
     val modelStates by Locator.modelManager.states.collectAsState()
+    val beatStates by Locator.beatModels.states.collectAsState()
     var busyTier by remember { mutableStateOf<String?>(null) }
+    var busyBeatModel by remember { mutableStateOf<BeatModel?>(null) }
     var pendingDelete by remember { mutableStateOf<Tier?>(null) }
+    var pendingDeleteBeat by remember { mutableStateOf<BeatModel?>(null) }
 
     Box(Modifier.fillMaxSize()) {
         DesignBackdrop()
@@ -84,7 +89,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
         ) {
         Text("나에게 맞는 사운드", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "분리 모델을 선택하고 저장공간을 관리하세요.",
+            "분리·BPM 모델을 선택하고 저장공간을 관리하세요.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -95,8 +100,10 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.selectableGroup()) {
             Tier.entries.forEach { tier ->
-                ModelCard(
-                    tier = tier,
+                ModelOptionCard(
+                    label = tier.label,
+                    sizeLabel = "약 ${tier.approxSizeMb} MB",
+                    description = tier.description,
                     state = modelStates[tier],
                     selected = currentTier == tier,
                     busy = busyTier != null || modelStates.values.any { it is ModelState.Downloading },
@@ -144,17 +151,42 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
             }
         }
 
-        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("어떤 모드를 사용할까요?", style = MaterialTheme.typography.titleSmall)
-                Text("AI OFF는 재생하면서 바로 소리를 줄일 수 있어요. AI ON은 처음 한 번 시간이 걸리지만, 악기별 볼륨을 더 세밀하게 맞출 수 있어요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("SCNet-Roformer는 메모리가 4GB 이상인 기기에서 사용하는 것을 권장해요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SectionHeading(
+            "BPM 측정 모델",
+            "원하는 모델을 다운로드한 뒤 선택해 주세요. 한 번 받으면 오프라인에서도 박자와 BPM을 분석할 수 있어요.",
+            Modifier.padding(top = 8.dp),
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.selectableGroup()) {
+            BeatModel.entries.forEach { model ->
+                ModelOptionCard(
+                    label = model.label,
+                    sizeLabel = "약 ${model.approxSizeMb} MB",
+                    description = model.description,
+                    state = beatStates[model],
+                    selected = currentBeatModel == model,
+                    busy = busyBeatModel != null || beatStates.values.any { it is ModelState.Downloading },
+                    onSelect = { scope.launch { Locator.settings.setBeatModel(model) } },
+                    onDownload = {
+                        busyBeatModel = model
+                        val selectionVersion = Locator.settings.beatModelSelectionVersion
+                        // 화면을 벗어나도 다운로드가 중단되지 않도록 앱 스코프에서 실행
+                        Locator.appScope.launch {
+                            runCatching {
+                                Locator.beatModels.download(model)
+                                Locator.settings.selectDownloadedBeatModel(model, selectionVersion)
+                            }
+                            busyBeatModel = null
+                        }
+                    },
+                    onDelete = { pendingDeleteBeat = model },
+                )
             }
         }
 
         StorageSection()
 
-        SectionHeading("오픈소스 라이선스", "앱과 분리 모델에 쓰인 오픈소스와 이용 조건을 확인하세요.", Modifier.padding(top = 20.dp))
+        SectionHeading("오픈소스 라이선스", "앱과 분리·BPM 모델에 쓰인 오픈소스와 이용 조건을 확인하세요.", Modifier.padding(top = 20.dp))
         OutlinedButton(
             onClick = onOpenLicenses,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -165,7 +197,9 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
 
     pendingDelete?.let { tier ->
         ConfirmModelDeleteDialog(
-            tier = tier,
+            label = tier.label,
+            keptNotice = "이 모델로 다시 분리하려면 약 ${tier.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
+                "원본 음원과 이미 분리한 결과는 유지됩니다.",
             onDismiss = { pendingDelete = null },
             onConfirm = {
                 pendingDelete = null
@@ -173,20 +207,32 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
             },
         )
     }
+
+    pendingDeleteBeat?.let { model ->
+        ConfirmModelDeleteDialog(
+            label = model.label,
+            keptNotice = "이 모델로 다시 측정하려면 약 ${model.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
+                "이미 측정한 BPM과 박 위치는 유지됩니다.",
+            onDismiss = { pendingDeleteBeat = null },
+            onConfirm = {
+                pendingDeleteBeat = null
+                Locator.appScope.launch { Locator.beatModels.delete(model) }
+            },
+        )
+    }
 }
 
 @Composable
-private fun ConfirmModelDeleteDialog(tier: Tier, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+private fun ConfirmModelDeleteDialog(
+    label: String,
+    keptNotice: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("모델을 삭제할까요?") },
-        text = {
-            Text(
-                "'${tier.label}' 모델을 삭제합니다.\n\n" +
-                    "이 모델로 다시 분리하려면 약 ${tier.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
-                    "원본 음원과 이미 분리한 결과는 유지됩니다.",
-            )
-        },
+        text = { Text("'$label' 모델을 삭제합니다.\n\n$keptNotice") },
         confirmButton = {
             TextButton(
                 onClick = onConfirm,
@@ -198,8 +244,10 @@ private fun ConfirmModelDeleteDialog(tier: Tier, onDismiss: () -> Unit, onConfir
 }
 
 @Composable
-private fun ModelCard(
-    tier: Tier,
+private fun ModelOptionCard(
+    label: String,
+    sizeLabel: String,
+    description: String,
     state: ModelState?,
     selected: Boolean,
     busy: Boolean,
@@ -216,13 +264,13 @@ private fun ModelCard(
         ) {
             RadioButton(selected = selected, onClick = null, enabled = ready)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(tier.label, style = MaterialTheme.typography.titleMedium)
-                Text("약 ${tier.approxSizeMb} MB", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(label, style = MaterialTheme.typography.titleMedium)
+                Text(sizeLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (selected) StatusBadge(if (ready) "사용 중" else "선택됨", active = true)
         }
         Text(
-            tier.description,
+            description,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -237,9 +285,14 @@ private fun ModelCard(
             }
             ModelState.Ready -> {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("다운로드 완료", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        "다운로드 완료",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                     IconButton(onClick = onDelete) {
-                        Icon(Icons.Default.Delete, contentDescription = "${tier.label} 모델 삭제", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Delete, contentDescription = "$label 모델 삭제", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -363,7 +416,7 @@ internal suspend fun clearMixCache(
 private suspend fun deleteAllStems(): Long {
     // 진행 중인 분리를 취소하고 .part까지 지운다. 블로킹 추론이 아직 끝나지 않은
     // 경우에도 쓰던 디렉터리를 버려 고아 산출물을 남기지 않는다.
-    if (SepBus.state.value is SepState.Running) {
+    if ((SepBus.state.value as? SepState.Running)?.task == SepTask.SEPARATION) {
         SeparationService.cancel(Locator.context)
     }
     Locator.playerController.release()

@@ -56,6 +56,21 @@ class PlayerController(private val context: Context) {
     private var aiMode = false
 
     private var currentSong: Song? = null
+    private var rhythmSongId: Long? = null
+    private var lastMetronome: MetronomeSettings? = null
+
+    internal fun setMetronome(songId: Long, settings: MetronomeSettings) {
+        rhythmSongId = songId
+        lastMetronome = settings
+        if (currentSong?.id == songId) eachEngine { it.metronome = settings }
+    }
+
+    internal fun metronomeVisual(songId: Long, includeScrollBeats: Boolean): MetronomeVisual? =
+        if (currentSong?.id == songId) active?.metronomeVisual(includeScrollBeats) else null
+
+    private fun configureMetronome(engine: AudioTrackEngine) {
+        engine.metronome = lastMetronome.takeIf { rhythmSongId == currentSong?.id }
+    }
 
     val isPlaying = MutableStateFlow(false)
     val durationMs = MutableStateFlow(0L)
@@ -224,9 +239,10 @@ class PlayerController(private val context: Context) {
             it.semitones = semi
             it.speed = speed
             it.gains = gains
+            configureMetronome(it)
             durationMs.value = framesToMs(it.durationFrames)
             it.seekToFrame(msToFrames(pos))
-            if (wasPlaying) it.play()
+            if (wasPlaying) it.play(withCountIn = false)
         }
     }
 
@@ -237,7 +253,7 @@ class PlayerController(private val context: Context) {
         if (player == null) {
             // 준비 중 재입장 시 사용자가 저장한 재생 의도를 덮어쓰지 않는다
             if (pendingResumeSongId != song.id) {
-                pendingResume(song.id, wasPlaying, pos)
+                pendingResume(song.id, wasPlaying, pos, withCountIn = false)
             }
             beginPrepare(song.id, song.uri.toUri())
             durationMs.value = song.durationMs
@@ -282,21 +298,24 @@ class PlayerController(private val context: Context) {
         player.semitones = semi
         player.speed = speed
         player.vocalStrength = vocalStrength
+        configureMetronome(player)
         source = player
         durationMs.value = framesToMs(player.durationFrames)
         player.seekToFrame(msToFrames(pos))
-        if (play) player.play()
+        if (play) player.play(withCountIn = false)
     }
 
     // 캐시 준비 중 저장해 둔 재생 의도 (준비 완료 직후 자동 반영)
     private var pendingResumeSongId: Long? = null
     internal val pendingPlayback = MutableStateFlow(false)
     private var pendingResumePosMs = 0L
+    private var pendingCountIn = true
 
-    private fun pendingResume(songId: Long, play: Boolean, posMs: Long) {
+    private fun pendingResume(songId: Long, play: Boolean, posMs: Long, withCountIn: Boolean = true) {
         pendingResumeSongId = songId
         pendingPlayback.value = play
         pendingResumePosMs = posMs
+        pendingCountIn = withCountIn
     }
 
     private fun clearPendingResume(songId: Long) {
@@ -334,11 +353,12 @@ class PlayerController(private val context: Context) {
                         lastMask,
                         lastSemitones,
                         lastSpeed,
-                        resume && pendingPlayback.value,
+                        false,
                         if (resume) pendingResumePosMs else 0L,
                     )
                     applyLoopToEngines()
                     snapIntoLoopIfNeeded()
+                    if (resume && pendingPlayback.value) player.play(withCountIn = pendingCountIn)
                     isPlaying.value = player.isPlaying
                 } else {
                     // 준비는 성공했는데 캐시를 열지 못한 경우(위에서 그 캐시를 버렸다).

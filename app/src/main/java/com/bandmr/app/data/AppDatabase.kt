@@ -8,6 +8,9 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.bandmr.app.rhythm.BeatModel
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -55,13 +58,44 @@ interface SongDao {
     suspend fun clearAllSeparation()
 }
 
-@Database(entities = [Song::class], version = 4, exportSchema = false)
+@Database(entities = [Song::class, SongRhythm::class], version = 6, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
+    abstract fun songRhythmDao(): SongRhythmDao
 
     companion object {
+        private val migration4To5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE song_rhythm (
+                        songId INTEGER NOT NULL PRIMARY KEY,
+                        beatPositions BLOB,
+                        manualBpm REAL,
+                        anchorFrame INTEGER,
+                        clickEnabled INTEGER NOT NULL,
+                        countInBeats INTEGER NOT NULL,
+                        clickVolume INTEGER NOT NULL,
+                        FOREIGN KEY(songId) REFERENCES songs(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        private val migration5To6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE song_rhythm ADD COLUMN analyzedModel TEXT")
+                db.execSQL(
+                    "UPDATE song_rhythm SET analyzedModel = ? WHERE beatPositions IS NOT NULL",
+                    arrayOf(BeatModel.SMALL.id),
+                )
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "bandmr.db")
+                .addMigrations(migration4To5, migration5To6)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
     }

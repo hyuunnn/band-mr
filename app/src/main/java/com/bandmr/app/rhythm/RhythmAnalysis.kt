@@ -1,0 +1,77 @@
+package com.bandmr.app.rhythm
+
+import android.content.Context
+import android.util.Log
+import androidx.core.net.toUri
+import com.bandmr.app.audio.MixCache
+import com.bandmr.app.data.AppDatabase
+import com.bandmr.app.data.SettingsStore
+import com.bandmr.app.data.Song
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+
+internal sealed interface RhythmStatus {
+    data class Analyzing(val model: BeatModel) : RhythmStatus
+    data class ModelUnavailable(val model: BeatModel) : RhythmStatus
+    data class Failed(val message: String) : RhythmStatus
+}
+
+/** 모델별로 원곡의 박을 분석한다. 실패했을 때 이전 분석 결과와 수동 BPM 설정을 보존한다. */
+internal class RhythmAnalysis(
+    private val context: Context,
+    private val database: AppDatabase,
+    private val settings: SettingsStore,
+    private val models: BeatModelManager,
+) {
+    private val mutableStatus = MutableStateFlow<Map<Long, RhythmStatus>>(emptyMap())
+    val status = mutableStatus.asStateFlow()
+
+    fun reportFailure(songId: Long, message: String) {
+        mutableStatus.update { it + (songId to RhythmStatus.Failed(message)) }
+    }
+
+    fun reportUnavailable(songId: Long, model: BeatModel) {
+        mutableStatus.update { it + (songId to RhythmStatus.ModelUnavailable(model)) }
+    }
+
+    suspend fun measure(song: Song) {
+        val songId = song.id
+        val dao = database.songRhythmDao()
+        var failure: RhythmStatus? = null
+        try {
+            val model = settings.beatModel.first()
+            mutableStatus.update { it + (songId to RhythmStatus.Analyzing(model)) }
+            val files = models.requireFiles(model)
+            val positions = withContext(Dispatchers.IO) {
+                val job = currentCoroutineContext()
+                val wav = MixCache.prepare(context, songId, song.uri.toUri()) { job.ensureActive() }
+                BeatAnalyzer(files.frontend, files.detector).analyze(wav) { job.ensureActive() }
+            }
+            if (positions == null) {
+                failure = RhythmStatus.Failed("자동 측정이 어려워요. BPM을 직접 설정할 수 있어요.")
+            } else {
+                dao.ensureSong(songId)
+                dao.saveAnalysis(songId, positions, model.id)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (missing: BeatModelUnavailable) {
+            failure = RhythmStatus.ModelUnavailable(missing.model)
+        } catch (error: Exception) {
+            failure = RhythmStatus.Failed("BPM 측정에 실패했어요. 다시 측정하거나 직접 설정할 수 있어요.")
+            Log.w("RhythmAnalysis", "자동 BPM 측정 실패", error)
+        } finally {
+            mutableStatus.update {
+                failure?.let { failed -> it + (songId to failed) } ?: (it - songId)
+            }
+        }
+    }
+
+}

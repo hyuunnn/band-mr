@@ -2,9 +2,16 @@ package com.bandmr.app.separation
 
 import kotlinx.coroutines.flow.MutableStateFlow
 
+enum class SepTask { SEPARATION, TEMPO }
+
 sealed interface SepState {
     data object Idle : SepState
-    data class Running(val songId: Long, val stage: String, val progress: Float) : SepState
+    data class Running(
+        val songId: Long,
+        val stage: String,
+        val progress: Float,
+        val task: SepTask = SepTask.SEPARATION,
+    ) : SepState
     data class Error(val songId: Long, val message: String) : SepState
 }
 

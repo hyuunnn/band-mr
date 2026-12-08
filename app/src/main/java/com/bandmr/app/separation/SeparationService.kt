@@ -65,8 +65,9 @@ class SeparationService : Service() {
                 // 이미 돌고 있으면 무시한다(그 작업이 끝날 때 서비스를 멈춘다)
                 if (job?.isActive == true) return START_NOT_STICKY
 
+                val measureOnly = intent?.action == ACTION_MEASURE_TEMPO
                 createChannel()
-                startInForeground("준비 중…")
+                startInForeground(if (measureOnly) TEMPO_TITLE else SEPARATION_TITLE, "준비 중…")
                 // 취소된 이전 작업이 아직 ONNX 추론 중일 수 있다. 세션이 수 GB를 쓰므로
                 // 겹쳐 돌면 안 된다 — 이전 작업을 끝까지 기다린 뒤 시작한다.
                 // LAZY로 만들어 job 대입을 먼저 끝내야 run()이 자기 Job을 확실히 본다.
@@ -76,7 +77,7 @@ class SeparationService : Service() {
                         it.cancel()
                         it.join()
                     }
-                    run(songId)
+                    if (measureOnly) measureTempo(songId) else run(songId)
                 }
                 job = next
                 next.start()
@@ -159,16 +160,43 @@ class SeparationService : Service() {
         }
     }
 
-    private fun setState(s: SepState) {
+    private suspend fun measureTempo(songId: Long) {
+        val self = currentCoroutineContext()[Job]
+        try {
+            acquireWakeLock()
+            setState(SepState.Running(songId, "BPM 측정 중…", 0f, SepTask.TEMPO), TEMPO_TITLE, indeterminate = true)
+            val song = Locator.songDao.get(songId) ?: error("곡을 찾을 수 없습니다")
+            Locator.rhythmAnalysis.measure(song)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Locator.rhythmAnalysis.reportFailure(songId, t.message ?: "BPM 측정 중 오류가 발생했습니다")
+        } finally {
+            setState(SepState.Idle)
+            releaseWakeLock()
+            if (job === self) stopSelf(lastStartId)
+        }
+    }
+
+    private fun setState(
+        s: SepState,
+        title: String = SEPARATION_TITLE,
+        indeterminate: Boolean = false,
+    ) {
         SepBus.state.value = s
         if (s is SepState.Running) {
-            updateNotification(s.stage, (s.progress * 100).toInt())
+            updateNotification(title, s.stage, (s.progress * 100).toInt(), indeterminate)
         }
     }
 
     // ---------- 알림 ----------
 
-    private fun buildNotification(text: String, progressPct: Int): Notification {
+    private fun buildNotification(
+        title: String,
+        text: String,
+        progressPct: Int,
+        indeterminate: Boolean = false,
+    ): Notification {
         val pi = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java),
@@ -176,25 +204,25 @@ class SeparationService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_music_note)
-            .setContentTitle("스템 분리 중")
+            .setContentTitle(title)
             .setContentText(text)
-            .setProgress(100, progressPct, false)
+            .setProgress(if (indeterminate) 0 else 100, if (indeterminate) 0 else progressPct, indeterminate)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(pi)
             .build()
     }
 
-    private fun startInForeground(text: String) {
+    private fun startInForeground(title: String, text: String) {
         ServiceCompat.startForeground(
-            this, NOTIF_ID, buildNotification(text, 0),
+            this, NOTIF_ID, buildNotification(title, text, 0, indeterminate = true),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
         )
     }
 
-    private fun updateNotification(text: String, pct: Int) {
+    private fun updateNotification(title: String, text: String, pct: Int, indeterminate: Boolean = false) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIF_ID, buildNotification(text, pct))
+        nm.notify(NOTIF_ID, buildNotification(title, text, pct, indeterminate))
     }
 
     private fun createChannel() {
@@ -224,11 +252,20 @@ class SeparationService : Service() {
         private const val NOTIF_ID = 1001
         private const val EXTRA_SONG_ID = "song_id"
         private const val ACTION_CANCEL = "cancel"
+        private const val ACTION_MEASURE_TEMPO = "measure_tempo"
+        private const val SEPARATION_TITLE = "스템 분리 중"
+        private const val TEMPO_TITLE = "BPM 측정 중"
         private const val WAKELOCK_MS = 60 * 60 * 1000L
         private const val GPU_ATTEMPT_MARKER = "gpu_separation_in_progress"
 
         fun start(context: Context, songId: Long) {
             val intent = Intent(context, SeparationService::class.java)
+                .putExtra(EXTRA_SONG_ID, songId)
+            context.startForegroundService(intent)
+        }
+
+        fun measureTempo(context: Context, songId: Long) {
+            val intent = Intent(context, SeparationService::class.java).setAction(ACTION_MEASURE_TEMPO)
                 .putExtra(EXTRA_SONG_ID, songId)
             context.startForegroundService(intent)
         }

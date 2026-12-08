@@ -81,6 +81,38 @@ SOFTWARE.
 앱 내 추론에 [onnxruntime-android](https://github.com/microsoft/onnxruntime) 사용.
 MIT License — Copyright (c) Microsoft Corporation.
 
+## Beat This!
+
+BPM·박자 측정 모델(`releases/tag/model-v4`의 `beat_this_small0.onnx`·`beat_this_final0.onnx`·`logmel.onnx`)은
+[CPJKU Beat This!](https://github.com/CPJKU/beat_this)의 `small0`·`final0` 가중치와 로그 멜 전처리를
+[ONNX로 변환한 배포본](https://huggingface.co/nilsbc/beat-this-onnx/tree/0d66b58ee1b3b42ec5e82334949626295f3ed82b)에서 가져왔습니다.
+원본 코드와 공개 가중치에는 MIT 라이선스가 적용됩니다. 원저자는 일부 학습 음원이 저작권이 있거나
+제한된 Creative Commons 조건이라고 고지합니다. 앱에는 해당 학습 음원을 포함하지 않습니다.
+
+```text
+MIT License
+
+Copyright (c) 2024 Institute of Computational Perception, JKU Linz, Austria
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Android Jetpack (Compose, Room, DataStore 등)
 
 Apache License 2.0 — Copyright The Android Open Source Project.

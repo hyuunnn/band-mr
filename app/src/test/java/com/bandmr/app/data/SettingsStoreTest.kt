@@ -1,6 +1,7 @@
 package com.bandmr.app.data
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.bandmr.app.rhythm.BeatModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -84,6 +85,31 @@ class SettingsStoreTest {
         assertFalse(settings.gpuAcceleration.first())
         settings.setGpuAcceleration(true)
         assertTrue(settings.gpuAcceleration.first())
+    }
+
+    @Test
+    fun `BPM 모델은 기본 소형이고 다운로드 완료 시 수동 선택을 덮지 않는다`() = runTest {
+        val settings = settings()
+        assertEquals(BeatModel.SMALL, settings.beatModel.first())
+
+        val v1 = settings.beatModelSelectionVersion
+        settings.selectDownloadedBeatModel(BeatModel.FINAL, v1)
+        assertEquals(BeatModel.FINAL, settings.beatModel.first())
+
+        val v2 = settings.beatModelSelectionVersion
+        settings.setBeatModel(BeatModel.SMALL)
+        settings.selectDownloadedBeatModel(BeatModel.FINAL, v2)
+        assertEquals(BeatModel.SMALL, settings.beatModel.first())
+    }
+
+    @Test
+    fun `메트로놈 스타일은 기본 진자이고 선택한 스타일을 저장한다`() = runTest {
+        val settings = settings()
+        assertEquals(MetronomeStyle.PENDULUM, settings.metronomeStyle.first())
+        for (style in MetronomeStyle.entries) {
+            settings.setMetronomeStyle(style)
+            assertEquals(style, settings.metronomeStyle.first())
+        }
     }
 
     private fun TestScope.settings() = SettingsStore(

@@ -49,7 +49,7 @@ class LicenseNoticeTest {
     fun `저장소 고지는 모든 모델 항목을 마크다운 기호 없이 보여 준다`() {
         val blocks = parseNoticeMarkdown(File("../THIRD_PARTY_NOTICES.md").readText())
         val headings = blocks.filterIsInstance<NoticeBlock.Heading>().map { it.text }
-        listOf("Demucs", "SCNet-Roformer", "ONNX Runtime", "NewPipeExtractor").forEach { name ->
+        listOf("Demucs", "SCNet-Roformer", "ONNX Runtime", "Beat This!", "NewPipeExtractor").forEach { name ->
             assertTrue("$name 항목 없음: $headings", headings.any { name in it })
         }
         assertTrue(blocks.any { it is NoticeBlock.Preformatted && it.text.startsWith("MIT License") })
