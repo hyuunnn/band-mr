@@ -50,6 +50,7 @@ import com.bandmr.app.rhythm.RhythmStatus
 import com.bandmr.app.separation.ModelState
 import com.bandmr.app.separation.SepBus
 import com.bandmr.app.separation.SepState
+import com.bandmr.app.separation.SepTask
 import com.bandmr.app.separation.SeparationService
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -93,18 +94,17 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
     }
 
     val songStatus = status[songId]
-    val analyzing = songStatus == RhythmStatus.Analyzing
-    val sepRunning = sepState is SepState.Running
+    val analyzingStatus = songStatus as? RhythmStatus.Analyzing
+    val analyzing = analyzingStatus != null
+    val runningSep = sepState as? SepState.Running
+    val sepRunning = runningSep != null
     val beatModelChecking = beatStates[selectedBeatModel] == ModelState.Checking
 
     fun startMeasure() {
         if (analyzing || sepRunning || beatModelChecking) return
         if (Locator.beatModels.states.value[selectedBeatModel] == ModelState.Checking) return
         if (!Locator.beatModels.isDownloaded(selectedBeatModel)) {
-            Locator.rhythmAnalysis.reportFailure(
-                songId,
-                "설정에서 '${selectedBeatModel.label}' 모델을 다운로드해 주세요.",
-            )
+            Locator.rhythmAnalysis.reportUnavailable(songId, selectedBeatModel)
             return
         }
         measureNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -165,8 +165,12 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
                 Text("BPM 측정", style = MaterialTheme.typography.bodyMedium)
                 Text(
                     when {
-                        analyzing -> "${selectedBeatModel.label}로 원곡의 박자를 분석하고 있어요."
+                        analyzingStatus != null -> "${analyzingStatus.model.label}로 원곡의 박자를 분석하고 있어요."
                         beatModelChecking -> "BPM 모델 파일을 확인하고 있어요…"
+                        runningSep != null && runningSep.task == SepTask.SEPARATION ->
+                            "AI 분리가 끝나면 측정할 수 있어요"
+                        runningSep != null ->
+                            "다른 곡의 BPM을 측정하고 있어요"
                         detected != null && analyzedModel != null && analyzedModel != selectedBeatModel ->
                             "${analyzedModel.label} 측정 · ${selectedBeatModel.label}로 다시 측정할 수 있어요"
                         detected != null && analyzedModel != null ->
@@ -195,19 +199,28 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
         when (songStatus) {
+            is RhythmStatus.ModelUnavailable -> {
+                if (songStatus.model == selectedBeatModel && beatStates[selectedBeatModel] != ModelState.Ready) {
+                    Text(
+                        "설정에서 '${songStatus.model.label}' 모델을 다운로드해 주세요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
             is RhythmStatus.Failed -> Text(
                 songStatus.message,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
-            RhythmStatus.Analyzing, null -> Unit
+            is RhythmStatus.Analyzing, null -> Unit
         }
     }
 
     if (editingTempo) {
         TempoDialog(
             currentBpm = grid.bpm,
-            detectedBpm = detected?.bpm,
+            detectedBpm = detected?.bpm.takeIf { manualBpm != null },
             onDismiss = { editingTempo = false },
             onSave = { bpm, align ->
                 val anchor = if (align) player.positionMs() * PIPELINE_SAMPLE_RATE / 1000 else grid.anchorFrame

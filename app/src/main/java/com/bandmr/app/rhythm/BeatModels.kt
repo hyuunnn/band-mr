@@ -11,6 +11,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,7 +64,7 @@ internal enum class BeatModel(
 
 internal data class BeatModelFiles(val frontend: File, val detector: File)
 
-internal class BeatModelUnavailable(model: BeatModel) :
+internal class BeatModelUnavailable(val model: BeatModel) :
     IllegalStateException("설정에서 '${model.label}' 모델을 다운로드해 주세요.")
 
 /** Beat This! 모델(`small0`, `final0`)과 공용 `logmel.onnx`의 다운로드·삭제·상태 관리. */
@@ -151,6 +153,7 @@ internal class BeatModelManager internal constructor(
                     }
 
                     if (!detectorReady) {
+                        currentCoroutineContext().ensureActive()
                         val partial = partialFile(model)
                         downloader(partial, model.url, model.sha256) { progress ->
                             val overall = if (totalBytes > 0L) {
@@ -164,23 +167,29 @@ internal class BeatModelManager internal constructor(
                 }
             }
             setState(model, ModelState.Ready)
-            // 공용 logmel이 새로 받아졌을 때 이미 디스크에 검증돼 있던 다른 모델도 Ready로 반영한다.
-            BeatModel.entries.forEach { other ->
-                if (other != model && _states.value[other] != ModelState.Ready) {
-                    val otherValid = withContext(ioDispatcher) {
-                        modelFile(other).isFile &&
-                            shaMarker(other).isFile &&
-                            shaMarker(other).readText().trim().equals(other.sha256, ignoreCase = true)
-                    }
-                    if (otherValid) setState(other, ModelState.Ready)
-                }
-            }
         } catch (cancelled: CancellationException) {
             setState(model, ModelState.NotDownloaded)
             throw cancelled
         } catch (failure: Throwable) {
             setState(model, ModelState.Failed(failure.message ?: "BPM 모델을 다운로드하지 못했어요."))
             throw failure
+        }
+        // 공용 logmel이 새로 받아졌을 때 이미 디스크에 검증돼 있던 다른 모델도 Ready로 반영한다.
+        // 이미 확정된 model의 Ready 상태를 덮지 않도록 다운로드 try/catch 바깥에서 개별 보호한다.
+        BeatModel.entries.forEach { other ->
+            if (other != model && _states.value[other] != ModelState.Ready) {
+                val otherValid = runCatching {
+                    withContext(ioDispatcher) {
+                        modelFile(other).isFile &&
+                            shaMarker(other).isFile &&
+                            shaMarker(other).readText().trim().equals(other.sha256, ignoreCase = true)
+                    }
+                }.getOrElse { failure ->
+                    if (failure is CancellationException) throw failure
+                    false
+                }
+                if (otherValid) setState(other, ModelState.Ready)
+            }
         }
     }
 

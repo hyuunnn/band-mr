@@ -33,6 +33,7 @@ internal class BeatAnalyzer(private val frontendFile: File, private val detector
                             val start = minOf(cursor, (frames - BLOCK).coerceAtLeast(0))
                             val end = minOf(start + BLOCK, frames)
                             val spectrogram = spectrogram(env, frontend, wav, samples, start, end)
+                            checkCancelled()
                             val inputFrames = end - start + 2 * BORDER
                             val input = FloatArray(inputFrames * MEL_BANDS)
                             val padding = (BORDER - start).coerceAtLeast(0)

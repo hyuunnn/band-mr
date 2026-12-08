@@ -31,7 +31,9 @@ internal class QueuedBeatClock {
     }
 
     private fun advance(playbackHead: UInt) {
-        head += (playbackHead - head.toUInt()).toLong()
+        val delta = playbackHead - head.toUInt()
+        if (delta > Int.MAX_VALUE.toUInt()) return
+        head += delta.toLong()
         while (spans.firstOrNull()?.let { head >= it.outputEnd } == true) spans.removeFirst()
     }
 

@@ -50,6 +50,7 @@ import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.separation.ModelState
 import com.bandmr.app.separation.SepBus
 import com.bandmr.app.separation.SepState
+import com.bandmr.app.separation.SepTask
 import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.Tier
@@ -99,8 +100,10 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.selectableGroup()) {
             Tier.entries.forEach { tier ->
-                ModelCard(
-                    tier = tier,
+                ModelOptionCard(
+                    label = tier.label,
+                    sizeLabel = "약 ${tier.approxSizeMb} MB",
+                    description = tier.description,
                     state = modelStates[tier],
                     selected = currentTier == tier,
                     busy = busyTier != null || modelStates.values.any { it is ModelState.Downloading },
@@ -183,7 +186,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
 
         StorageSection()
 
-        SectionHeading("오픈소스 라이선스", "앱과 분리 모델에 쓰인 오픈소스와 이용 조건을 확인하세요.", Modifier.padding(top = 20.dp))
+        SectionHeading("오픈소스 라이선스", "앱과 분리·BPM 모델에 쓰인 오픈소스와 이용 조건을 확인하세요.", Modifier.padding(top = 20.dp))
         OutlinedButton(
             onClick = onOpenLicenses,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -237,29 +240,6 @@ private fun ConfirmModelDeleteDialog(
             ) { Text("삭제") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
-    )
-}
-
-@Composable
-private fun ModelCard(
-    tier: Tier,
-    state: ModelState?,
-    selected: Boolean,
-    busy: Boolean,
-    onSelect: () -> Unit,
-    onDownload: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    ModelOptionCard(
-        label = tier.label,
-        sizeLabel = "약 ${tier.approxSizeMb} MB",
-        description = tier.description,
-        state = state,
-        selected = selected,
-        busy = busy,
-        onSelect = onSelect,
-        onDownload = onDownload,
-        onDelete = onDelete,
     )
 }
 
@@ -436,7 +416,7 @@ internal suspend fun clearMixCache(
 private suspend fun deleteAllStems(): Long {
     // 진행 중인 분리를 취소하고 .part까지 지운다. 블로킹 추론이 아직 끝나지 않은
     // 경우에도 쓰던 디렉터리를 버려 고아 산출물을 남기지 않는다.
-    if (SepBus.state.value is SepState.Running) {
+    if ((SepBus.state.value as? SepState.Running)?.task == SepTask.SEPARATION) {
         SeparationService.cancel(Locator.context)
     }
     Locator.playerController.release()

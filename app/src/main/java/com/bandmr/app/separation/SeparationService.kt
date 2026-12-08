@@ -100,12 +100,13 @@ class SeparationService : Service() {
         val partDir = StemFiles.partDir(this, songId)
         try {
             val notifTitle = if (measureOnly) "BPM 측정 중" else "스템 분리 중"
+            val task = if (measureOnly) SepTask.TEMPO else SepTask.SEPARATION
             acquireWakeLock()
-            setState(SepState.Running(songId, "준비 중…", 0f), notifTitle, indeterminate = measureOnly)
+            setState(SepState.Running(songId, "준비 중…", 0f, task), notifTitle, indeterminate = measureOnly)
             val song = dao.get(songId) ?: error("곡을 찾을 수 없습니다")
             if (measureOnly) {
                 Locator.rhythmAnalysis.measure(song) {
-                    setState(SepState.Running(songId, "BPM 측정 중…", 1f), notifTitle, indeterminate = true)
+                    setState(SepState.Running(songId, "BPM 측정 중…", 1f, SepTask.TEMPO), notifTitle, indeterminate = true)
                 }
                 setState(SepState.Idle)
                 return

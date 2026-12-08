@@ -65,8 +65,8 @@ internal fun transferNotice(
             val pct = (state.progress * 100).toInt().coerceIn(0, 100)
             add(TransferNotice("${tier.label} 모델 다운로드", "$pct%", pct))
         }
-        beatModels.forEach { (model, state) ->
-            if (state !is ModelState.Downloading) return@forEach
+        BeatModel.entries.forEach { model ->
+            val state = beatModels[model] as? ModelState.Downloading ?: return@forEach
             val pct = (state.progress * 100).toInt().coerceIn(0, 100)
             add(TransferNotice("${model.label} BPM 모델 다운로드", "$pct%", pct))
         }

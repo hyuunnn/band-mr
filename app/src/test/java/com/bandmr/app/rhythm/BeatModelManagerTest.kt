@@ -5,6 +5,8 @@ import com.bandmr.app.separation.ModelState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -165,5 +167,55 @@ class BeatModelManagerTest {
         } catch (_: CancellationException) {
             assertEquals(ModelState.NotDownloaded, manager.states.value[BeatModel.SMALL])
         }
+    }
+
+    @Test
+    fun `logmel 수신 중 취소되면 후속 모델 다운로드를 시작하지 않는다`() = runTest {
+        val calls = mutableListOf<String>()
+        val scope = backgroundScope
+        var downloadJob: kotlinx.coroutines.Job? = null
+        val manager = BeatModelManager(
+            tmp.newFolder(),
+            tmp.newFolder(),
+            scope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, url, _, _ ->
+                calls += url
+                partial.writeText("logmel-bytes")
+                downloadJob?.cancel()
+            },
+        )
+        runCurrent()
+
+        downloadJob = launch { manager.download(BeatModel.FINAL) }
+        runCurrent()
+        downloadJob.join()
+
+        assertEquals(listOf(BeatModelManager.LOGMEL_URL), calls)
+        assertEquals(ModelState.NotDownloaded, manager.states.value[BeatModel.FINAL])
+    }
+
+    @Test
+    fun `다른 모델 마커 확인이 실패해도 방금 받은 모델의 Ready 상태는 유지된다`() = runTest {
+        val files = tmp.newFolder()
+        // FINAL 모델은 이미 디스크에 있고, sha256 마커 위치가 디렉터리라 readText가 실패하도록 만든다.
+        val finalFile = File(files, "rhythm_models/${BeatModel.FINAL.id}/${BeatModel.FINAL.fileName}").apply {
+            parentFile!!.mkdirs()
+            writeText("existing-final")
+        }
+        File(finalFile.parentFile, ModelManager.SHA_MARKER).mkdirs()
+
+        val manager = BeatModelManager(
+            files,
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ -> partial.writeText("payload") },
+        )
+        runCurrent()
+
+        manager.download(BeatModel.SMALL)
+        assertEquals(ModelState.Ready, manager.states.value[BeatModel.SMALL])
+        assertTrue(manager.isDownloaded(BeatModel.SMALL))
     }
 }

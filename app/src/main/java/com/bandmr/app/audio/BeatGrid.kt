@@ -18,9 +18,10 @@ internal class BeatGrid private constructor(
 
     fun countIn(target: Long, beats: Int): CountIn {
         val ticks = detected
-        val next = ticks?.getOrNull(ticks.lowerBound(target))
+        val nextIndex = ticks?.lowerBound(target) ?: 0
+        val next = ticks?.getOrNull(nextIndex)
         val periodNearTarget = if (ticks != null && next != null) {
-            val i = ticks.lowerBound(next).coerceAtMost(ticks.lastIndex - 1)
+            val i = nextIndex.coerceAtMost(ticks.lastIndex - 1)
             ticks[i + 1] - ticks[i]
         } else period
         // 튀는 추정값 하나가 도입부 전체를 늦추지 않도록 곡 템포 근처의 간격만 사용한다.
@@ -65,7 +66,10 @@ internal class BeatGrid private constructor(
         const val DEFAULT_BPM = 120.0
         val bpmRange = 30.0..300.0
 
-        fun manual(bpm: Double, anchorFrame: Long): BeatGrid = BeatGrid(null, anchorFrame, bpm)
+        fun manual(bpm: Double, anchorFrame: Long): BeatGrid {
+            val safeBpm = if (bpm.isFinite()) bpm.coerceIn(bpmRange) else DEFAULT_BPM
+            return BeatGrid(null, anchorFrame, safeBpm)
+        }
 
         fun fromPositions(positions: ByteArray): BeatGrid? {
             if (positions.size < Long.SIZE_BYTES * 3 || positions.size % Long.SIZE_BYTES != 0) return null

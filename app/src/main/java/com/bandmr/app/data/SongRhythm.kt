@@ -25,18 +25,37 @@ data class SongRhythm(
     val countInBeats: Int,
     val clickVolume: Int,
     val analyzedModel: String? = null,
-)
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SongRhythm) return false
+        return songId == other.songId &&
+            beatPositions.contentEquals(other.beatPositions) &&
+            manualBpm == other.manualBpm &&
+            anchorFrame == other.anchorFrame &&
+            clickEnabled == other.clickEnabled &&
+            countInBeats == other.countInBeats &&
+            clickVolume == other.clickVolume &&
+            analyzedModel == other.analyzedModel
+    }
+
+    override fun hashCode(): Int {
+        var result = songId.hashCode()
+        result = 31 * result + (beatPositions?.contentHashCode() ?: 0)
+        result = 31 * result + (manualBpm?.hashCode() ?: 0)
+        result = 31 * result + (anchorFrame?.hashCode() ?: 0)
+        result = 31 * result + clickEnabled.hashCode()
+        result = 31 * result + countInBeats
+        result = 31 * result + clickVolume
+        result = 31 * result + (analyzedModel?.hashCode() ?: 0)
+        return result
+    }
+}
 
 @Dao
 interface SongRhythmDao {
     @Query("SELECT * FROM song_rhythm WHERE songId = :songId")
     fun observe(songId: Long): Flow<SongRhythm?>
-
-    @Query("SELECT beatPositions FROM song_rhythm WHERE songId = :songId")
-    suspend fun beatPositions(songId: Long): ByteArray?
-
-    @Query("SELECT analyzedModel FROM song_rhythm WHERE songId = :songId AND beatPositions IS NOT NULL")
-    suspend fun analyzedModel(songId: Long): String?
 
     // 곡이 아직 있을 때만 만들고, 분석과 화면 조작이 겹쳐도 기존 설정을 보존한다.
     @Query("""

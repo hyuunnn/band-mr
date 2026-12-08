@@ -37,6 +37,16 @@ abstract class AudioTrackEngine(
 
     @Volatile
     internal var metronome: MetronomeSettings? = null
+        set(value) {
+            synchronized(stateLock) {
+                val previous = field
+                field = value
+                // 일시정지 중 카운트인을 새로 켜거나 박 수를 바꾸면 다음 재생에서 바로 카운트인한다.
+                if (!isPlaying && value != null && value.countInBeats > 0 && previous?.countInBeats != value.countInBeats) {
+                    countInOnPlay = true
+                }
+            }
+        }
 
     // wait/notify가 필요한 모니터 객체 — kotlin.Any에는 이 메서드가 없어 java.lang.Object를 쓴다
     protected val stateLock = Object()

@@ -72,4 +72,51 @@ class BeatGridTest {
         assertEquals(120.0, grid.bpm, 0.0001)
         assertEquals(5292L, grid.anchorFrame)
     }
+
+    @Test
+    fun `재생 헤드가 뒤로 흔들려도 QueuedBeatClock 스팬을 지우지 않는다`() {
+        val clock = QueuedBeatClock()
+        clock.record(100u, 0, 0, 500, null)
+        // HAL 지터로 playbackHead가 이전 값보다 작게 읽혀도 언더플로로 스팬을 날리지 않아야 한다.
+        assertEquals(100L, clock.at(99u)?.frame)
+        assertEquals(200L, clock.at(200u)?.frame)
+        assertNull(clock.at(500u))
+    }
+
+    @Test
+    fun `잘못된 박 위치 배열은 거부하고 수동 BPM은 안전 범위로 고정한다`() {
+        assertNull(BeatGrid.fromPositions(ByteArray(Long.SIZE_BYTES * 2)))
+        assertNull(BeatGrid.fromPositions(ByteArray(Long.SIZE_BYTES * 3 + 1)))
+        assertNull(BeatGrid.fromPositions(BeatGrid.encodePositions(longArrayOf(-1L, 22050L, 44100L))))
+        assertNull(BeatGrid.fromPositions(BeatGrid.encodePositions(longArrayOf(0L, 22050L, 22050L))))
+        // 300 BPM 초과(간격 100프레임) 거부
+        assertNull(BeatGrid.fromPositions(BeatGrid.encodePositions(longArrayOf(0L, 100L, 200L))))
+
+        assertEquals(BeatGrid.DEFAULT_BPM, BeatGrid.manual(Double.NaN, 0).bpm, 0.0001)
+        assertEquals(BeatGrid.bpmRange.start, BeatGrid.manual(0.0, 0).bpm, 0.0001)
+        assertEquals(BeatGrid.bpmRange.endInclusive, BeatGrid.manual(999.0, 0).bpm, 0.0001)
+    }
+
+    @Test
+    fun `비유한 로짓이나 곡 길이 밖 박은 findBeats에서 제외한다`() {
+        val nanLogits = FloatArray(10) { 1f }.also { it[5] = Float.NaN }
+        assertEquals(0, findBeats(nanLogits, 100000L).size)
+
+        val logits = FloatArray(10) { -1f }.also {
+            it[1] = 2f // frame 882
+            it[8] = 2f // frame 7056
+        }
+        assertArrayEquals(longArrayOf(882L), findBeats(logits, 5000L))
+    }
+
+    @Test
+    fun `분석된 박의 이상치 간격은 카운트인에서 곡 템포로 대체한다`() {
+        val period = 22_050L // 120 BPM
+        // 0..1 사이만 비정상적으로 긴 5*period 간격, 나머지는 정상 period
+        val beats = longArrayOf(0L, period * 5, period * 6, period * 7, period * 8)
+        val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(beats))!!
+        val plan = grid.countIn(0L, 4)
+        assertEquals(-4 * period, plan.firstFrame)
+        assertEquals(0L, plan.endFrame)
+    }
 }

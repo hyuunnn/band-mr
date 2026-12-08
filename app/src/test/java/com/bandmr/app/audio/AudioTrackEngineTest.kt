@@ -182,6 +182,55 @@ class AudioTrackEngineTest {
     }
 
     @Test(timeout = 5000)
+    fun `카운트인 재생 중 일시정지하면 기준 위치로 돌아가고 다음 재생에 카운트인을 다시 한다`() {
+        val leadFrames = PIPELINE_SAMPLE_RATE / 5 // 300 BPM, 한 박
+        val output = Output(capacityFrames = (leadFrames + 10_000) * 2)
+        val engine = Engine(frames = 10_000, output = output)
+        try {
+            engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 2), false, 1, 60)
+            engine.seekToFrame(2)
+            engine.play()
+            // 카운트인과 본곡 일부가 큐에 모두 들어가도 playbackHead는 아직 0(카운트인 구간)이다.
+            await { output.frames().size >= leadFrames + 4 }
+
+            engine.pause()
+            assertEquals(2L, engine.positionFrames())
+
+            val before = output.frames().size
+            engine.play()
+            await { output.frames().size >= before + leadFrames + 4 }
+            assertEquals(1, engine.metronomeVisual()?.count)
+            assertEquals(listOf(2, 3, 4, 5), output.frames().subList(before + leadFrames, before + leadFrames + 4))
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun `일시정지 상태에서 카운트인을 새로 켜면 다음 재생부터 카운트인한다`() {
+        val leadFrames = PIPELINE_SAMPLE_RATE / 5 // 300 BPM, 한 박
+        val output = Output(capacityFrames = leadFrames + 20_000)
+        val engine = Engine(frames = 10_000, output = output)
+        try {
+            engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 0), false, 0, 60)
+            engine.play()
+            await { output.frames().size >= 3 }
+            engine.pause()
+            val pausedPos = engine.positionFrames()
+
+            engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, pausedPos), false, 1, 60)
+            val before = output.frames().size
+            engine.play()
+            await { output.frames().size >= before + leadFrames + 2 }
+
+            assertEquals(1, engine.metronomeVisual()?.count)
+            assertTrue(output.frames().subList(before, before + leadFrames).any { it != 0 })
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
     fun `끝을 재생하는 동안 반복을 걸면 종료하지 않고 A부터 이어 쓴다`() {
         val output = Output(capacityFrames = 10)
         val engine = Engine(frames = 5, output = output)

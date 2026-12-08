@@ -18,7 +18,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 internal sealed interface RhythmStatus {
-    data object Analyzing : RhythmStatus
+    data class Analyzing(val model: BeatModel) : RhythmStatus
+    data class ModelUnavailable(val model: BeatModel) : RhythmStatus
     data class Failed(val message: String) : RhythmStatus
 }
 
@@ -36,13 +37,17 @@ internal class RhythmAnalysis(
         mutableStatus.update { it + (songId to RhythmStatus.Failed(message)) }
     }
 
+    fun reportUnavailable(songId: Long, model: BeatModel) {
+        mutableStatus.update { it + (songId to RhythmStatus.ModelUnavailable(model)) }
+    }
+
     suspend fun measure(song: Song, onStarted: () -> Unit) {
         val songId = song.id
         val dao = database.songRhythmDao()
-        var failure: RhythmStatus.Failed? = null
+        var failure: RhythmStatus? = null
         try {
             val model = settings.beatModel.first()
-            mutableStatus.update { it + (songId to RhythmStatus.Analyzing) }
+            mutableStatus.update { it + (songId to RhythmStatus.Analyzing(model)) }
             onStarted()
             val files = models.requireFiles(model)
             val positions = withContext(Dispatchers.IO) {
@@ -60,7 +65,7 @@ internal class RhythmAnalysis(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (missing: BeatModelUnavailable) {
-            failure = RhythmStatus.Failed(checkNotNull(missing.message))
+            failure = RhythmStatus.ModelUnavailable(missing.model)
         } catch (error: Exception) {
             failure = RhythmStatus.Failed("BPM 측정에 실패했어요. 다시 측정하거나 직접 설정할 수 있어요.")
             Log.w("RhythmAnalysis", "자동 BPM 측정 실패", error)
