@@ -3,18 +3,24 @@ package com.bandmr.app.ui.player
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -31,9 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -44,6 +48,7 @@ import com.bandmr.app.audio.MetronomeSettings
 import com.bandmr.app.audio.MetronomeVisual
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import com.bandmr.app.audio.PlayerController
+import com.bandmr.app.data.MetronomeStyle
 import com.bandmr.app.data.SongRhythmDao
 import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.rhythm.RhythmStatus
@@ -52,11 +57,11 @@ import com.bandmr.app.separation.SepBus
 import com.bandmr.app.separation.SepState
 import com.bandmr.app.separation.SepTask
 import com.bandmr.app.separation.SeparationService
+import com.bandmr.app.ui.components.MetronomeVisualCanvas
+import com.bandmr.app.ui.components.previewVisualFor
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 @Composable
 internal fun MetronomeControls(songId: Long, player: PlayerController, playing: Boolean, releaseEpoch: Int) {
@@ -64,6 +69,7 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
     val rhythm by remember(songId) { dao.observe(songId) }.collectAsState(initial = null)
     val status by Locator.rhythmAnalysis.status.collectAsState()
     val selectedBeatModel by Locator.settings.beatModel.collectAsState(initial = BeatModel.SMALL)
+    val metronomeStyle by Locator.settings.metronomeStyle.collectAsState(initial = MetronomeStyle.PENDULUM)
     val beatStates by Locator.beatModels.states.collectAsState()
     val sepState by SepBus.state.collectAsState()
     val saved = rhythm
@@ -85,6 +91,7 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
     var volume by remember(songId, saved?.clickVolume ?: 60) { mutableIntStateOf(saved?.clickVolume ?: 60) }
     var editingTempo by remember(songId) { mutableStateOf(false) }
     var editingCountIn by remember(songId) { mutableStateOf(false) }
+    var editingStyle by remember(songId) { mutableStateOf(false) }
 
     val measureNotifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -135,7 +142,13 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
             )
         }
 
-        RhythmPendulum(songId, player, playing && (enabled || count > 0))
+        RhythmVisual(
+            songId = songId,
+            player = player,
+            style = metronomeStyle,
+            animate = playing && (enabled || count > 0),
+            onClick = { editingStyle = true },
+        )
 
         Row(
             Modifier.fillMaxWidth(),
@@ -242,6 +255,16 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
             onDismiss = { editingCountIn = false },
         )
     }
+    if (editingStyle) {
+        MetronomeStyleDialog(
+            current = metronomeStyle,
+            onSelect = { style ->
+                Locator.appScope.launch { Locator.settings.setMetronomeStyle(style) }
+                editingStyle = false
+            },
+            onDismiss = { editingStyle = false },
+        )
+    }
 }
 
 @Composable
@@ -324,7 +347,56 @@ private fun TempoDialog(
 }
 
 @Composable
-private fun RhythmPendulum(songId: Long, player: PlayerController, animate: Boolean) {
+private fun MetronomeStyleDialog(
+    current: MetronomeStyle,
+    onSelect: (MetronomeStyle) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("메트로놈 스타일") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                MetronomeStyle.entries.forEach { style ->
+                    val selected = style == current
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(style) })
+                            .padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RadioButton(selected = selected, onClick = null)
+                            Column(Modifier.weight(1f)) {
+                                Text(style.label, style = MaterialTheme.typography.titleSmall)
+                                Text(style.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        MetronomeVisualCanvas(
+                            style = style,
+                            visual = previewVisualFor(style),
+                            modifier = Modifier.fillMaxWidth().height(54.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
+    )
+}
+
+@Composable
+private fun RhythmVisual(
+    songId: Long,
+    player: PlayerController,
+    style: MetronomeStyle,
+    animate: Boolean,
+    onClick: () -> Unit,
+) {
     var visual by remember(songId) { mutableStateOf<MetronomeVisual?>(null) }
     val count by remember(songId) { derivedStateOf { visual?.count } }
     LaunchedEffect(songId, animate) {
@@ -337,24 +409,14 @@ private fun RhythmPendulum(songId: Long, player: PlayerController, animate: Bool
         }
     }
     val accent = MaterialTheme.colorScheme.primary
-    val guide = MaterialTheme.colorScheme.outlineVariant
-    val glow = MaterialTheme.colorScheme.primaryContainer
-    Box(Modifier.fillMaxWidth().height(94.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.matchParentSize()) {
-            val pivot = Offset(center.x, 11.dp.toPx())
-            val arm = size.height - 30.dp.toPx()
-            val phase = (visual?.swing ?: 0f) * 0.88f
-            val bob = pivot + Offset(arm * sin(phase), arm * cos(phase))
-            for (mark in -2..2) {
-                val angle = mark * 0.44f
-                val dot = pivot + Offset(arm * sin(angle), arm * cos(angle))
-                drawCircle(guide, 3.dp.toPx(), dot)
-            }
-            drawLine(guide, pivot, bob, 3.dp.toPx(), StrokeCap.Round)
-            drawCircle(accent, 4.dp.toPx(), pivot)
-            drawCircle(glow, 13.dp.toPx(), bob)
-            drawCircle(accent, 9.dp.toPx(), bob, style = Stroke(3.dp.toPx()))
-        }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(94.dp)
+            .clickable(onClickLabel = "메트로놈 스타일 변경", onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        MetronomeVisualCanvas(style = style, visual = visual, modifier = Modifier.matchParentSize())
         count?.let {
             Text(it.toString(), Modifier.align(Alignment.BottomEnd), style = MaterialTheme.typography.headlineMedium, color = accent)
         }

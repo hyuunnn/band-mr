@@ -131,4 +131,34 @@ class BeatGridTest {
         assertEquals(-4 * period, plan.firstFrame)
         assertEquals(0L, plan.endFrame)
     }
+
+    @Test
+    fun `수동·분석·카운트인 phase는 4박 인덱스와 0에서 1 진행률을 연속 계산한다`() {
+        val period = 22_050L // 120 BPM
+        val manual = BeatGrid.manual(120.0, 0L)
+        val p0 = manual.phase(0L)
+        assertEquals(0, p0.beatInBar)
+        assertEquals(0f, p0.beatProgress, 0.001f)
+        val pHalf = manual.phase(period + period / 2)
+        assertEquals(1, pHalf.beatInBar)
+        assertEquals(0.5f, pHalf.beatProgress, 0.001f)
+        val pWrap = manual.phase(period * 4)
+        assertEquals(0, pWrap.beatInBar)
+        assertEquals(0f, pWrap.beatProgress, 0.001f)
+
+        val detected = BeatGrid.fromPositions(
+            BeatGrid.encodePositions(longArrayOf(1000L, 1000L + period, 1000L + period * 2, 1000L + period * 3, 1000L + period * 4)),
+        )!!
+        val d2 = detected.phase(1000L + period * 2 + period / 4)
+        assertEquals(2, d2.beatInBar)
+        assertEquals(0.25f, d2.beatProgress, 0.001f)
+        val dBefore = detected.phase(1000L - period / 2)
+        assertEquals(3, dBefore.beatInBar)
+        assertEquals(0.5f, dBefore.beatProgress, 0.001f)
+
+        val countIn = manual.countIn(0L, 4)
+        val c3 = countIn.phase(countIn.firstFrame + period * 2 + period / 2)
+        assertEquals(2, c3.beatInBar)
+        assertEquals(0.5f, c3.beatProgress, 0.001f)
+    }
 }

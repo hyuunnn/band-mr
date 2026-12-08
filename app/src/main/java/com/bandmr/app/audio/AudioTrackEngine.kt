@@ -326,10 +326,12 @@ abstract class AudioTrackEngine(
         val beat = beatClock.at(sink.playbackHead) ?: return@synchronized null
         val lead = beat.countIn
         if (lead != null) {
-            MetronomeVisual(lead.swing(beat.frame), lead.beatNumber(beat.frame))
-        } else {
-            if (rhythm.clickEnabled) MetronomeVisual(rhythm.grid.swing(beat.frame), null) else null
-        }
+            val phase = lead.phase(beat.frame)
+            MetronomeVisual(phase.swing, phase.beatInBar, phase.beatProgress, lead.beatNumber(beat.frame))
+        } else if (rhythm.clickEnabled) {
+            val phase = rhythm.grid.phase(beat.frame)
+            MetronomeVisual(phase.swing, phase.beatInBar, phase.beatProgress, null)
+        } else null
     }
 
     private fun loop() {

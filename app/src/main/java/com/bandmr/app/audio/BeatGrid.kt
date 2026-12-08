@@ -49,21 +49,55 @@ internal class BeatGrid private constructor(
         }
     }
 
-    fun swing(frame: Long): Float {
-        val ticks = detected ?: return swingBetween(frame, anchorFrame, period)
+    fun swing(frame: Long): Float = phase(frame).swing
+
+    fun phase(frame: Long): BeatPhase {
+        val ticks = detected
+        if (ticks == null) {
+            val rel = frame - anchorFrame
+            val beatNum = Math.floorDiv(rel, period)
+            val offset = Math.floorMod(rel, period)
+            return BeatPhase(
+                swing = swingBetween(frame, anchorFrame, period),
+                beatInBar = Math.floorMod(beatNum, BAR_BEATS.toLong()).toInt(),
+                beatProgress = (offset.toDouble() / period).toFloat().coerceIn(0f, 1f),
+            )
+        }
         val next = ticks.lowerBound(frame)
-        if (next == 0) return swingBetween(frame, ticks.first(), period)
+        if (next == 0) {
+            val rel = frame - ticks.first()
+            val beatNum = Math.floorDiv(rel, period)
+            val offset = Math.floorMod(rel, period)
+            return BeatPhase(
+                swing = swingBetween(frame, ticks.first(), period),
+                beatInBar = Math.floorMod(beatNum, BAR_BEATS.toLong()).toInt(),
+                beatProgress = (offset.toDouble() / period).toFloat().coerceIn(0f, 1f),
+            )
+        }
         if (next == ticks.size) {
-            val swing = swingBetween(frame, ticks.last(), period)
-            return if (ticks.lastIndex % 2 == 0) swing else -swing
+            val rel = frame - ticks.last()
+            val extra = Math.floorDiv(rel, period)
+            val offset = Math.floorMod(rel, period)
+            val rawSwing = swingBetween(frame, ticks.last(), period)
+            return BeatPhase(
+                swing = if (ticks.lastIndex % 2 == 0) rawSwing else -rawSwing,
+                beatInBar = Math.floorMod(ticks.lastIndex.toLong() + extra, BAR_BEATS.toLong()).toInt(),
+                beatProgress = (offset.toDouble() / period).toFloat().coerceIn(0f, 1f),
+            )
         }
         val left = next - 1
-        val swing = swingBetween(frame, ticks[left], ticks[next] - ticks[left])
-        return if (left % 2 == 0) swing else -swing
+        val span = (ticks[next] - ticks[left]).coerceAtLeast(1L)
+        val rawSwing = swingBetween(frame, ticks[left], span)
+        return BeatPhase(
+            swing = if (left % 2 == 0) rawSwing else -rawSwing,
+            beatInBar = left % BAR_BEATS,
+            beatProgress = ((frame - ticks[left]).toDouble() / span).toFloat().coerceIn(0f, 1f),
+        )
     }
 
     companion object {
         const val DEFAULT_BPM = 120.0
+        const val BAR_BEATS = 4
         val bpmRange = 30.0..300.0
 
         fun manual(bpm: Double, anchorFrame: Long): BeatGrid {
@@ -103,6 +137,12 @@ internal class BeatGrid private constructor(
     }
 }
 
+internal data class BeatPhase(
+    val swing: Float,
+    val beatInBar: Int,
+    val beatProgress: Float,
+)
+
 internal data class MetronomeSettings(
     val grid: BeatGrid,
     val clickEnabled: Boolean,
@@ -131,7 +171,18 @@ internal data class CountIn(
         }
     }
 
-    fun swing(frame: Long): Float = swingBetween(frame, firstFrame, period)
+    fun swing(frame: Long): Float = phase(frame).swing
+
+    fun phase(frame: Long): BeatPhase {
+        val rel = (frame - firstFrame).coerceAtLeast(0L)
+        val beatNum = rel / period
+        val offset = rel % period
+        return BeatPhase(
+            swing = swingBetween(frame, firstFrame, period),
+            beatInBar = (beatNum % BeatGrid.BAR_BEATS).toInt(),
+            beatProgress = (offset.toDouble() / period).toFloat().coerceIn(0f, 1f),
+        )
+    }
 
     fun beatNumber(frame: Long): Int = ((frame - firstFrame) / period + 1).toInt().coerceIn(1, beats)
 }

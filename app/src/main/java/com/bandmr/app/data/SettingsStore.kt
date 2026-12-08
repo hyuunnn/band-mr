@@ -32,6 +32,7 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     private val designKey = stringPreferencesKey("app_design")
     private val gpuAccelerationKey = booleanPreferencesKey("gpu_acceleration")
     private val beatModelKey = stringPreferencesKey("beat_model")
+    private val metronomeStyleKey = stringPreferencesKey("metronome_style")
 
     val design: Flow<AppDesign> = dataStore.data.map { AppDesign.fromId(it[designKey]) }
 
@@ -55,6 +56,11 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
         dataStore.data.map { it[gpuAccelerationKey] ?: true }
 
     internal val beatModel: Flow<BeatModel> = dataStore.data.map { BeatModel.fromId(it[beatModelKey]) }
+    val metronomeStyle: Flow<MetronomeStyle> = dataStore.data.map { MetronomeStyle.fromId(it[metronomeStyleKey]) }
+
+    suspend fun setMetronomeStyle(style: MetronomeStyle) {
+        dataStore.edit { it[metronomeStyleKey] = style.id }
+    }
 
     internal suspend fun setBeatModel(model: BeatModel) {
         beatSelectionVersion.incrementAndGet()

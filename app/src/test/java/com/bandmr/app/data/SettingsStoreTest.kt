@@ -102,6 +102,16 @@ class SettingsStoreTest {
         assertEquals(BeatModel.SMALL, settings.beatModel.first())
     }
 
+    @Test
+    fun `메트로놈 스타일은 기본 진자이고 선택한 스타일을 저장한다`() = runTest {
+        val settings = settings()
+        assertEquals(MetronomeStyle.PENDULUM, settings.metronomeStyle.first())
+        settings.setMetronomeStyle(MetronomeStyle.TIMELINE)
+        assertEquals(MetronomeStyle.TIMELINE, settings.metronomeStyle.first())
+        settings.setMetronomeStyle(MetronomeStyle.BOUNCE)
+        assertEquals(MetronomeStyle.BOUNCE, settings.metronomeStyle.first())
+    }
+
     private fun TestScope.settings() = SettingsStore(
         PreferenceDataStoreFactory.create(scope = backgroundScope) {
             File(tmp.newFolder(), "settings.preferences_pb")
