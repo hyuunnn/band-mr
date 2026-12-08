@@ -47,7 +47,6 @@ import com.bandmr.app.Locator
 import com.bandmr.app.audio.BeatGrid
 import com.bandmr.app.audio.MetronomeSettings
 import com.bandmr.app.audio.MetronomeVisual
-import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import com.bandmr.app.audio.PlayerController
 import com.bandmr.app.data.MetronomeStyle
 import com.bandmr.app.data.SongRhythm
@@ -74,7 +73,9 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
     val beatStates by Locator.beatModels.states.collectAsState()
     val sepState by SepBus.state.collectAsState()
     val saved = rhythm
-    val detected = remember(saved?.beatPositions) { saved?.beatPositions?.let(BeatGrid::fromPositions) }
+    val detected = remember(saved?.beatPositions, saved?.downbeatPositions) {
+        saved?.beatPositions?.let { BeatGrid.fromPositions(it, saved.downbeatPositions) }
+    }
     val analyzedModel = remember(saved?.analyzedModel, detected) {
         if (detected == null) null else BeatModel.findById(saved?.analyzedModel)
     }
@@ -89,8 +90,9 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
     }
     val enabled = saved?.clickEnabled ?: false
     val count = saved?.countInBeats ?: 0
-    val savedVolume = saved?.clickVolume ?: SongRhythm.DEFAULT_CLICK_VOLUME
-    var volume by remember(songId, savedVolume) { mutableIntStateOf(savedVolume) }
+    // 이 화면만 볼륨을 바꾸므로 한 번 조절한 뒤에는 화면의 값을 쓴다. 늦게 도착한 저장값이 드래그를 되돌리지 않는다.
+    var editedVolume by remember(songId) { mutableStateOf<Int?>(null) }
+    val volume = editedVolume ?: saved?.clickVolume ?: SongRhythm.DEFAULT_CLICK_VOLUME
     var editingTempo by remember(songId) { mutableStateOf(false) }
     var editingCountIn by remember(songId) { mutableStateOf(false) }
     var editingStyle by remember(songId) { mutableStateOf(false) }
@@ -166,8 +168,8 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
             Text("클릭 볼륨", style = MaterialTheme.typography.labelMedium)
             Slider(
                 value = volume.toFloat(),
-                onValueChange = { volume = it.roundToInt() },
-                onValueChangeFinished = { save { setClickVolume(songId, volume) } },
+                onValueChange = { editedVolume = it.roundToInt() },
+                onValueChangeFinished = { editedVolume?.let { value -> save { setClickVolume(songId, value) } } },
                 valueRange = 0f..100f,
                 modifier = Modifier.semantics { contentDescription = "클릭 볼륨" },
             )
@@ -239,7 +241,7 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
             detectedBpm = detected?.bpm.takeIf { manualBpm != null },
             onDismiss = { editingTempo = false },
             onSave = { bpm, align ->
-                val anchor = if (align) player.positionMs() * PIPELINE_SAMPLE_RATE / 1000 else grid.anchorFrame
+                val anchor = if (align) player.audibleFrame() else grid.anchorFrame
                 save { setManualTempo(songId, bpm, anchor) }
                 editingTempo = false
             },

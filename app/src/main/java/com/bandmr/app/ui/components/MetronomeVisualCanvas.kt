@@ -65,7 +65,7 @@ private fun DrawScope.drawPendulum(
     val scale = heightScale()
     val pivot = Offset(center.x, 11.dp.toPx() * scale)
     val arm = (size.height - 30.dp.toPx() * scale).coerceAtLeast(12.dp.toPx())
-    val swing = visual?.let { (if (it.beatInBar % 2 == 0) -1f else 1f) * cos(PI * it.beatProgress).toFloat() } ?: 0f
+    val swing = visual?.let { (if (it.oddBeat) 1f else -1f) * cos(PI * it.beatProgress).toFloat() } ?: 0f
     val phase = swing * 0.88f
     val bob = pivot + Offset(arm * sin(phase), arm * cos(phase))
     for (mark in -2..2) {
@@ -87,7 +87,7 @@ private fun DrawScope.drawTimelineBar(
     glow: Color,
 ) {
     val scale = heightScale()
-    val beats = BeatGrid.BAR_BEATS
+    val beats = visual?.barBeats ?: BeatGrid.BAR_BEATS
     val padX = 14.dp.toPx()
     val left = padX
     val right = (size.width - padX).coerceAtLeast(left + 1f)
@@ -100,15 +100,16 @@ private fun DrawScope.drawTimelineBar(
     val progress = visual?.beatProgress ?: 0f
     val impact = if (visual != null) strikeImpact(progress) else 0f
 
-    // 위쪽 4박 원형 인디케이터 (각 구간의 중앙)
-    val baseRadius = 10.dp.toPx() * scale
-    val activeRadius = (13.5f + 2.5f * impact).dp.toPx() * scale
+    // 위쪽 박마다의 원형 인디케이터 (각 구간의 중앙). 박이 많은 마디는 겹치지 않게 줄인다.
+    val dotScale = scale * (segW / 36.dp.toPx()).coerceAtMost(1f)
+    val baseRadius = 10.dp.toPx() * dotScale
+    val activeRadius = (13.5f + 2.5f * impact).dp.toPx() * dotScale
     for (i in 0 until beats) {
         val cx = left + (i + 0.5f) * segW
         val isCurrent = i == activeBeat
         if (isCurrent) {
             if (impact > 0.02f) {
-                drawCircle(glow.copy(alpha = 0.7f * impact), activeRadius + 6.dp.toPx() * scale, Offset(cx, dotsY))
+                drawCircle(glow.copy(alpha = 0.7f * impact), activeRadius + 6.dp.toPx() * dotScale, Offset(cx, dotsY))
             }
             drawCircle(accent, activeRadius, Offset(cx, dotsY))
         } else {
@@ -149,7 +150,7 @@ private fun DrawScope.drawBeatLamp(
     glow: Color,
 ) {
     val scale = heightScale()
-    val beats = BeatGrid.BAR_BEATS
+    val beats = visual?.barBeats ?: BeatGrid.BAR_BEATS
     val padX = 28.dp.toPx()
     val span = (size.width - padX * 2).coerceAtLeast(1f)
     val cy = size.height * 0.50f
@@ -189,7 +190,7 @@ private fun DrawScope.drawBounceBall(
     glow: Color,
 ) {
     val scale = heightScale()
-    val beats = BeatGrid.BAR_BEATS
+    val beats = visual?.barBeats ?: BeatGrid.BAR_BEATS
     val padX = 28.dp.toPx()
     val left = padX
     val right = (size.width - padX).coerceAtLeast(left + 1f)
@@ -294,7 +295,7 @@ private fun DrawScope.drawRhythmScroll(
         val exit = (1f + distance / BeatGrid.SCROLL_BEATS_BEHIND).coerceIn(0f, 1f)
         val opacity = enter * exit
         if (opacity <= 0f) continue
-        val firstBeat = beat?.firstInBar ?: ((currentBeat + index) % BeatGrid.BAR_BEATS == 0)
+        val firstBeat = beat?.firstInBar ?: ((currentBeat + index) % (visual?.barBeats ?: BeatGrid.BAR_BEATS) == 0)
         val note = Offset(hitX + distance * beatSpacing, center.y)
         val radius = (if (firstBeat) 8.5f else 6f) * unit
         if (firstBeat) {
@@ -324,12 +325,13 @@ private fun DrawScope.drawCircularDial(
     val beat = visual?.beatInBar ?: 0
     val progress = visual?.beatProgress ?: 0f
     val impact = if (visual == null) 0f else strikeImpact(progress)
-    val radiansPerBeat = 2.0 * PI / BeatGrid.BAR_BEATS
+    val beats = visual?.barBeats ?: BeatGrid.BAR_BEATS
+    val radiansPerBeat = 2.0 * PI / beats
     val angle = (beat + progress) * radiansPerBeat
 
     drawCircle(guide.copy(alpha = 0.22f), radius, center)
     drawCircle(guide, radius, center, style = Stroke(1.5f * unit))
-    for (i in 0 until BeatGrid.BAR_BEATS) {
+    for (i in 0 until beats) {
         val tickAngle = i * radiansPerBeat
         val marker = center + Offset(sin(tickAngle).toFloat(), -cos(tickAngle).toFloat()) * radius
         val dotRadius = (if (i == 0) 4.5f else 3f) * unit

@@ -10,10 +10,15 @@ import kotlin.math.sin
 /** 박 위치와 클릭은 재생·분석 공통 44.1 kHz 원곡 프레임 좌표를 사용한다. */
 internal class BeatGrid private constructor(
     private val detected: LongArray?,
+    /** 분석된 박마다의 마디 안 위치. 다운비트가 없으면 첫 박부터 [barBeats]박씩 센다. */
+    private val barPositions: IntArray?,
+    val barBeats: Int,
     val anchorFrame: Long,
     val bpm: Double,
 ) {
     private val period = (60 * PIPELINE_SAMPLE_RATE / bpm).roundToLong()
+
+    private fun barPosition(index: Int): Int = barPositions?.get(index) ?: index % barBeats
 
     fun countIn(target: Long, beats: Int): CountIn {
         val ticks = detected
@@ -25,8 +30,13 @@ internal class BeatGrid private constructor(
         } else period
         // 튀는 추정값 하나가 도입부 전체를 늦추지 않도록 곡 템포 근처의 간격만 사용한다.
         val step = periodNearTarget.takeIf { it in period / 2..period * 2 } ?: period
-        val gap = Math.floorMod((next ?: ticks?.last() ?: anchorFrame) - target, step)
-        return CountIn(target + gap - beats * step, target, step, beats)
+        val reference = next ?: ticks?.last() ?: anchorFrame
+        val referenceIndex = if (next != null) nextIndex else ticks?.lastIndex ?: 0
+        val gap = Math.floorMod(reference - target, step)
+        // 카운트인이 끝나고 처음 닿는 박의 마디 위치에서 거꾸로 세어, 표시가 본곡으로 그대로 이어지게 한다.
+        val landing = barPosition(referenceIndex) + (target + gap - reference) / step
+        val firstInBar = Math.floorMod(landing - beats, barBeats.toLong()).toInt()
+        return CountIn(target + gap - beats * step, target, step, beats, barBeats, firstInBar)
     }
 
     fun mixClicks(pcm: ShortArray, start: Long, frames: Int, volume: Int) {
@@ -57,7 +67,7 @@ internal class BeatGrid private constructor(
             while (index < ticks.size) {
                 val distance = (ticks[index] - frame).toFloat() / period
                 if (distance >= SCROLL_BEATS_AHEAD) break
-                add(ScrollBeat(distance, firstInBar = index % BAR_BEATS == 0))
+                add(ScrollBeat(distance, firstInBar = barPosition(index) == 0))
                 index++
             }
         }
@@ -73,16 +83,21 @@ internal class BeatGrid private constructor(
         val left = next - 1
         val span = (ticks[next] - ticks[left]).coerceAtLeast(1L)
         return BeatPhase(
-            beatInBar = left % BAR_BEATS,
+            beatInBar = barPosition(left),
             beatProgress = ((frame - ticks[left]).toDouble() / span).toFloat().coerceIn(0f, 1f),
+            barBeats = barBeats,
+            oddBeat = left % 2 != 0,
         )
     }
 
     private fun steadyPhase(frame: Long, anchor: Long, anchorIndex: Int): BeatPhase {
         val rel = frame - anchor
+        val beats = Math.floorDiv(rel, period)
         return BeatPhase(
-            beatInBar = Math.floorMod(anchorIndex + Math.floorDiv(rel, period), BAR_BEATS.toLong()).toInt(),
+            beatInBar = Math.floorMod(barPosition(anchorIndex) + beats, barBeats.toLong()).toInt(),
             beatProgress = (Math.floorMod(rel, period).toDouble() / period).toFloat().coerceIn(0f, 1f),
+            barBeats = barBeats,
+            oddBeat = Math.floorMod(anchorIndex + beats, 2L) != 0L,
         )
     }
 
@@ -92,16 +107,16 @@ internal class BeatGrid private constructor(
         const val SCROLL_BEATS_AHEAD = 3.4f
         const val SCROLL_BEATS_BEHIND = 0.45f
         val bpmRange = 30.0..300.0
+        private val barBeatRange = 2..12
 
         fun manual(bpm: Double, anchorFrame: Long): BeatGrid {
             val safeBpm = if (bpm.isFinite()) bpm.coerceIn(bpmRange) else DEFAULT_BPM
-            return BeatGrid(null, anchorFrame, safeBpm)
+            return BeatGrid(null, null, BAR_BEATS, anchorFrame, safeBpm)
         }
 
-        fun fromPositions(positions: ByteArray): BeatGrid? {
-            if (positions.size < Long.SIZE_BYTES * 3 || positions.size % Long.SIZE_BYTES != 0) return null
-            val buffer = ByteBuffer.wrap(positions).order(ByteOrder.LITTLE_ENDIAN)
-            val beats = LongArray(positions.size / Long.SIZE_BYTES) { buffer.long }
+        /** [downbeats]는 [positions]에 든 박 가운데 마디 첫 박의 위치다. 없으면 첫 박을 마디의 시작으로 본다. */
+        fun fromPositions(positions: ByteArray, downbeats: ByteArray? = null): BeatGrid? {
+            val beats = decodePositions(positions)?.takeIf { it.size >= 3 } ?: return null
             val intervals = LongArray(beats.lastIndex) { beats[it + 1] - beats[it] }
             if (beats[0] < 0 || intervals.any { it <= 0 }) return null
             intervals.sort()
@@ -121,7 +136,24 @@ internal class BeatGrid private constructor(
             val rawBpm = 60.0 * PIPELINE_SAMPLE_RATE / representative
             if (!rawBpm.isFinite() || rawBpm < bpmRange.start - 0.5 || rawBpm > bpmRange.endInclusive + 0.5) return null
             val bpm = rawBpm.roundToInt().toDouble().coerceIn(bpmRange)
-            return BeatGrid(beats, beats[0], bpm)
+            val bars = downbeats?.let(::decodePositions)?.map { beats.binarySearch(it) }?.filter { it >= 0 }
+                ?.distinct()?.sorted().orEmpty()
+            if (bars.isEmpty()) return BeatGrid(beats, null, BAR_BEATS, beats[0], bpm)
+            // 놓치거나 잘못 잡은 다운비트가 섞여도 흔들리지 않도록 가장 흔한 간격을 마디 길이로 쓴다.
+            val barBeats = bars.zipWithNext { a, b -> b - a }.filter { it in barBeatRange }
+                .groupingBy { it }.eachCount().entries.maxWithOrNull(compareBy({ it.value }, { -it.key }))?.key ?: BAR_BEATS
+            var bar = 0
+            val barPositions = IntArray(beats.size) { index ->
+                while (bar < bars.lastIndex && bars[bar + 1] <= index) bar++
+                Math.floorMod(index - bars[bar], barBeats)
+            }
+            return BeatGrid(beats, barPositions, barBeats, beats[0], bpm)
+        }
+
+        private fun decodePositions(bytes: ByteArray): LongArray? {
+            if (bytes.size % Long.SIZE_BYTES != 0) return null
+            val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            return LongArray(bytes.size / Long.SIZE_BYTES) { buffer.long }
         }
 
         fun encodePositions(beats: LongArray): ByteArray =
@@ -133,6 +165,9 @@ internal class BeatGrid private constructor(
 internal data class BeatPhase(
     val beatInBar: Int,
     val beatProgress: Float,
+    val barBeats: Int,
+    /** 곡에서 이어 센 박 번호의 홀짝. 마디 길이가 홀수여도 진자가 박마다 방향을 바꾸게 한다. */
+    val oddBeat: Boolean,
 )
 
 internal data class MetronomeSettings(
@@ -151,6 +186,8 @@ internal data class CountIn(
     val endFrame: Long,
     private val period: Long,
     private val beats: Int,
+    private val barBeats: Int,
+    private val firstInBar: Int,
 ) {
     fun render(pcm: ShortArray, start: Long, frames: Int, volume: Int) {
         pcm.fill(0, toIndex = frames * 2)
@@ -168,8 +205,10 @@ internal data class CountIn(
         val beatNum = rel / period
         val offset = rel % period
         return BeatPhase(
-            beatInBar = (beatNum % BeatGrid.BAR_BEATS).toInt(),
+            beatInBar = ((firstInBar + beatNum) % barBeats).toInt(),
             beatProgress = (offset.toDouble() / period).toFloat().coerceIn(0f, 1f),
+            barBeats = barBeats,
+            oddBeat = beatNum % 2 != 0L,
         )
     }
 

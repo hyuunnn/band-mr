@@ -172,4 +172,26 @@ class PitchShiftTest {
             assertArrayEquals("semi=$semi 분리 버퍼", legacy, separate)
         }
     }
+
+    @Test
+    fun `임펄스가 늦게 나오는 정도는 latencyFrames를 중심으로 움직인다`() {
+        for (semi in intArrayOf(-5, 3)) {
+            val latency = PitchShifter.latencyFrames(semi)
+            val centroids = (0 until 24).map { step ->
+                val sh = PitchShifter().also { it.semitones = semi }
+                repeat(step * 700) { sh.process(0f, 0f) }
+                sh.process(1f, 1f)
+                var weighted = 0.0
+                var energy = 0.0
+                for (after in 1..4 * latency) {
+                    sh.process(0f, 0f)
+                    weighted += after * sh.outL.toDouble() * sh.outL
+                    energy += sh.outL.toDouble() * sh.outL
+                }
+                weighted / energy
+            }
+            centroids.forEach { assertTrue("semi=$semi centroid=$it", it > latency * 0.5 && it < latency * 1.5) }
+            assertEquals("semi=$semi", latency.toDouble(), centroids.average(), latency * 0.1)
+        }
+    }
 }

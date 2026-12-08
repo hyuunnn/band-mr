@@ -231,6 +231,53 @@ class AudioTrackEngineTest {
     }
 
     @Test(timeout = 5000)
+    fun `들리는 위치는 출력 큐에 쌓인 만큼 쓰기 위치보다 뒤에 있다`() {
+        val output = Output(capacityFrames = 600)
+        val engine = Engine(frames = 10_000, output = output)
+        try {
+            engine.play()
+            await { output.frames().size == 600 }
+
+            assertEquals(600L, engine.positionFrames())
+            assertEquals(0L, engine.audibleFrame())
+            output.head = 250u
+            assertEquals(250L, engine.audibleFrame())
+
+            engine.pause()
+            assertEquals(engine.positionFrames(), engine.audibleFrame())
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun `키를 바꾸면 피치 시프터 지연만큼 클릭과 들리는 위치를 늦춘다`() {
+        val delay = PitchShifter.latencyFrames(2)
+        assertEquals(0, PitchShifter.latencyFrames(0))
+        for (semitones in intArrayOf(0, 2)) {
+            val output = Output(capacityFrames = 2_000)
+            val engine = Engine(frames = 10_000, output = output)
+            try {
+                engine.semitones = semitones
+                engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 0), true, 0, 100)
+                engine.play()
+                await { output.frames().size == 2_000 }
+
+                // 가짜 엔진은 프레임 번호를 샘플로 쓰므로, 차이가 곧 섞인 클릭이다.
+                val click = output.frames().mapIndexed { frame, sample -> sample - frame }
+                val shift = if (semitones == 0) 0 else delay
+                assertTrue(click.take(shift).all { it == 0 })
+                assertTrue(click.subList(shift, shift + 600).any { it != 0 })
+                assertTrue(click.drop(shift + 700).all { it == 0 })
+                output.head = 1_500u
+                assertEquals(1_500L - shift, engine.audibleFrame())
+            } finally {
+                engine.release()
+            }
+        }
+    }
+
+    @Test(timeout = 5000)
     fun `끝을 재생하는 동안 반복을 걸면 종료하지 않고 A부터 이어 쓴다`() {
         val output = Output(capacityFrames = 10)
         val engine = Engine(frames = 5, output = output)

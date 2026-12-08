@@ -1,6 +1,7 @@
 package com.bandmr.app.audio
 
 import com.bandmr.app.rhythm.findBeats
+import com.bandmr.app.rhythm.snapToBeats
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -214,5 +215,67 @@ class BeatGridTest {
         }
         assertTrue(grid.scrollBeats(7 * period)!!.isEmpty())
         assertNull(BeatGrid.manual(120.0, 0).scrollBeats(0))
+    }
+
+    @Test
+    fun `다운비트가 있으면 못갖춘마디도 마디 첫 박을 맞추고 카운트인 표시가 본곡으로 이어진다`() {
+        val period = 22_050L // 120 BPM
+        val beats = LongArray(10) { it * period }
+        val grid = BeatGrid.fromPositions(
+            BeatGrid.encodePositions(beats),
+            BeatGrid.encodePositions(longArrayOf(2 * period, 6 * period)),
+        )!!
+
+        assertEquals(listOf(2, 3, 0, 1, 2, 3, 0, 1, 2, 3), beats.map { grid.phase(it).beatInBar })
+        assertEquals(4, grid.phase(0).barBeats)
+        // 분석된 박 바깥도 같은 마디 위치에서 이어 센다.
+        assertEquals(1, grid.phase(-period).beatInBar)
+        assertEquals(0, grid.phase(10 * period).beatInBar)
+        assertEquals(listOf(false, false, true), grid.scrollBeats(0)!!.take(3).map { it.firstInBar })
+
+        val intoPickup = grid.countIn(0, 4)
+        assertEquals(2, intoPickup.phase(intoPickup.firstFrame).beatInBar)
+        assertEquals(1, intoPickup.phase(intoPickup.endFrame - 1).beatInBar)
+        val intoDownbeat = grid.countIn(2 * period, 4)
+        assertEquals(0, intoDownbeat.phase(intoDownbeat.firstFrame).beatInBar)
+        assertEquals(3, intoDownbeat.phase(intoDownbeat.endFrame - 1).beatInBar)
+    }
+
+    @Test
+    fun `마디 길이는 가장 흔한 다운비트 간격을 쓰고 놓친 다운비트는 이어 센다`() {
+        val period = 22_050L
+        val beats = LongArray(15) { it * period }
+        // 3박 마디. 10번째 박의 다운비트는 놓쳤다.
+        val downbeats = longArrayOf(1, 4, 7, 13).map { it * period }.toLongArray()
+        val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(beats), BeatGrid.encodePositions(downbeats))!!
+
+        assertEquals(3, grid.phase(0).barBeats)
+        assertEquals(
+            listOf(2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1),
+            beats.map { grid.phase(it).beatInBar },
+        )
+        // 마디 길이가 홀수여도 진자는 박마다 방향을 바꾼다.
+        assertEquals(List(15) { it % 2 != 0 }, beats.map { grid.phase(it).oddBeat })
+    }
+
+    @Test
+    fun `다운비트가 없거나 박과 맞지 않으면 첫 박부터 4박씩 센다`() {
+        val period = 22_050L
+        val positions = BeatGrid.encodePositions(LongArray(6) { it * period })
+        for (downbeats in listOf(null, ByteArray(0), ByteArray(3), BeatGrid.encodePositions(longArrayOf(123L)))) {
+            val grid = BeatGrid.fromPositions(positions, downbeats)!!
+            assertEquals(listOf(0, 1, 2, 3, 0, 1), (0 until 6).map { grid.phase(it * period).beatInBar })
+            assertEquals(4, grid.phase(0).barBeats)
+        }
+    }
+
+    @Test
+    fun `다운비트는 가장 가까운 박으로 옮기고 겹치면 하나로 합친다`() {
+        val beats = longArrayOf(0, 100, 200, 300)
+        assertArrayEquals(
+            longArrayOf(0, 100, 200, 300),
+            snapToBeats(longArrayOf(-20, 10, 150, 151, 290, 1_000), beats),
+        )
+        assertEquals(0, snapToBeats(longArrayOf(10), LongArray(0)).size)
     }
 }

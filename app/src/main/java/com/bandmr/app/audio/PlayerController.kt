@@ -519,6 +519,9 @@ class PlayerController(private val context: Context) {
     /** 현재 로드된 곡 id (곡 삭제 시 재생 중 여부 판별용) */
     fun currentSongId(): Long? = currentSong?.id
 
+    /** 지금 들리는 곡 위치(프레임). 귀로 맞춘 박을 기록할 때는 [positionMs] 대신 이 값을 쓴다. */
+    internal fun audibleFrame(): Long = active?.audibleFrame() ?: msToFrames(positionMs())
+
     fun positionMs(): Long =
         active?.let { framesToMs(it.positionFrames()) }
             // 엔진이 없으면 준비 완료 후 이어갈 위치를 그대로 보여준다(진행바가 0으로 튀지 않게)

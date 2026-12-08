@@ -49,16 +49,16 @@ internal class RhythmAnalysis(
             val model = settings.beatModel.first()
             mutableStatus.update { it + (songId to RhythmStatus.Analyzing(model)) }
             val files = models.requireFiles(model)
-            val positions = withContext(Dispatchers.IO) {
+            val beats = withContext(Dispatchers.IO) {
                 val job = currentCoroutineContext()
                 val wav = MixCache.prepare(context, songId, song.uri.toUri()) { job.ensureActive() }
                 BeatAnalyzer(files.frontend, files.detector).analyze(wav) { job.ensureActive() }
             }
-            if (positions == null) {
+            if (beats == null) {
                 failure = RhythmStatus.Failed("자동 측정이 어려워요. BPM을 직접 설정할 수 있어요.")
             } else {
                 dao.ensureSong(songId)
-                dao.saveAnalysis(songId, positions, model.id)
+                dao.saveAnalysis(songId, beats.positions, beats.downbeats, model.id)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

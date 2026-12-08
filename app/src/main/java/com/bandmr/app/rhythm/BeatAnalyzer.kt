@@ -12,15 +12,19 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+/** [downbeats]는 [positions]에 든 박 가운데 마디 첫 박이다. 둘 다 [BeatGrid.encodePositions] 형식이다. */
+internal class AnalyzedBeats(val positions: ByteArray, val downbeats: ByteArray)
+
 /** CPJKU Beat This! 30초 추론과 경계 6프레임 제거는 원본 구현과 같다. */
 internal class BeatAnalyzer(private val frontendFile: File, private val detectorFile: File) {
-    fun analyze(file: File, checkCancelled: () -> Unit): ByteArray? {
+    fun analyze(file: File, checkCancelled: () -> Unit): AnalyzedBeats? {
         return WavReader(file).use { wav ->
             require(wav.sampleRate == PIPELINE_SAMPLE_RATE && wav.channels == 2)
             if (wav.totalFrames < PIPELINE_SAMPLE_RATE) return null
             val samples = (wav.totalFrames + 1) / 2
             val frames = (samples / HOP + 1).toInt()
             val logits = FloatArray(frames)
+            val downbeatLogits = FloatArray(frames)
             val env = OrtEnvironment.getEnvironment()
             OrtSession.SessionOptions().use { options ->
                 options.setIntraOpNumThreads(2)
@@ -38,16 +42,20 @@ internal class BeatAnalyzer(private val frontendFile: File, private val detector
                             val input = FloatArray(inputFrames * MEL_BANDS)
                             val padding = (BORDER - start).coerceAtLeast(0)
                             spectrogram.copyInto(input, padding * MEL_BANDS)
-                            val result = run(env, beatModel, "mel", input, longArrayOf(1, inputFrames.toLong(), MEL_BANDS.toLong()))
-                            result.copyInto(logits, cursor, BORDER + cursor - start, BORDER + end - start)
+                            val (beat, downbeat) = run(env, beatModel, "mel", input, longArrayOf(1, inputFrames.toLong(), MEL_BANDS.toLong()))
+                            beat.copyInto(logits, cursor, BORDER + cursor - start, BORDER + end - start)
+                            downbeat.copyInto(downbeatLogits, cursor, BORDER + cursor - start, BORDER + end - start)
                             cursor = end
                         }
                     }
                 }
             }
             checkCancelled()
-            val beats = BeatGrid.encodePositions(findBeats(logits, wav.totalFrames))
-            beats.takeIf { BeatGrid.fromPositions(it) != null }
+            val beats = findBeats(logits, wav.totalFrames)
+            val positions = BeatGrid.encodePositions(beats)
+            if (BeatGrid.fromPositions(positions) == null) return null
+            val downbeats = snapToBeats(findBeats(downbeatLogits, wav.totalFrames), beats)
+            AnalyzedBeats(positions, BeatGrid.encodePositions(downbeats))
         }
     }
 
@@ -66,7 +74,7 @@ internal class BeatAnalyzer(private val frontendFile: File, private val detector
         val from = maxOf(0, first - 2)
         val to = minOf(samples, (last + 2L) * HOP + 1)
         val mono = readMonoHalfRate(wav, from.toLong() * HOP, to)
-        val mel = run(env, session, "audio", mono, longArrayOf(1, mono.size.toLong()))
+        val mel = run(env, session, "audio", mono, longArrayOf(1, mono.size.toLong())).first()
         return mel.copyOfRange((first - from) * MEL_BANDS, (last - from + 1) * MEL_BANDS)
     }
 
@@ -76,10 +84,12 @@ internal class BeatAnalyzer(private val frontendFile: File, private val detector
         name: String,
         values: FloatArray,
         shape: LongArray,
-    ): FloatArray = OnnxTensor.createTensor(env, FloatBuffer.wrap(values), shape).use { tensor ->
+    ): List<FloatArray> = OnnxTensor.createTensor(env, FloatBuffer.wrap(values), shape).use { tensor ->
         session.run(mapOf(name to tensor)).use { result ->
-            val buffer = (result.get(0) as OnnxTensor).floatBuffer
-            FloatArray(buffer.remaining()).also { buffer.get(it) }
+            result.map { (_, value) ->
+                val buffer = (value as OnnxTensor).floatBuffer
+                FloatArray(buffer.remaining()).also { buffer.get(it) }
+            }
         }
     }
 
@@ -135,4 +145,18 @@ internal fun findBeats(logits: FloatArray, totalFrames: Long): LongArray {
         if (frame < totalFrames) peaks.add(frame)
     }
     return peaks.toLongArray()
+}
+
+/** 다운비트를 가장 가까운 박으로 옮기고, 같은 박에 겹친 것은 하나로 합친다(원본 후처리와 같다). */
+internal fun snapToBeats(downbeats: LongArray, beats: LongArray): LongArray {
+    if (beats.isEmpty()) return LongArray(0)
+    return downbeats.map { downbeat ->
+        val next = beats.binarySearch(downbeat).let { if (it >= 0) it else -it - 1 }
+        when {
+            next == 0 -> beats.first()
+            next == beats.size -> beats.last()
+            downbeat - beats[next - 1] <= beats[next] - downbeat -> beats[next - 1]
+            else -> beats[next]
+        }
+    }.distinct().toLongArray()
 }

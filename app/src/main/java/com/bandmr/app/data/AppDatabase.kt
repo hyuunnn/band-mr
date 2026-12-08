@@ -58,7 +58,7 @@ interface SongDao {
     suspend fun clearAllSeparation()
 }
 
-@Database(entities = [Song::class, SongRhythm::class], version = 6, exportSchema = false)
+@Database(entities = [Song::class, SongRhythm::class], version = 7, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
     abstract fun songRhythmDao(): SongRhythmDao
@@ -93,9 +93,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val migration6To7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE song_rhythm ADD COLUMN downbeatPositions BLOB")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "bandmr.db")
-                .addMigrations(migration4To5, migration5To6)
+                .addMigrations(migration4To5, migration5To6, migration6To7)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
     }

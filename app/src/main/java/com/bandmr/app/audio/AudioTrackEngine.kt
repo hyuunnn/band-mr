@@ -137,6 +137,12 @@ abstract class AudioTrackEngine(
 
     fun positionFrames(): Long = framePos
 
+    /** 지금 들리는 곡 위치. 재생 중에는 [framePos]가 출력 큐에 쌓인 만큼 앞서 있고, 카운트인 중에는 시작할 위치다. */
+    internal fun audibleFrame(): Long = synchronized(stateLock) {
+        val heard = output?.let { beatClock.at(it.playbackHead) } ?: return@synchronized framePos
+        (heard.countIn?.endFrame ?: heard.frame).coerceAtLeast(0)
+    }
+
     fun play(withCountIn: Boolean = true) {
         synchronized(stateLock) {
             if (released || totalFrames == 0L || isPlaying) return
@@ -326,14 +332,15 @@ abstract class AudioTrackEngine(
         val beat = beatClock.at(sink.playbackHead) ?: return@synchronized null
         val lead = beat.countIn
         if (lead != null) {
-            val phase = lead.phase(beat.frame)
-            MetronomeVisual(phase.beatInBar, phase.beatProgress, lead.beatNumber(beat.frame))
+            lead.phase(beat.frame).visual(lead.beatNumber(beat.frame))
         } else if (rhythm.clickEnabled) {
-            val phase = rhythm.grid.phase(beat.frame)
             val scrollBeats = if (includeScrollBeats) rhythm.grid.scrollBeats(beat.frame) else null
-            MetronomeVisual(phase.beatInBar, phase.beatProgress, null, scrollBeats)
+            rhythm.grid.phase(beat.frame).visual(null, scrollBeats)
         } else null
     }
+
+    private fun BeatPhase.visual(count: Int?, scrollBeats: List<ScrollBeat>? = null) =
+        MetronomeVisual(beatInBar, beatProgress, count, scrollBeats, barBeats, oddBeat)
 
     private fun loop() {
         val sink = try {
@@ -369,10 +376,12 @@ abstract class AudioTrackEngine(
                     leadFrame = countInFrame
                 }
                 val rhythm = metronome
+                // 피치 시프터를 지난 소리는 그만큼 늦게 나오므로, 클릭과 박 표시도 같은 만큼 늦춘다.
+                val heardDelay = PitchShifter.latencyFrames(semitones)
                 if (lead != null) {
                     val frames = minOf(lead.endFrame - leadFrame, CHUNK.toLong()).toInt()
-                    lead.render(outShort, leadFrame, frames, rhythm?.volume ?: 0)
-                    if (!writeChunk(epoch, sink, frames, leadFrame, lead)) {
+                    lead.render(outShort, leadFrame - heardDelay, frames, rhythm?.volume ?: 0)
+                    if (!writeChunk(epoch, sink, frames, leadFrame - heardDelay, lead)) {
                         closedAfterError = true
                         break
                     }
@@ -404,9 +413,9 @@ abstract class AudioTrackEngine(
                     continue
                 }
                 if (rhythm?.clickEnabled == true && rhythm.volume > 0) {
-                    rhythm.grid.mixClicks(outShort, pos, produced, rhythm.volume)
+                    rhythm.grid.mixClicks(outShort, pos - heardDelay, produced, rhythm.volume)
                 }
-                if (!writeChunk(epoch, sink, produced, pos)) {
+                if (!writeChunk(epoch, sink, produced, pos - heardDelay)) {
                     closedAfterError = true
                     break
                 }
@@ -422,7 +431,7 @@ abstract class AudioTrackEngine(
     }
 
     /** 짧은 쓰기는 남은 샘플부터 계속한다. 실패하면 락 안에서 트랙을 닫고 false를 반환한다. */
-    private fun writeChunk(epoch: Long, sink: PlaybackOutput, frames: Int, position: Long, lead: CountIn? = null): Boolean =
+    private fun writeChunk(epoch: Long, sink: PlaybackOutput, frames: Int, heardPosition: Long, lead: CountIn? = null): Boolean =
         synchronized(stateLock) {
             val samples = frames * 2
             var offset = 0
@@ -440,7 +449,7 @@ abstract class AudioTrackEngine(
                     continue
                 }
                 val writtenFrames = written / 2
-                beatClock.record(sink.playbackHead, submittedFrames, position + offset / 2, writtenFrames, lead)
+                beatClock.record(sink.playbackHead, submittedFrames, heardPosition + offset / 2, writtenFrames, lead)
                 submittedFrames += writtenFrames
                 if (lead == null) {
                     framePos += writtenFrames

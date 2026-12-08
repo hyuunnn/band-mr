@@ -25,6 +25,7 @@ data class SongRhythm(
     val countInBeats: Int,
     val clickVolume: Int,
     val analyzedModel: String? = null,
+    val downbeatPositions: ByteArray? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -36,7 +37,8 @@ data class SongRhythm(
             clickEnabled == other.clickEnabled &&
             countInBeats == other.countInBeats &&
             clickVolume == other.clickVolume &&
-            analyzedModel == other.analyzedModel
+            analyzedModel == other.analyzedModel &&
+            downbeatPositions.contentEquals(other.downbeatPositions)
     }
 
     override fun hashCode(): Int {
@@ -48,6 +50,7 @@ data class SongRhythm(
         result = 31 * result + countInBeats
         result = 31 * result + clickVolume
         result = 31 * result + (analyzedModel?.hashCode() ?: 0)
+        result = 31 * result + (downbeatPositions?.contentHashCode() ?: 0)
         return result
     }
 
@@ -69,10 +72,10 @@ interface SongRhythmDao {
     suspend fun ensureSong(songId: Long)
 
     @Query(
-        "UPDATE song_rhythm SET beatPositions = :positions, analyzedModel = :modelId, " +
-            "manualBpm = NULL, anchorFrame = NULL WHERE songId = :songId",
+        "UPDATE song_rhythm SET beatPositions = :positions, downbeatPositions = :downbeats, " +
+            "analyzedModel = :modelId, manualBpm = NULL, anchorFrame = NULL WHERE songId = :songId",
     )
-    suspend fun saveAnalysis(songId: Long, positions: ByteArray, modelId: String)
+    suspend fun saveAnalysis(songId: Long, positions: ByteArray, downbeats: ByteArray, modelId: String)
 
     @Query("UPDATE song_rhythm SET manualBpm = :bpm, anchorFrame = :anchor WHERE songId = :songId")
     suspend fun setManualTempo(songId: Long, bpm: Double?, anchor: Long?)
