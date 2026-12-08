@@ -152,6 +152,7 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
             songId = songId,
             player = player,
             style = metronomeStyle,
+            barBeats = grid.barBeats,
             animate = playing && (enabled || count > 0),
             onClick = { editingStyle = true },
         )
@@ -410,6 +411,7 @@ private fun RhythmVisual(
     songId: Long,
     player: PlayerController,
     style: MetronomeStyle,
+    barBeats: Int,
     animate: Boolean,
     onClick: () -> Unit,
 ) {
@@ -437,7 +439,7 @@ private fun RhythmVisual(
             },
         contentAlignment = Alignment.Center,
     ) {
-        MetronomeVisualCanvas(style = style, visual = { visual }, modifier = Modifier.matchParentSize())
+        MetronomeVisualCanvas(style = style, visual = { visual }, modifier = Modifier.matchParentSize(), barBeats = barBeats)
         count?.let {
             Text(it.toString(), Modifier.align(Alignment.BottomEnd), style = MaterialTheme.typography.headlineMedium, color = accent)
         }

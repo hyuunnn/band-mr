@@ -278,6 +278,34 @@ class AudioTrackEngineTest {
     }
 
     @Test(timeout = 5000)
+    fun `박 바로 뒤에서 시작해도 카운트인 클릭 수가 줄지 않는다`() {
+        val period = PIPELINE_SAMPLE_RATE / 5 // 300 BPM
+        for (semitones in intArrayOf(0, 2)) {
+            val output = Output(capacityFrames = 3 * period)
+            val engine = Engine(frames = 100_000, output = output)
+            try {
+                engine.semitones = semitones
+                // 클릭은 끄고 카운트인만 쓴다. 기준 박에서 300프레임 지난 곳에서 시작한다.
+                engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 20_000), false, 2, 100)
+                engine.seekToFrame(20_300)
+                engine.play()
+                await { output.frames().size == 3 * period }
+
+                val frames = output.frames()
+                val songStart = frames.indexOfFirst { it == 20_300 }
+                val lead = frames.take(songStart)
+                // 카운트인은 무음 위의 클릭뿐이다. 클릭 사이의 긴 무음으로 클릭 수를 센다.
+                val clicks = lead.indices.count { i -> lead[i] != 0 && (i == 0 || lead.subList(maxOf(0, i - 2_000), i).all { it == 0 }) }
+                assertEquals("semitones=$semitones", 2, clicks)
+                // 마지막 클릭이 곡 시작에 잘리지 않는다.
+                assertTrue("semitones=$semitones", lead.takeLast(50).all { it == 0 })
+            } finally {
+                engine.release()
+            }
+        }
+    }
+
+    @Test(timeout = 5000)
     fun `끝을 재생하는 동안 반복을 걸면 종료하지 않고 A부터 이어 쓴다`() {
         val output = Output(capacityFrames = 10)
         val engine = Engine(frames = 5, output = output)

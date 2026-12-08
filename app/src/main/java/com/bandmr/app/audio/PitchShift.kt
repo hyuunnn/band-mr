@@ -127,7 +127,9 @@ class PitchShifter {
     companion object {
         private const val WINDOW = 1800 // 약 41ms @44.1k
 
-        /** 출력이 입력보다 늦는 평균 프레임 수. 두 읽기 탭의 지연은 창의 절반을 중심으로 움직이고, 0반음은 지연이 없다. */
-        fun latencyFrames(semitones: Int): Int = if (semitones == 0) 0 else WINDOW / 2
+        /** 0반음이 아닐 때 출력이 입력보다 늦는 평균 프레임 수. 두 읽기 탭의 지연은 창의 절반을 중심으로 움직인다. */
+        const val LATENCY_FRAMES = WINDOW / 2
+
+        fun latencyFrames(semitones: Int): Int = if (semitones == 0) 0 else LATENCY_FRAMES
     }
 }

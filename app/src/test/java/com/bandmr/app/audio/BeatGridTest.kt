@@ -150,6 +150,32 @@ class BeatGridTest {
     }
 
     @Test
+    fun `박 바로 뒤에서 시작하는 카운트인은 그 박에 들어온 것으로 보고 한 박 앞에서 센다`() {
+        val period = 22_050L // 120 BPM
+        val anchor = 100_000L
+        val grid = BeatGrid.manual(120.0, anchor)
+
+        // 박에서 300프레임 뒤: 지난 박까지 세면 마지막 클릭이 곡 시작에 잘린다.
+        val snapped = grid.countIn(anchor + 300, 4)
+        assertEquals(anchor - 4 * period, snapped.firstFrame)
+        assertEquals(anchor + 300, snapped.endFrame)
+        val frames = (snapped.endFrame - snapped.firstFrame).toInt()
+        val pcm = ShortArray(frames * 2)
+        snapped.render(pcm, snapped.firstFrame, frames, 100)
+        val onsets = (0 until frames).filter { i ->
+            pcm[i * 2] != 0.toShort() && (maxOf(0, i - 2_000) until i).all { pcm[it * 2] == 0.toShort() }
+        }
+        assertEquals(4, onsets.size)
+        // 곡이 들어오는 박(anchor)에는 카운트인 클릭을 치지 않는다.
+        assertTrue(((3 * period + 2_000).toInt() until frames).all { pcm[it * 2] == 0.toShort() })
+        assertEquals(4, snapped.beatNumber(snapped.endFrame - 1))
+        assertEquals(0, snapped.phase(snapped.endFrame - 1).beatInBar)
+
+        // 박에서 충분히 지난 곳은 지난 박까지 센다.
+        assertEquals(anchor - 3 * period, grid.countIn(anchor + 2_000, 4).firstFrame)
+    }
+
+    @Test
     fun `수동·분석·카운트인 phase는 4박 인덱스와 0에서 1 진행률을 연속 계산한다`() {
         val period = 22_050L // 120 BPM
         val manual = BeatGrid.manual(120.0, 0L)
@@ -227,7 +253,7 @@ class BeatGridTest {
         )!!
 
         assertEquals(listOf(2, 3, 0, 1, 2, 3, 0, 1, 2, 3), beats.map { grid.phase(it).beatInBar })
-        assertEquals(4, grid.phase(0).barBeats)
+        assertEquals(4, grid.barBeats)
         // 분석된 박 바깥도 같은 마디 위치에서 이어 센다.
         assertEquals(1, grid.phase(-period).beatInBar)
         assertEquals(0, grid.phase(10 * period).beatInBar)
@@ -249,7 +275,7 @@ class BeatGridTest {
         val downbeats = longArrayOf(1, 4, 7, 13).map { it * period }.toLongArray()
         val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(beats), BeatGrid.encodePositions(downbeats))!!
 
-        assertEquals(3, grid.phase(0).barBeats)
+        assertEquals(3, grid.barBeats)
         assertEquals(
             listOf(2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1),
             beats.map { grid.phase(it).beatInBar },
@@ -265,7 +291,7 @@ class BeatGridTest {
         for (downbeats in listOf(null, ByteArray(0), ByteArray(3), BeatGrid.encodePositions(longArrayOf(123L)))) {
             val grid = BeatGrid.fromPositions(positions, downbeats)!!
             assertEquals(listOf(0, 1, 2, 3, 0, 1), (0 until 6).map { grid.phase(it * period).beatInBar })
-            assertEquals(4, grid.phase(0).barBeats)
+            assertEquals(4, grid.barBeats)
         }
     }
 

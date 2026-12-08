@@ -32,7 +32,10 @@ internal class BeatGrid private constructor(
         val step = periodNearTarget.takeIf { it in period / 2..period * 2 } ?: period
         val reference = next ?: ticks?.last() ?: anchorFrame
         val referenceIndex = if (next != null) nextIndex else ticks?.lastIndex ?: 0
-        val gap = Math.floorMod(reference - target, step)
+        var gap = Math.floorMod(reference - target, step)
+        // 박 바로 뒤에서 시작하면 그 박에 맞춰 들어온 것으로 보고 한 박 앞에서 센다. 그 박까지 세면
+        // 마지막 클릭이 곡 시작에 걸려 잘리고, 키를 바꿔 클릭을 늦춘 때에는 통째로 빠진다.
+        if (step - gap <= countInSnapFrames) gap -= step
         // 카운트인이 끝나고 처음 닿는 박의 마디 위치에서 거꾸로 세어, 표시가 본곡으로 그대로 이어지게 한다.
         val landing = barPosition(referenceIndex) + (target + gap - reference) / step
         val firstInBar = Math.floorMod(landing - beats, barBeats.toLong()).toInt()
@@ -85,7 +88,6 @@ internal class BeatGrid private constructor(
         return BeatPhase(
             beatInBar = barPosition(left),
             beatProgress = ((frame - ticks[left]).toDouble() / span).toFloat().coerceIn(0f, 1f),
-            barBeats = barBeats,
             oddBeat = left % 2 != 0,
         )
     }
@@ -96,7 +98,6 @@ internal class BeatGrid private constructor(
         return BeatPhase(
             beatInBar = Math.floorMod(barPosition(anchorIndex) + beats, barBeats.toLong()).toInt(),
             beatProgress = (Math.floorMod(rel, period).toDouble() / period).toFloat().coerceIn(0f, 1f),
-            barBeats = barBeats,
             oddBeat = Math.floorMod(anchorIndex + beats, 2L) != 0L,
         )
     }
@@ -108,6 +109,7 @@ internal class BeatGrid private constructor(
         const val SCROLL_BEATS_BEHIND = 0.45f
         val bpmRange = 30.0..300.0
         private val barBeatRange = 2..12
+        private val countInSnapFrames = PitchShifter.LATENCY_FRAMES + clickSamples.size
 
         fun manual(bpm: Double, anchorFrame: Long): BeatGrid {
             val safeBpm = if (bpm.isFinite()) bpm.coerceIn(bpmRange) else DEFAULT_BPM
@@ -165,7 +167,6 @@ internal class BeatGrid private constructor(
 internal data class BeatPhase(
     val beatInBar: Int,
     val beatProgress: Float,
-    val barBeats: Int,
     /** 곡에서 이어 센 박 번호의 홀짝. 마디 길이가 홀수여도 진자가 박마다 방향을 바꾸게 한다. */
     val oddBeat: Boolean,
 )
@@ -194,7 +195,8 @@ internal data class CountIn(
         val end = start + frames
         var tick = start - clickSamples.size + 1
         tick = (tick + Math.floorMod(firstFrame - tick, period)).coerceAtLeast(firstFrame)
-        while (tick < end) {
+        val last = firstFrame + (beats - 1) * period
+        while (tick < end && tick <= last) {
             mixClick(pcm, start, end, tick, volume)
             tick += period
         }
@@ -207,7 +209,6 @@ internal data class CountIn(
         return BeatPhase(
             beatInBar = ((firstInBar + beatNum) % barBeats).toInt(),
             beatProgress = (offset.toDouble() / period).toFloat().coerceIn(0f, 1f),
-            barBeats = barBeats,
             oddBeat = beatNum % 2 != 0L,
         )
     }

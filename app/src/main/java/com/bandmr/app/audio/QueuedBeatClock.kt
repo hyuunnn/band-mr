@@ -1,14 +1,13 @@
 package com.bandmr.app.audio
 
 internal data class MetronomeVisual(
-    /** 마디 안의 현재 박 인덱스(0 until [barBeats]). */
+    /** 마디 안의 현재 박 인덱스(0 until [BeatGrid.barBeats]). */
     val beatInBar: Int,
     /** 현재 박 타격(0f)에서 다음 박 직전(1f)까지의 진행률. */
     val beatProgress: Float,
     val count: Int?,
     /** 분석된 스크롤 노트. 수동 BPM과 카운트인은 고른 간격으로 그린다. */
     val scrollBeats: List<ScrollBeat>? = null,
-    val barBeats: Int = BeatGrid.BAR_BEATS,
     val oddBeat: Boolean = beatInBar % 2 != 0,
 )
 

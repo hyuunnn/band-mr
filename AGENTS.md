@@ -87,11 +87,12 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 클릭은 `renderChunk` 뒤 출력 PCM에 섞는다. 결과는 청크 경계와 무관해야 하며, 내보내기에는 넣지 않는다.
 - 키가 0반음이 아니면 소리가 `PitchShifter.latencyFrames`만큼 늦게 나온다. 클릭·카운트인·`QueuedBeatClock`에 넘기는 위치를 같은 만큼 늦춰 들리는 박에 맞춘다. `framePos`와 카운트인 길이는 바꾸지 않는다.
 - 카운트인은 새 엔진의 첫 재생, 일시정지 중 시크·박 수 변경 뒤의 재생, 카운트인 도중 일시정지한 뒤의 재생에서 한다. 일반 일시정지→재개와 재생 중 엔진 교체(`play(withCountIn = false)`)에는 하지 않는다.
+- 박 바로 뒤(`countInSnapFrames` 안)에서 시작하는 카운트인은 그 박을 곡이 들어오는 박으로 보고 한 박 앞에서 센다. 그 박까지 세면 마지막 클릭이 곡 시작에 걸려 잘리거나 빠진다. 이 여유는 피치 지연과 클릭 길이를 합친 값보다 작게 줄이지 않는다.
 - 카운트인 동안 `framePos`는 목표 위치에 머문다. 카운트인이 들리는 중의 일시정지는 목표 위치로 되돌린다.
 - 화면 표시와 들리는 위치(`audibleFrame`)는 `QueuedBeatClock`이 `playbackHead`를 곡 프레임으로 되돌려 구한다. 큐를 버리거나 트랙을 멈추는 곳에서 함께 비운다. `framePos`는 큐에 쓴 위치라 재생 중에는 그만큼 앞서므로, 귀로 맞춘 기준 박은 `audibleFrame`으로 기록한다.
 - 분석된 박 바깥(첫 박 앞·마지막 박 뒤)의 위상과 카운트인은 같은 분석 박에서 대표 BPM 간격으로 이어 센다.
 - 마디 첫 박은 모델의 `downbeat_logits`로 정한다. 다운비트는 가장 가까운 박으로 옮겨 저장하고, 마디 길이는 가장 흔한 다운비트 간격으로 두며, 다운비트마다 마디 위치를 다시 맞춘다. 다운비트가 없는 분석(v6 이전 저장분)과 수동 BPM은 첫 박부터 4박씩 센다.
-- 시각화는 마디 박 수를 `MetronomeVisual.barBeats`에서 읽는다. 4박을 가정해 그리지 않는다. 진자 방향은 마디 위치가 아니라 `oddBeat`로 정한다(홀수 박 마디에서 튀지 않게).
+- 시각화는 마디 박 수를 `BeatGrid.barBeats`로 받아 그린다. 4박을 가정하지 않으며, 멈춰 있을 때도 같은 칸 수를 그린다. 진자 방향은 마디 위치가 아니라 `oddBeat`로 정한다(홀수 박 마디에서 튀지 않게).
 - 메트로놈 설정은 `PlayerController.lastMetronome`에 두고 새 엔진마다 `configureMetronome`으로 적용한다. `release()`에서 지우지 않는다.
 - BPM 측정은 `SeparationService.measureTempo`에서 분리와 같은 Job 슬롯으로 직렬화한다(`SepTask.TEMPO`). 분리 경로(`run`)에 측정 분기를 넣지 않고, 실패는 `SepState.Error`가 아닌 `RhythmAnalysis.status`로 알린다. 측정이 끝나면 직전 분리의 `SepState.Error`를 되돌려 놓는다.
 - 측정 성공은 수동 BPM을 지운다. 실패·취소는 이전 분석 결과와 수동 BPM을 보존한다.

@@ -340,7 +340,7 @@ abstract class AudioTrackEngine(
     }
 
     private fun BeatPhase.visual(count: Int?, scrollBeats: List<ScrollBeat>? = null) =
-        MetronomeVisual(beatInBar, beatProgress, count, scrollBeats, barBeats, oddBeat)
+        MetronomeVisual(beatInBar, beatProgress, count, scrollBeats, oddBeat)
 
     private fun loop() {
         val sink = try {

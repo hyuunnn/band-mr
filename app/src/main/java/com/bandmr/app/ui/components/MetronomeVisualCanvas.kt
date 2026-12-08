@@ -25,12 +25,14 @@ import kotlin.math.sin
 /**
  * [MetronomeStyle]에 따라 메트로놈 비주얼을 그린다. [visual]이 null을 주면 정지 상태를 표시한다.
  * [visual]은 그리기 단계에서 읽어, 프레임마다 바뀌어도 다시 그리기만 한다.
+ * [barBeats]는 한 마디의 박 수다. 멈춰 있을 때도 같은 칸 수를 그린다.
  */
 @Composable
 internal fun MetronomeVisualCanvas(
     style: MetronomeStyle,
     visual: () -> MetronomeVisual?,
     modifier: Modifier = Modifier,
+    barBeats: Int = BeatGrid.BAR_BEATS,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val guide = MaterialTheme.colorScheme.outlineVariant
@@ -40,11 +42,11 @@ internal fun MetronomeVisualCanvas(
         val current = visual()
         when (style) {
             MetronomeStyle.PENDULUM -> drawPendulum(current, accent, guide, glow)
-            MetronomeStyle.TIMELINE -> drawTimelineBar(current, accent, guide, muted, glow)
-            MetronomeStyle.LAMP -> drawBeatLamp(current, accent, guide, muted, glow)
-            MetronomeStyle.BOUNCE -> drawBounceBall(current, accent, guide, muted, glow)
-            MetronomeStyle.RHYTHM_SCROLL -> drawRhythmScroll(current, accent, guide, muted, glow)
-            MetronomeStyle.CIRCULAR_DIAL -> drawCircularDial(current, accent, guide, muted, glow)
+            MetronomeStyle.TIMELINE -> drawTimelineBar(current, barBeats, accent, guide, muted, glow)
+            MetronomeStyle.LAMP -> drawBeatLamp(current, barBeats, accent, guide, muted, glow)
+            MetronomeStyle.BOUNCE -> drawBounceBall(current, barBeats, accent, guide, muted, glow)
+            MetronomeStyle.RHYTHM_SCROLL -> drawRhythmScroll(current, barBeats, accent, guide, muted, glow)
+            MetronomeStyle.CIRCULAR_DIAL -> drawCircularDial(current, barBeats, accent, guide, muted, glow)
         }
     }
 }
@@ -81,13 +83,13 @@ private fun DrawScope.drawPendulum(
 
 private fun DrawScope.drawTimelineBar(
     visual: MetronomeVisual?,
+    beats: Int,
     accent: Color,
     guide: Color,
     muted: Color,
     glow: Color,
 ) {
     val scale = heightScale()
-    val beats = visual?.barBeats ?: BeatGrid.BAR_BEATS
     val padX = 14.dp.toPx()
     val left = padX
     val right = (size.width - padX).coerceAtLeast(left + 1f)
@@ -144,13 +146,13 @@ private fun DrawScope.drawTimelineBar(
 
 private fun DrawScope.drawBeatLamp(
     visual: MetronomeVisual?,
+    beats: Int,
     accent: Color,
     guide: Color,
     muted: Color,
     glow: Color,
 ) {
     val scale = heightScale()
-    val beats = visual?.barBeats ?: BeatGrid.BAR_BEATS
     val padX = 28.dp.toPx()
     val span = (size.width - padX * 2).coerceAtLeast(1f)
     val cy = size.height * 0.50f
@@ -184,13 +186,13 @@ private fun DrawScope.drawBeatLamp(
 
 private fun DrawScope.drawBounceBall(
     visual: MetronomeVisual?,
+    beats: Int,
     accent: Color,
     guide: Color,
     muted: Color,
     glow: Color,
 ) {
     val scale = heightScale()
-    val beats = visual?.barBeats ?: BeatGrid.BAR_BEATS
     val padX = 28.dp.toPx()
     val left = padX
     val right = (size.width - padX).coerceAtLeast(left + 1f)
@@ -250,6 +252,7 @@ private fun DrawScope.drawBounceBall(
 
 private fun DrawScope.drawRhythmScroll(
     visual: MetronomeVisual?,
+    beats: Int,
     accent: Color,
     guide: Color,
     muted: Color,
@@ -295,7 +298,7 @@ private fun DrawScope.drawRhythmScroll(
         val exit = (1f + distance / BeatGrid.SCROLL_BEATS_BEHIND).coerceIn(0f, 1f)
         val opacity = enter * exit
         if (opacity <= 0f) continue
-        val firstBeat = beat?.firstInBar ?: ((currentBeat + index) % (visual?.barBeats ?: BeatGrid.BAR_BEATS) == 0)
+        val firstBeat = beat?.firstInBar ?: ((currentBeat + index) % beats == 0)
         val note = Offset(hitX + distance * beatSpacing, center.y)
         val radius = (if (firstBeat) 8.5f else 6f) * unit
         if (firstBeat) {
@@ -314,6 +317,7 @@ private fun DrawScope.drawRhythmScroll(
 
 private fun DrawScope.drawCircularDial(
     visual: MetronomeVisual?,
+    beats: Int,
     accent: Color,
     guide: Color,
     muted: Color,
@@ -325,7 +329,6 @@ private fun DrawScope.drawCircularDial(
     val beat = visual?.beatInBar ?: 0
     val progress = visual?.beatProgress ?: 0f
     val impact = if (visual == null) 0f else strikeImpact(progress)
-    val beats = visual?.barBeats ?: BeatGrid.BAR_BEATS
     val radiansPerBeat = 2.0 * PI / beats
     val angle = (beat + progress) * radiansPerBeat
 
