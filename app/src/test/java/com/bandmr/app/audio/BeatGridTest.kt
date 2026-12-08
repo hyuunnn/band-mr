@@ -74,6 +74,18 @@ class BeatGridTest {
     }
 
     @Test
+    fun `50 fps 양자화로 두 프레임 간격에 걸친 곡도 정수 BPM으로 반올림한다`() {
+        // 140 BPM은 50fps에서 약 21.43프레임(21프레임과 22프레임이 섞임)
+        val frameStep = PIPELINE_SAMPLE_RATE / 50L
+        val beats = LongArray(40) { i ->
+            val frameIndex = (i * (50.0 * 60.0 / 140.0)).toLong()
+            frameIndex * frameStep
+        }
+        val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(beats))!!
+        assertEquals(140.0, grid.bpm, 0.0001)
+    }
+
+    @Test
     fun `재생 헤드가 뒤로 흔들려도 QueuedBeatClock 스팬을 지우지 않는다`() {
         val clock = QueuedBeatClock()
         clock.record(100u, 0, 0, 500, null)

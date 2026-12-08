@@ -78,8 +78,23 @@ internal class BeatGrid private constructor(
             val intervals = LongArray(beats.lastIndex) { beats[it + 1] - beats[it] }
             if (beats[0] < 0 || intervals.any { it <= 0 }) return null
             intervals.sort()
-            val bpm = 60.0 * PIPELINE_SAMPLE_RATE / intervals[intervals.size / 2]
-            return if (bpm in bpmRange) BeatGrid(beats, beats[0], bpm) else null
+            val median = intervals[intervals.size / 2]
+            // 50fps 격자 양자화 오차를 줄이기 위해 중앙값 ±10% 구간 평균으로 대표 BPM을 구하고 반올림한다.
+            val lo = median * 9 / 10
+            val hi = median * 11 / 10
+            var sum = 0.0
+            var count = 0
+            for (interval in intervals) {
+                if (interval in lo..hi) {
+                    sum += interval
+                    count++
+                }
+            }
+            val representative = if (count > 0) sum / count else median.toDouble()
+            val rawBpm = 60.0 * PIPELINE_SAMPLE_RATE / representative
+            if (!rawBpm.isFinite() || rawBpm < bpmRange.start - 0.5 || rawBpm > bpmRange.endInclusive + 0.5) return null
+            val bpm = rawBpm.roundToInt().toDouble().coerceIn(bpmRange)
+            return BeatGrid(beats, beats[0], bpm)
         }
 
         fun encodePositions(beats: LongArray): ByteArray =

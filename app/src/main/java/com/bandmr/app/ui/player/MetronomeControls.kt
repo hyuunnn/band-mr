@@ -54,7 +54,6 @@ import com.bandmr.app.separation.SepTask
 import com.bandmr.app.separation.SeparationService
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -296,7 +295,7 @@ private fun TempoDialog(
     onDismiss: () -> Unit,
 ) {
     var entry by remember { mutableStateOf(formatBpm(currentBpm)) }
-    val bpm = entry.replace(',', '.').toDoubleOrNull()?.takeIf { it in BeatGrid.bpmRange }
+    val bpm = entry.trim().toIntOrNull()?.toDouble()?.takeIf { it in BeatGrid.bpmRange }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("BPM 설정") },
@@ -309,7 +308,7 @@ private fun TempoDialog(
                     isError = entry.isNotBlank() && bpm == null,
                     supportingText = { Text("30–300 BPM") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 )
                 TextButton(onClick = { bpm?.let { onSave(it, true) } }, enabled = bpm != null) {
                     Text("현재 위치를 기준 박으로")
@@ -362,5 +361,4 @@ private fun RhythmPendulum(songId: Long, player: PlayerController, animate: Bool
     }
 }
 
-private fun formatBpm(bpm: Double): String =
-    String.format(Locale.ROOT, "%.2f", bpm).trimEnd('0').trimEnd('.')
+private fun formatBpm(bpm: Double): String = bpm.roundToInt().toString()
