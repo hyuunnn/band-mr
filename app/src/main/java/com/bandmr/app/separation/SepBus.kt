@@ -25,6 +25,9 @@ sealed interface SepState {
  * 오류는 다음 시도(Running)나 성공(Idle)까지 남는다. 화면 진입/이탈로 지우면,
  * 분리가 몇 분 걸리는 동안 사용자가 다른 화면에 있다가 돌아왔을 때 실패 이유를 못 보게 된다.
  * 곡 구분은 [SepState.Error.songId]로 하므로 다른 곡 화면에 남의 오류가 보이지는 않는다.
+ *
+ * BPM 측정([SepTask.TEMPO])도 같은 서비스에서 하나씩 돌기 때문에 진행 상태를 여기에 싣는다.
+ * 측정의 성공·실패는 분리 결과가 아니므로, 끝나면 측정 전의 분리 오류를 되돌려 놓는다.
  */
 object SepBus {
     val state = MutableStateFlow<SepState>(SepState.Idle)

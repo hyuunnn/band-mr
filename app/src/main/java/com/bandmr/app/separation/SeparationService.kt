@@ -162,6 +162,8 @@ class SeparationService : Service() {
 
     private suspend fun measureTempo(songId: Long) {
         val self = currentCoroutineContext()[Job]
+        // 측정은 분리 시도가 아니다. 끝나면 직전 분리의 오류 표시를 되돌려 놓는다.
+        val separationError = SepBus.state.value as? SepState.Error
         try {
             acquireWakeLock()
             setState(SepState.Running(songId, "BPM 측정 중…", 0f, SepTask.TEMPO), TEMPO_TITLE, indeterminate = true)
@@ -172,7 +174,7 @@ class SeparationService : Service() {
         } catch (t: Throwable) {
             Locator.rhythmAnalysis.reportFailure(songId, t.message ?: "BPM 측정 중 오류가 발생했습니다")
         } finally {
-            setState(SepState.Idle)
+            setState(separationError ?: SepState.Idle)
             releaseWakeLock()
             if (job === self) stopSelf(lastStartId)
         }
