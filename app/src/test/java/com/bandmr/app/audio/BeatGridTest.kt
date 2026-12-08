@@ -161,4 +161,21 @@ class BeatGridTest {
         assertEquals(2, c3.beatInBar)
         assertEquals(0.5f, c3.beatProgress, 0.001f)
     }
+
+    @Test
+    fun `분석된 타격 프레임에서 다음 박의 진행률이 바로 0이 된다`() {
+        val beats = longArrayOf(1_000, 22_100, 44_150, 65_800, 88_500)
+        val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(beats))!!
+
+        beats.forEachIndexed { index, tick ->
+            val before = grid.phase(tick - 1)
+            assertEquals(Math.floorMod(index - 1, BeatGrid.BAR_BEATS), before.beatInBar)
+            assertTrue(before.beatProgress > 0.99f)
+
+            val strike = grid.phase(tick)
+            assertEquals(index % BeatGrid.BAR_BEATS, strike.beatInBar)
+            assertEquals(0f, strike.beatProgress, 0f)
+            assertEquals(if (index % 2 == 0) -1f else 1f, strike.swing, 0f)
+        }
+    }
 }

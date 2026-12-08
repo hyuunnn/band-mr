@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,7 +45,6 @@ import androidx.compose.ui.unit.dp
 import com.bandmr.app.Locator
 import com.bandmr.app.R
 import com.bandmr.app.audio.MixCache
-import com.bandmr.app.data.MetronomeStyle
 import com.bandmr.app.io.CacheStorage
 import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.separation.ModelState
@@ -58,11 +56,9 @@ import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.separation.withStemMutation
 import com.bandmr.app.ui.components.DesignBackdrop
-import com.bandmr.app.ui.components.MetronomeVisualCanvas
 import com.bandmr.app.ui.components.SectionHeading
 import com.bandmr.app.ui.components.StatusBadge
 import com.bandmr.app.ui.components.StudioPanel
-import com.bandmr.app.ui.components.previewVisualFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -75,7 +71,6 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     val currentTier = Tier.fromId(currentTierId)
     val gpuAcceleration by Locator.settings.gpuAcceleration.collectAsState(initial = true)
     val currentBeatModel by Locator.settings.beatModel.collectAsState(initial = BeatModel.SMALL)
-    val currentMetronomeStyle by Locator.settings.metronomeStyle.collectAsState(initial = MetronomeStyle.PENDULUM)
     val modelStates by Locator.modelManager.states.collectAsState()
     val beatStates by Locator.beatModels.states.collectAsState()
     var busyTier by remember { mutableStateOf<String?>(null) }
@@ -186,52 +181,6 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                     },
                     onDelete = { pendingDeleteBeat = model },
                 )
-            }
-        }
-
-        SectionHeading(
-            "메트로놈 스타일",
-            "플레이어에서 박자를 표시할 모양을 고르세요. 플레이어의 메트로놈 영역을 눌러도 바꿀 수 있어요.",
-            Modifier.padding(top = 8.dp),
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.selectableGroup()) {
-            MetronomeStyle.entries.forEach { style ->
-                val selected = currentMetronomeStyle == style
-                StudioPanel(highlighted = selected) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .selectable(
-                                selected = selected,
-                                role = Role.RadioButton,
-                                onClick = { scope.launch { Locator.settings.setMetronomeStyle(style) } },
-                            ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            RadioButton(selected = selected, onClick = null)
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(style.label, style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    style.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (selected) StatusBadge("사용 중", active = true)
-                        }
-                        MetronomeVisualCanvas(
-                            style = style,
-                            visual = previewVisualFor(style),
-                            modifier = Modifier.fillMaxWidth().height(56.dp),
-                        )
-                    }
-                }
             }
         }
 

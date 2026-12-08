@@ -4,7 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -15,16 +17,19 @@ import androidx.compose.ui.unit.dp
 import com.bandmr.app.audio.BeatGrid
 import com.bandmr.app.audio.MetronomeVisual
 import com.bandmr.app.data.MetronomeStyle
+import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** 설정·선택 다이얼로그 미리보기용 대표 스냅샷. */
+/** 스타일 선택 창에 표시할 대표 스냅샷. */
 internal fun previewVisualFor(style: MetronomeStyle): MetronomeVisual = when (style) {
     MetronomeStyle.PENDULUM -> MetronomeVisual(swing = 0.55f, beatInBar = 0, beatProgress = 0.3f, count = null)
     MetronomeStyle.TIMELINE -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.88f, count = null)
     MetronomeStyle.LAMP -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.25f, count = null)
     MetronomeStyle.BOUNCE -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.48f, count = null)
+    MetronomeStyle.RHYTHM_SCROLL -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.10f, count = null)
+    MetronomeStyle.CIRCULAR_DIAL -> MetronomeVisual(swing = 0f, beatInBar = 1, beatProgress = 0.15f, count = null)
 }
 
 /** [MetronomeStyle]에 따라 메트로놈 비주얼을 그린다. [visual]이 null이면 정지 상태를 표시한다. */
@@ -44,6 +49,8 @@ internal fun MetronomeVisualCanvas(
             MetronomeStyle.TIMELINE -> drawTimelineBar(visual, accent, guide, muted, glow)
             MetronomeStyle.LAMP -> drawBeatLamp(visual, accent, guide, muted, glow)
             MetronomeStyle.BOUNCE -> drawBounceBall(visual, accent, guide, muted, glow)
+            MetronomeStyle.RHYTHM_SCROLL -> drawRhythmScroll(visual, accent, guide, muted, glow)
+            MetronomeStyle.CIRCULAR_DIAL -> drawCircularDial(visual, accent, guide, muted, glow)
         }
     }
 }
@@ -241,4 +248,97 @@ private fun DrawScope.drawBounceBall(
 
     drawCircle(glow, ballR + 4.dp.toPx() * scale, ballCenter)
     drawCircle(if (visual != null) accent else muted, ballR, ballCenter)
+}
+
+private fun DrawScope.drawRhythmScroll(
+    visual: MetronomeVisual?,
+    accent: Color,
+    guide: Color,
+    muted: Color,
+    glow: Color,
+) {
+    val unit = min(size.height / 94f, size.width / 180f)
+    if (unit <= 0f) return
+    val laneStart = 12f * unit
+    val laneEnd = size.width - laneStart
+    val hitX = size.width * 0.20f
+    val hit = Offset(hitX, center.y)
+    val laneHalfHeight = 15f * unit
+    val progress = visual?.beatProgress ?: 0f
+    val impact = if (visual == null) 0f else strikeImpact(progress)
+    val visibleBeats = 3.4f
+    val beatSpacing = (laneEnd - hitX - 8f * unit) / visibleBeats
+
+    val laneTopLeft = Offset(laneStart, center.y - laneHalfHeight)
+    val laneSize = Size(laneEnd - laneStart, laneHalfHeight * 2f)
+    val laneCorners = CornerRadius(9f * unit)
+    drawRoundRect(guide.copy(alpha = 0.22f), laneTopLeft, laneSize, laneCorners)
+    drawRoundRect(guide, laneTopLeft, laneSize, laneCorners, style = Stroke(unit))
+    drawLine(guide, Offset(laneStart, center.y), Offset(laneEnd, center.y), unit)
+
+    if (impact > 0f) {
+        drawCircle(glow.copy(alpha = impact), (13f + 11f * progress) * unit, hit)
+        drawCircle(accent.copy(alpha = impact), (10f + 11f * progress) * unit, hit, style = Stroke(2f * unit))
+    }
+
+    val color = if (visual == null) muted else accent
+    for (ahead in 0..4) {
+        // 박 경계에서 다음 노트가 같은 좌표의 현재 노트로 이어진다.
+        val distance = ahead - progress
+        val enter = ((visibleBeats - distance) / 0.5f).coerceIn(0f, 1f)
+        val exit = (1f + distance / 0.45f).coerceIn(0f, 1f)
+        val opacity = enter * exit
+        if (opacity <= 0f) continue
+        val firstBeat = ((visual?.beatInBar ?: 0) + ahead) % BeatGrid.BAR_BEATS == 0
+        val note = Offset(hitX + distance * beatSpacing, center.y)
+        val radius = (if (firstBeat) 8.5f else 6f) * unit
+        if (firstBeat) {
+            drawCircle(color.copy(alpha = color.alpha * opacity), radius, note)
+        } else {
+            drawCircle(color.copy(alpha = color.alpha * opacity * 0.22f), radius, note)
+            drawCircle(color.copy(alpha = color.alpha * opacity), radius, note, style = Stroke(1.5f * unit))
+        }
+    }
+
+    val gateHalfHeight = 24f * unit
+    val gateTop = Offset(hitX, hit.y - gateHalfHeight)
+    val gateBottom = Offset(hitX, hit.y + gateHalfHeight)
+    drawLine(accent.copy(alpha = 0.65f + 0.35f * impact), gateTop, gateBottom, (2f + 2f * impact) * unit, StrokeCap.Round)
+}
+
+private fun DrawScope.drawCircularDial(
+    visual: MetronomeVisual?,
+    accent: Color,
+    guide: Color,
+    muted: Color,
+    glow: Color,
+) {
+    val unit = size.minDimension / 94f
+    if (unit <= 0f) return
+    val radius = 33f * unit
+    val beat = visual?.beatInBar ?: 0
+    val progress = visual?.beatProgress ?: 0f
+    val impact = if (visual == null) 0f else strikeImpact(progress)
+    val radiansPerBeat = 2.0 * PI / BeatGrid.BAR_BEATS
+    val angle = (beat + progress) * radiansPerBeat
+
+    drawCircle(guide.copy(alpha = 0.22f), radius, center)
+    drawCircle(guide, radius, center, style = Stroke(1.5f * unit))
+    for (i in 0 until BeatGrid.BAR_BEATS) {
+        val tickAngle = i * radiansPerBeat
+        val marker = center + Offset(sin(tickAngle).toFloat(), -cos(tickAngle).toFloat()) * radius
+        val dotRadius = (if (i == 0) 4.5f else 3f) * unit
+        val pulse = if (i == beat) impact else 0f
+        drawCircle(if (i == 0) accent else muted, dotRadius, marker)
+        if (pulse > 0f) {
+            drawCircle(glow.copy(alpha = pulse), dotRadius + 7f * unit, marker)
+            drawCircle(accent.copy(alpha = pulse), dotRadius + 4f * unit, marker, style = Stroke(1.5f * unit))
+            drawCircle(accent.copy(alpha = pulse), dotRadius + 1.5f * unit * pulse, marker)
+        }
+    }
+
+    val tip = center + Offset(sin(angle).toFloat(), -cos(angle).toFloat()) * radius
+    val handColor = if (visual == null) muted else accent
+    drawLine(handColor, center, tip, 2.5f * unit, StrokeCap.Round)
+    drawCircle(handColor, 3.5f * unit, center)
 }

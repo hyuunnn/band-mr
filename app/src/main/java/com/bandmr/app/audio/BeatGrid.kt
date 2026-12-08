@@ -63,7 +63,9 @@ internal class BeatGrid private constructor(
                 beatProgress = (offset.toDouble() / period).toFloat().coerceIn(0f, 1f),
             )
         }
-        val next = ticks.lowerBound(frame)
+        val match = ticks.binarySearch(frame)
+        // 타격 프레임이 현재 박의 시작이 되도록 그다음 박을 찾는다.
+        val next = if (match >= 0) match + 1 else -match - 1
         if (next == 0) {
             val rel = frame - ticks.first()
             val beatNum = Math.floorDiv(rel, period)
