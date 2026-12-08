@@ -7,7 +7,11 @@ internal data class MetronomeVisual(
     /** 현재 박 타격(0f)에서 다음 박 직전(1f)까지의 진행률. */
     val beatProgress: Float,
     val count: Int?,
+    /** 분석된 스크롤 노트. 수동 BPM과 카운트인은 고른 간격으로 그린다. */
+    val scrollBeats: List<ScrollBeat>? = null,
 )
+
+internal data class ScrollBeat(val distance: Float, val firstInBar: Boolean)
 
 /** Maps AudioTrack's consumed frame count back to the song, including queued A–B wraps and count-ins. */
 internal class QueuedBeatClock {

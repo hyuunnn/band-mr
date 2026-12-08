@@ -319,7 +319,7 @@ abstract class AudioTrackEngine(
     private fun isCurrentOutput(epoch: Long): Boolean =
         running && isPlaying && outputEpoch == epoch && thread === Thread.currentThread()
 
-    internal fun metronomeVisual(): MetronomeVisual? = synchronized(stateLock) {
+    internal fun metronomeVisual(includeScrollBeats: Boolean = false): MetronomeVisual? = synchronized(stateLock) {
         if (!isPlaying) return@synchronized null
         val sink = output ?: return@synchronized null
         val rhythm = metronome ?: return@synchronized null
@@ -330,7 +330,8 @@ abstract class AudioTrackEngine(
             MetronomeVisual(phase.swing, phase.beatInBar, phase.beatProgress, lead.beatNumber(beat.frame))
         } else if (rhythm.clickEnabled) {
             val phase = rhythm.grid.phase(beat.frame)
-            MetronomeVisual(phase.swing, phase.beatInBar, phase.beatProgress, null)
+            val scrollBeats = if (includeScrollBeats) rhythm.grid.scrollBeats(beat.frame) else null
+            MetronomeVisual(phase.swing, phase.beatInBar, phase.beatProgress, null, scrollBeats)
         } else null
     }
 

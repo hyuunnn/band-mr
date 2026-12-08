@@ -22,16 +22,6 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** 스타일 선택 창에 표시할 대표 스냅샷. */
-internal fun previewVisualFor(style: MetronomeStyle): MetronomeVisual = when (style) {
-    MetronomeStyle.PENDULUM -> MetronomeVisual(swing = 0.55f, beatInBar = 0, beatProgress = 0.3f, count = null)
-    MetronomeStyle.TIMELINE -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.88f, count = null)
-    MetronomeStyle.LAMP -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.25f, count = null)
-    MetronomeStyle.BOUNCE -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.48f, count = null)
-    MetronomeStyle.RHYTHM_SCROLL -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.10f, count = null)
-    MetronomeStyle.CIRCULAR_DIAL -> MetronomeVisual(swing = 0f, beatInBar = 1, beatProgress = 0.15f, count = null)
-}
-
 /** [MetronomeStyle]에 따라 메트로놈 비주얼을 그린다. [visual]이 null이면 정지 상태를 표시한다. */
 @Composable
 internal fun MetronomeVisualCanvas(
@@ -264,9 +254,16 @@ private fun DrawScope.drawRhythmScroll(
     val hitX = size.width * 0.20f
     val hit = Offset(hitX, center.y)
     val laneHalfHeight = 15f * unit
+    val currentBeat = visual?.beatInBar ?: 0
     val progress = visual?.beatProgress ?: 0f
-    val impact = if (visual == null) 0f else strikeImpact(progress)
-    val visibleBeats = 3.4f
+    val scrollBeats = visual?.scrollBeats
+    val strikeProgress = if (scrollBeats == null) {
+        visual?.beatProgress ?: 1f
+    } else {
+        scrollBeats.lastOrNull { it.distance <= 0f }?.let { -it.distance } ?: 1f
+    }
+    val impact = strikeImpact(strikeProgress)
+    val visibleBeats = BeatGrid.SCROLL_BEATS_AHEAD
     val beatSpacing = (laneEnd - hitX - 8f * unit) / visibleBeats
 
     val laneTopLeft = Offset(laneStart, center.y - laneHalfHeight)
@@ -277,19 +274,20 @@ private fun DrawScope.drawRhythmScroll(
     drawLine(guide, Offset(laneStart, center.y), Offset(laneEnd, center.y), unit)
 
     if (impact > 0f) {
-        drawCircle(glow.copy(alpha = impact), (13f + 11f * progress) * unit, hit)
-        drawCircle(accent.copy(alpha = impact), (10f + 11f * progress) * unit, hit, style = Stroke(2f * unit))
+        drawCircle(glow.copy(alpha = impact), (13f + 11f * strikeProgress) * unit, hit)
+        drawCircle(accent.copy(alpha = impact), (10f + 11f * strikeProgress) * unit, hit, style = Stroke(2f * unit))
     }
 
     val color = if (visual == null) muted else accent
-    for (ahead in 0..4) {
-        // 박 경계에서 다음 노트가 같은 좌표의 현재 노트로 이어진다.
-        val distance = ahead - progress
+    for (index in 0 until (scrollBeats?.size ?: BeatGrid.BAR_BEATS + 1)) {
+        // 수동 BPM과 카운트인에서는 박 경계에서 다음 노트가 현재 노트로 이어진다.
+        val beat = scrollBeats?.get(index)
+        val distance = beat?.distance ?: index - progress
         val enter = ((visibleBeats - distance) / 0.5f).coerceIn(0f, 1f)
-        val exit = (1f + distance / 0.45f).coerceIn(0f, 1f)
+        val exit = (1f + distance / BeatGrid.SCROLL_BEATS_BEHIND).coerceIn(0f, 1f)
         val opacity = enter * exit
         if (opacity <= 0f) continue
-        val firstBeat = ((visual?.beatInBar ?: 0) + ahead) % BeatGrid.BAR_BEATS == 0
+        val firstBeat = beat?.firstInBar ?: ((currentBeat + index) % BeatGrid.BAR_BEATS == 0)
         val note = Offset(hitX + distance * beatSpacing, center.y)
         val radius = (if (firstBeat) 8.5f else 6f) * unit
         if (firstBeat) {

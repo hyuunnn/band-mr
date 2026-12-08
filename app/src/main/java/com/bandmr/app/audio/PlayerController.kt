@@ -65,8 +65,8 @@ class PlayerController(private val context: Context) {
         if (currentSong?.id == songId) eachEngine { it.metronome = settings }
     }
 
-    internal fun metronomeVisual(songId: Long): MetronomeVisual? =
-        if (currentSong?.id == songId) active?.metronomeVisual() else null
+    internal fun metronomeVisual(songId: Long, includeScrollBeats: Boolean): MetronomeVisual? =
+        if (currentSong?.id == songId) active?.metronomeVisual(includeScrollBeats) else null
 
     private fun configureMetronome(engine: AudioTrackEngine) {
         engine.metronome = lastMetronome.takeIf { rhythmSongId == currentSong?.id }

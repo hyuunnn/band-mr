@@ -49,7 +49,20 @@ internal class BeatGrid private constructor(
         }
     }
 
-    fun swing(frame: Long): Float = phase(frame).swing
+    /** 분석된 타격의 시간 간격을 대표 BPM의 한 박 길이로 환산한다. */
+    fun scrollBeats(frame: Long): List<ScrollBeat>? {
+        val ticks = detected ?: return null
+        val visibleStart = frame - (period * SCROLL_BEATS_BEHIND).toLong()
+        var index = ticks.lowerBound(visibleStart)
+        return buildList {
+            while (index < ticks.size) {
+                val distance = (ticks[index] - frame).toFloat() / period
+                if (distance >= SCROLL_BEATS_AHEAD) break
+                add(ScrollBeat(distance, firstInBar = index % BAR_BEATS == 0))
+                index++
+            }
+        }
+    }
 
     fun phase(frame: Long): BeatPhase {
         val ticks = detected
@@ -100,6 +113,8 @@ internal class BeatGrid private constructor(
     companion object {
         const val DEFAULT_BPM = 120.0
         const val BAR_BEATS = 4
+        const val SCROLL_BEATS_AHEAD = 3.4f
+        const val SCROLL_BEATS_BEHIND = 0.45f
         val bpmRange = 30.0..300.0
 
         fun manual(bpm: Double, anchorFrame: Long): BeatGrid {
@@ -172,8 +187,6 @@ internal data class CountIn(
             tick += period
         }
     }
-
-    fun swing(frame: Long): Float = phase(frame).swing
 
     fun phase(frame: Long): BeatPhase {
         val rel = (frame - firstFrame).coerceAtLeast(0L)

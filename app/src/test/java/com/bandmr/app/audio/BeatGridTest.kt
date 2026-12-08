@@ -178,4 +178,26 @@ class BeatGridTest {
             assertEquals(if (index % 2 == 0) -1f else 1f, strike.swing, 0f)
         }
     }
+
+    @Test
+    fun `리듬 스크롤은 불규칙한 분석 박의 실제 시간 간격을 표시한다`() {
+        val period = 22_050L
+        val beats = longArrayOf(0, period, 2 * period, 3 * period, 5 * period, 6 * period)
+        val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(beats))!!
+
+        val approaching = grid.scrollBeats(2 * period + period / 2)!!
+        assertEquals(listOf(ScrollBeat(0.5f, false), ScrollBeat(2.5f, true)), approaching)
+
+        val atStrike = grid.scrollBeats(3 * period)!!
+        assertEquals(listOf(ScrollBeat(0f, false), ScrollBeat(2f, true), ScrollBeat(3f, false)), atStrike)
+
+        val afterStrike = grid.scrollBeats(3 * period + 10)!!
+        assertEquals(atStrike.size, afterStrike.size)
+        atStrike.zip(afterStrike).forEach { (at, after) ->
+            assertEquals(at.distance - 10f / period, after.distance, 0.0001f)
+            assertEquals(at.firstInBar, after.firstInBar)
+        }
+        assertTrue(grid.scrollBeats(7 * period)!!.isEmpty())
+        assertNull(BeatGrid.manual(120.0, 0).scrollBeats(0))
+    }
 }

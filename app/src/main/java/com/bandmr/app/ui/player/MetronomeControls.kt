@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.bandmr.app.Locator
@@ -58,7 +59,6 @@ import com.bandmr.app.separation.SepState
 import com.bandmr.app.separation.SepTask
 import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.ui.components.MetronomeVisualCanvas
-import com.bandmr.app.ui.components.previewVisualFor
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -389,6 +389,15 @@ private fun MetronomeStyleDialog(
     )
 }
 
+private fun previewVisualFor(style: MetronomeStyle): MetronomeVisual = when (style) {
+    MetronomeStyle.PENDULUM -> MetronomeVisual(swing = 0.55f, beatInBar = 0, beatProgress = 0.3f, count = null)
+    MetronomeStyle.TIMELINE -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.88f, count = null)
+    MetronomeStyle.LAMP -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.25f, count = null)
+    MetronomeStyle.BOUNCE -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.48f, count = null)
+    MetronomeStyle.RHYTHM_SCROLL -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.10f, count = null)
+    MetronomeStyle.CIRCULAR_DIAL -> MetronomeVisual(swing = 0f, beatInBar = 1, beatProgress = 0.15f, count = null)
+}
+
 @Composable
 private fun RhythmVisual(
     songId: Long,
@@ -399,13 +408,14 @@ private fun RhythmVisual(
 ) {
     var visual by remember(songId) { mutableStateOf<MetronomeVisual?>(null) }
     val count by remember(songId) { derivedStateOf { visual?.count } }
-    LaunchedEffect(songId, animate) {
+    val includeScrollBeats = style == MetronomeStyle.RHYTHM_SCROLL
+    LaunchedEffect(songId, animate, includeScrollBeats) {
         if (!animate) {
             visual = null
             return@LaunchedEffect
         }
         while (isActive) {
-            withFrameNanos { visual = player.metronomeVisual(songId) }
+            withFrameNanos { visual = player.metronomeVisual(songId, includeScrollBeats) }
         }
     }
     val accent = MaterialTheme.colorScheme.primary
@@ -413,7 +423,11 @@ private fun RhythmVisual(
         Modifier
             .fillMaxWidth()
             .height(94.dp)
-            .clickable(onClickLabel = "메트로놈 스타일 변경", onClick = onClick),
+            .clickable(onClickLabel = "메트로놈 스타일 변경", role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = "메트로놈 스타일"
+                stateDescription = style.label
+            },
         contentAlignment = Alignment.Center,
     ) {
         MetronomeVisualCanvas(style = style, visual = visual, modifier = Modifier.matchParentSize())
