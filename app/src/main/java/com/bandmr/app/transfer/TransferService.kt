@@ -46,7 +46,7 @@ class TransferService : Service() {
             NotificationChannel(CHANNEL_ID, "다운로드", NotificationManager.IMPORTANCE_LOW)
         )
         scope.launch {
-            combine(YouTubeImport.state, Locator.modelManager.states, ::transferNotice)
+            combine(YouTubeImport.state, Locator.modelManager.states, Locator.beatModels.states, ::transferNotice)
                 .distinctUntilChanged()
                 .collect {
                     if (BackgroundTransfers.active.value > 0) {
@@ -59,7 +59,9 @@ class TransferService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         // startForegroundService로 왔으므로 작업이 이미 끝났어도 먼저 승격한다
-        val notice = transferNotice(YouTubeImport.state.value, Locator.modelManager.states.value)
+        val notice = transferNotice(
+            YouTubeImport.state.value, Locator.modelManager.states.value, Locator.beatModels.states.value,
+        )
         try {
             ServiceCompat.startForeground(
                 this, NOTIF_ID, buildNotification(notice),

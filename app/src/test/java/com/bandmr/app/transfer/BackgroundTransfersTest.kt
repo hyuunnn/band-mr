@@ -1,5 +1,6 @@
 package com.bandmr.app.transfer
 
+import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.separation.ModelState
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.youtube.ImportState
@@ -73,6 +74,17 @@ class BackgroundTransfersTest {
         val both = transferNotice(ImportState.Resolving, downloading)
         assertEquals("다운로드 2건 진행 중", both.title)
         assertNull(both.percent)
+        assertEquals(
+            TransferNotice("${BeatModel.FINAL.label} BPM 모델 다운로드", "75%", 75),
+            transferNotice(ImportState.Idle, idle, beatModels = mapOf(BeatModel.FINAL to ModelState.Downloading(0.75f))),
+        )
+        val sepAndBeat = transferNotice(
+            ImportState.Idle,
+            downloading,
+            beatModels = mapOf(BeatModel.SMALL to ModelState.Downloading(0.25f)),
+        )
+        assertEquals("다운로드 2건 진행 중", sepAndBeat.title)
+        assertNull(sepAndBeat.percent)
         assertEquals("다운로드 준비 중", transferNotice(ImportState.Idle, idle).title)
     }
 }

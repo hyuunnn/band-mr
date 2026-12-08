@@ -161,6 +161,27 @@ class AudioTrackEngineTest {
     }
 
     @Test(timeout = 5000)
+    fun `카운트인 뒤 A B 반복에서도 다음 반복은 바로 시작한다`() {
+        val leadFrames = PIPELINE_SAMPLE_RATE / 5 // 300 BPM, 한 박
+        val output = Output(capacityFrames = leadFrames + 9)
+        val engine = Engine(frames = 20, output = output)
+        try {
+            engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 2), false, 1, 60)
+            engine.setLoopFrames(2, 5)
+            engine.seekToFrame(2)
+            engine.play()
+            await { output.frames().size == leadFrames + 9 }
+
+            assertEquals(1, engine.metronomeVisual()?.count)
+            assertTrue(output.frames().take(leadFrames).any { it != 0 })
+            assertEquals(listOf(2, 3, 4, 2, 3, 4, 2, 3, 4), output.frames().drop(leadFrames))
+            assertEquals(0, output.flushes)
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
     fun `끝을 재생하는 동안 반복을 걸면 종료하지 않고 A부터 이어 쓴다`() {
         val output = Output(capacityFrames = 10)
         val engine = Engine(frames = 5, output = output)

@@ -25,9 +25,10 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 
 | 경로 | 담당 |
 |---|---|
-| `audio/` | AudioTrackEngine, SourceWavPlayer, StemMixPlayer, PlayerController, MixCache, DSP·WAV·파형 |
+| `audio/` | AudioTrackEngine, SourceWavPlayer, StemMixPlayer, PlayerController, MixCache, DSP·WAV·파형, BeatGrid·QueuedBeatClock |
 | `io/` | FilePromote, CacheStorage, SourceFiles |
-| `separation/` | 모델 관리, MixCache 입력 분리, StemFiles, SeparationCommit, SepBus |
+| `separation/` | 모델 관리(`ModelManager`, `ModelDownload`), MixCache 입력 분리, StemFiles, SeparationCommit, SepBus |
+| `rhythm/` | Beat This! 모델 관리(`BeatModelManager`), 박자 분석(`BeatAnalyzer`, `RhythmAnalysis`) |
 | `playback/` | PlaybackService, MediaSession·알림, SkipButton 공통 정의 |
 | `export/` | 믹스·스템 WAV 저장, writeMixWav |
 | `transfer/` | BackgroundTransfers(앱 밖 지속 작업 수), TransferService(다운로드 FGS·알림) |
@@ -120,13 +121,14 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 
 - Song 저장은 컬럼별 UPDATE만 사용한다. `get → copy → update`는 금지한다.
 - 볼륨 기준은 `stemGainsPacked`. AI ON 게인과 AI OFF 체크·muteMask는 `Stem` 변환 함수로 파생한다. DB의 muteMask 컬럼은 v4 스키마 유지용이며 읽거나 쓰지 않는다.
-- 배포된 모든 릴리스의 DB는 v4다. 스키마를 바꾸면 4→5부터 마이그레이션을 추가한다. `fallbackToDestructiveMigration`이 걸려 있어 누락하면 사용자 라이브러리가 지워진다.
+- 배포된 모든 릴리스의 DB는 v4다(현재 브랜치는 v6: 4→5 `song_rhythm`, 5→6 `analyzedModel`). 스키마를 바꾸면 마이그레이션을 추가한다. `fallbackToDestructiveMigration`이 걸려 있어 누락하면 사용자 라이브러리가 지워진다.
 - 믹스 내보내기는 전체 곡·원곡 템포. 볼륨·키만 적용하고 배속·A-B는 제외한다. 피치는 `PitchShifter.renderTo`를 공유한다. 스템 개별 내보내기는 분리 WAV를 그대로 복사한다.
 - 저장 문서 MIME은 `Exporter.WAV_MIME`(`audio/x-wav`)을 쓴다. `audio/wav`는 `.wav`와 연결되지 않아 같은 이름 저장 시 `….wav (1)`이 되고 오디오로 인식되지 않는다.
 - `writeMixWav`는 저장마다 고유 임시 WAV를 쓰며, close·취소 확인 후 목적지로 복사한다.
 - 스템 개별 저장은 열기·복사·close 실패 시 현재 문서만 삭제하고 앞서 완료한 파일은 보존한다. 성공 개수는 close 후 올린다. 입력 스템은 저장 시작 때 모두 열어, 저장 중 재분리가 확정돼도 한 분리 결과만 저장한다.
 - `ModelConfig.stemOrder`는 `Tier.stemOrder`와 일치시킨다. 모델 규격·경로는 ModelCatalog/Tier를 기준으로 한다.
-- 모델 재업로드 시 `ModelCatalog.kt`의 SHA-256 핀을 갱신한다. [라이선스 고지](THIRD_PARTY_NOTICES.md)는 유지한다.
+- 모델 재업로드 시 `ModelCatalog.kt`·`BeatModels.kt`의 SHA-256 핀을 갱신한다. [라이선스 고지](THIRD_PARTY_NOTICES.md)는 유지한다.
+- BPM 모델(`small0`, `final0`, 공용 `logmel.onnx`)도 APK에 번들하지 않고 `model-v4`에서 SHA-256 검증으로 내려받는다. 공용 `logmel.onnx`는 첫 BPM 모델 다운로드 시 함께 받아 공유하고, 마지막 BPM 모델 삭제 시 함께 지운다.
 - 모델을 추가하면 고지에 가중치 출처·라이선스와 학습 데이터 조건을 적는다. 코드가 MIT여도 가중치는 따로 확인한다(Demucs 가중치는 연구용, MoisesDB는 비상업).
 - 기존 모델의 핀 검증은 IO에서 수행하고, 검증 전에는 분리에 공개하지 않는다. 다운로드 완료는 그동안의 수동 모델 선택을 덮지 않는다.
 - 다른 모델의 다운로드 버튼 잠금은 `ModelState.Downloading`도 확인해 설정 화면 재진입 후에도 유지한다.

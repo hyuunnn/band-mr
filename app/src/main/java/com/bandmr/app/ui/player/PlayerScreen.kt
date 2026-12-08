@@ -379,6 +379,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                     Locator.songDao.updateLoop(songId, null, null)
                 }
             },
+            metronome = { MetronomeControls(songId, ctrl, playing, releaseEpoch) },
         )
 
         PlayerTabs(selected = selectedTab, exporting = exporting, onSelect = { selectedTab = it })
@@ -537,6 +538,7 @@ private fun TransportCard(
     waveformPeaks: FloatArray?,
     onSetLoopPoint: (isStart: Boolean) -> Unit,
     onClearLoop: () -> Unit,
+    metronome: @Composable () -> Unit,
 ) {
     val isPlaying by ctrl.isPlaying.collectAsState()
     val design = LocalAppDesign.current
@@ -629,6 +631,8 @@ private fun TransportCard(
                 }
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        metronome()
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         val start = loopStartMs
         val end = loopEndMs
