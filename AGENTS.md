@@ -82,6 +82,17 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 0반음 피치는 패스스루. 기본 형식은 interleaved stereo PCM16이며 모노는 `chCount=1`을 처리한다.
 - WAV·FOURCC는 little-endian. 파이프라인과 ms↔프레임 수학은 `PIPELINE_SAMPLE_RATE`(44.1kHz) 고정이며 불일치 스템은 제외한다.
 
+## 메트로놈·BPM
+
+- 클릭은 `renderChunk` 뒤 출력 PCM에 섞는다. 결과는 청크 경계와 무관해야 하며, 내보내기에는 넣지 않는다.
+- 카운트인은 새 엔진의 첫 재생, 일시정지 중 시크·박 수 변경 뒤의 재생, 카운트인 도중 일시정지한 뒤의 재생에서 한다. 일반 일시정지→재개와 재생 중 엔진 교체(`play(withCountIn = false)`)에는 하지 않는다.
+- 카운트인 동안 `framePos`는 목표 위치에 머문다. 카운트인이 들리는 중의 일시정지는 목표 위치로 되돌린다.
+- 화면 표시는 `QueuedBeatClock`이 `playbackHead`를 곡 프레임으로 되돌려 구한다. 큐를 버리거나 트랙을 멈추는 곳에서 함께 비운다.
+- 분석된 박 바깥(첫 박 앞·마지막 박 뒤)의 위상과 카운트인은 같은 분석 박에서 대표 BPM 간격으로 이어 센다.
+- 메트로놈 설정은 `PlayerController.lastMetronome`에 두고 새 엔진마다 `configureMetronome`으로 적용한다. `release()`에서 지우지 않는다.
+- BPM 측정은 `SeparationService.measureTempo`에서 분리와 같은 Job 슬롯으로 직렬화한다(`SepTask.TEMPO`). 분리 경로(`run`)에 측정 분기를 넣지 않고, 실패는 `SepState.Error`가 아닌 `RhythmAnalysis.status`로 알린다.
+- 측정 성공은 수동 BPM을 지운다. 실패·취소는 이전 분석 결과와 수동 BPM을 보존한다.
+
 ## 파일·캐시
 
 - 내부 산출물 승격은 `FilePromote`를 사용한다. 복사 실패 시 목적지를 지우며, 분리 중 기존 정식 스템을 먼저 지우지 않는다.
@@ -121,7 +132,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 
 - Song 저장은 컬럼별 UPDATE만 사용한다. `get → copy → update`는 금지한다.
 - 볼륨 기준은 `stemGainsPacked`. AI ON 게인과 AI OFF 체크·muteMask는 `Stem` 변환 함수로 파생한다. DB의 muteMask 컬럼은 v4 스키마 유지용이며 읽거나 쓰지 않는다.
-- 배포된 모든 릴리스의 DB는 v4다(현재 브랜치는 v6: 4→5 `song_rhythm`, 5→6 `analyzedModel`). 스키마를 바꾸면 마이그레이션을 추가한다. `fallbackToDestructiveMigration`이 걸려 있어 누락하면 사용자 라이브러리가 지워진다.
+- 배포된 모든 릴리스의 DB는 v4, 현재 스키마는 v6이다(4→5 `song_rhythm`, 5→6 `analyzedModel`). 스키마를 바꾸면 6→7부터 마이그레이션을 추가하고 기존 단계는 지우거나 합치지 않는다. `fallbackToDestructiveMigration`이 걸려 있어 누락하면 사용자 라이브러리가 지워진다.
 - 믹스 내보내기는 전체 곡·원곡 템포. 볼륨·키만 적용하고 배속·A-B는 제외한다. 피치는 `PitchShifter.renderTo`를 공유한다. 스템 개별 내보내기는 분리 WAV를 그대로 복사한다.
 - 저장 문서 MIME은 `Exporter.WAV_MIME`(`audio/x-wav`)을 쓴다. `audio/wav`는 `.wav`와 연결되지 않아 같은 이름 저장 시 `….wav (1)`이 되고 오디오로 인식되지 않는다.
 - `writeMixWav`는 저장마다 고유 임시 WAV를 쓰며, close·취소 확인 후 목적지로 복사한다.

@@ -133,6 +133,22 @@ class BeatGridTest {
     }
 
     @Test
+    fun `마지막 분석 박 뒤의 카운트인은 마지막 박에서 이어 센 박에 맞춘다`() {
+        val period = 22_050L // 120 BPM
+        val last = 4 * period + 300
+        val grid = BeatGrid.fromPositions(
+            BeatGrid.encodePositions(longArrayOf(0, period, 2 * period, 3 * period, last)),
+        )!!
+        val target = 100_000L
+        val nextBeat = last + period
+        val plan = grid.countIn(target, 4)
+        assertEquals(nextBeat - 4 * period, plan.firstFrame)
+        assertEquals(target, plan.endFrame)
+        assertEquals(0f, grid.phase(nextBeat).beatProgress, 0f)
+        assertEquals(1, grid.phase(nextBeat).beatInBar)
+    }
+
+    @Test
     fun `수동·분석·카운트인 phase는 4박 인덱스와 0에서 1 진행률을 연속 계산한다`() {
         val period = 22_050L // 120 BPM
         val manual = BeatGrid.manual(120.0, 0L)
@@ -175,7 +191,6 @@ class BeatGridTest {
             val strike = grid.phase(tick)
             assertEquals(index % BeatGrid.BAR_BEATS, strike.beatInBar)
             assertEquals(0f, strike.beatProgress, 0f)
-            assertEquals(if (index % 2 == 0) -1f else 1f, strike.swing, 0f)
         }
     }
 

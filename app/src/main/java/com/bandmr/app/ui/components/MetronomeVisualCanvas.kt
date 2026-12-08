@@ -22,11 +22,14 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** [MetronomeStyle]에 따라 메트로놈 비주얼을 그린다. [visual]이 null이면 정지 상태를 표시한다. */
+/**
+ * [MetronomeStyle]에 따라 메트로놈 비주얼을 그린다. [visual]이 null을 주면 정지 상태를 표시한다.
+ * [visual]은 그리기 단계에서 읽어, 프레임마다 바뀌어도 다시 그리기만 한다.
+ */
 @Composable
 internal fun MetronomeVisualCanvas(
     style: MetronomeStyle,
-    visual: MetronomeVisual?,
+    visual: () -> MetronomeVisual?,
     modifier: Modifier = Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -34,16 +37,19 @@ internal fun MetronomeVisualCanvas(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
     val glow = MaterialTheme.colorScheme.primaryContainer
     Canvas(modifier) {
+        val current = visual()
         when (style) {
-            MetronomeStyle.PENDULUM -> drawPendulum(visual, accent, guide, glow)
-            MetronomeStyle.TIMELINE -> drawTimelineBar(visual, accent, guide, muted, glow)
-            MetronomeStyle.LAMP -> drawBeatLamp(visual, accent, guide, muted, glow)
-            MetronomeStyle.BOUNCE -> drawBounceBall(visual, accent, guide, muted, glow)
-            MetronomeStyle.RHYTHM_SCROLL -> drawRhythmScroll(visual, accent, guide, muted, glow)
-            MetronomeStyle.CIRCULAR_DIAL -> drawCircularDial(visual, accent, guide, muted, glow)
+            MetronomeStyle.PENDULUM -> drawPendulum(current, accent, guide, glow)
+            MetronomeStyle.TIMELINE -> drawTimelineBar(current, accent, guide, muted, glow)
+            MetronomeStyle.LAMP -> drawBeatLamp(current, accent, guide, muted, glow)
+            MetronomeStyle.BOUNCE -> drawBounceBall(current, accent, guide, muted, glow)
+            MetronomeStyle.RHYTHM_SCROLL -> drawRhythmScroll(current, accent, guide, muted, glow)
+            MetronomeStyle.CIRCULAR_DIAL -> drawCircularDial(current, accent, guide, muted, glow)
         }
     }
 }
+
+private fun DrawScope.heightScale(): Float = (size.height / 94.dp.toPx()).coerceIn(0.55f, 1.2f)
 
 private fun strikeImpact(progress: Float): Float {
     val decay = (1f - progress * 3.5f).coerceIn(0f, 1f)
@@ -56,10 +62,11 @@ private fun DrawScope.drawPendulum(
     guide: Color,
     glow: Color,
 ) {
-    val scale = (size.height / 94.dp.toPx()).coerceIn(0.55f, 1.2f)
+    val scale = heightScale()
     val pivot = Offset(center.x, 11.dp.toPx() * scale)
     val arm = (size.height - 30.dp.toPx() * scale).coerceAtLeast(12.dp.toPx())
-    val phase = (visual?.swing ?: 0f) * 0.88f
+    val swing = visual?.let { (if (it.beatInBar % 2 == 0) -1f else 1f) * cos(PI * it.beatProgress).toFloat() } ?: 0f
+    val phase = swing * 0.88f
     val bob = pivot + Offset(arm * sin(phase), arm * cos(phase))
     for (mark in -2..2) {
         val angle = mark * 0.44f
@@ -79,7 +86,7 @@ private fun DrawScope.drawTimelineBar(
     muted: Color,
     glow: Color,
 ) {
-    val scale = (size.height / 94.dp.toPx()).coerceIn(0.55f, 1.2f)
+    val scale = heightScale()
     val beats = BeatGrid.BAR_BEATS
     val padX = 14.dp.toPx()
     val left = padX
@@ -141,7 +148,7 @@ private fun DrawScope.drawBeatLamp(
     muted: Color,
     glow: Color,
 ) {
-    val scale = (size.height / 94.dp.toPx()).coerceIn(0.55f, 1.2f)
+    val scale = heightScale()
     val beats = BeatGrid.BAR_BEATS
     val padX = 28.dp.toPx()
     val span = (size.width - padX * 2).coerceAtLeast(1f)
@@ -181,7 +188,7 @@ private fun DrawScope.drawBounceBall(
     muted: Color,
     glow: Color,
 ) {
-    val scale = (size.height / 94.dp.toPx()).coerceIn(0.55f, 1.2f)
+    val scale = heightScale()
     val beats = BeatGrid.BAR_BEATS
     val padX = 28.dp.toPx()
     val left = padX

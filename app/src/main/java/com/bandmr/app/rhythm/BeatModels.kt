@@ -139,28 +139,24 @@ internal class BeatModelManager internal constructor(
                     val totalBytes = (if (frontendReady) 0L else LOGMEL_BYTES) +
                         (if (detectorReady) 0L else model.sizeBytes)
                     var completedBytes = 0L
-
-                    if (!frontendReady) {
-                        downloader(logmelPartial, LOGMEL_URL, LOGMEL_SHA256) { progress ->
-                            val overall = if (totalBytes > 0L) {
-                                (completedBytes + progress * LOGMEL_BYTES) / totalBytes
-                            } else progress
+                    fun fetch(partial: File, url: String, sha256: String, bytes: Long) {
+                        downloader(partial, url, sha256) { progress ->
+                            val overall = (completedBytes + progress * bytes) / totalBytes
                             setState(model, ModelState.Downloading(overall.coerceIn(0f, 1f)))
                         }
+                        completedBytes += bytes
+                    }
+
+                    if (!frontendReady) {
+                        fetch(logmelPartial, LOGMEL_URL, LOGMEL_SHA256, LOGMEL_BYTES)
                         FilePromote.file(logmelPartial, logmelFile)
                         logmelMarker.writeText(LOGMEL_SHA256)
-                        completedBytes += LOGMEL_BYTES
                     }
 
                     if (!detectorReady) {
                         currentCoroutineContext().ensureActive()
                         val partial = partialFile(model)
-                        downloader(partial, model.url, model.sha256) { progress ->
-                            val overall = if (totalBytes > 0L) {
-                                (completedBytes + progress * model.sizeBytes) / totalBytes
-                            } else progress
-                            setState(model, ModelState.Downloading(overall.coerceIn(0f, 1f)))
-                        }
+                        fetch(partial, model.url, model.sha256, model.sizeBytes)
                         FilePromote.file(partial, modelFile(model))
                         shaMarker(model).writeText(model.sha256)
                     }
@@ -173,23 +169,6 @@ internal class BeatModelManager internal constructor(
         } catch (failure: Throwable) {
             setState(model, ModelState.Failed(failure.message ?: "BPM 모델을 다운로드하지 못했어요."))
             throw failure
-        }
-        // 공용 logmel이 새로 받아졌을 때 이미 디스크에 검증돼 있던 다른 모델도 Ready로 반영한다.
-        // 이미 확정된 model의 Ready 상태를 덮지 않도록 다운로드 try/catch 바깥에서 개별 보호한다.
-        BeatModel.entries.forEach { other ->
-            if (other != model && _states.value[other] != ModelState.Ready) {
-                val otherValid = runCatching {
-                    withContext(ioDispatcher) {
-                        modelFile(other).isFile &&
-                            shaMarker(other).isFile &&
-                            shaMarker(other).readText().trim().equals(other.sha256, ignoreCase = true)
-                    }
-                }.getOrElse { failure ->
-                    if (failure is CancellationException) throw failure
-                    false
-                }
-                if (otherValid) setState(other, ModelState.Ready)
-            }
         }
     }
 

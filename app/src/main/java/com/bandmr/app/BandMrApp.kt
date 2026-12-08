@@ -13,6 +13,8 @@ import com.bandmr.app.data.Song
 import com.bandmr.app.export.Exporter
 import com.bandmr.app.export.ExportTasks
 import com.bandmr.app.io.SourceFiles
+import com.bandmr.app.rhythm.BeatModelManager
+import com.bandmr.app.rhythm.RhythmAnalysis
 import com.bandmr.app.separation.ModelManager
 import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.transfer.BackgroundTransfers
@@ -131,10 +133,8 @@ object Locator {
         }
     }
     val playerController: PlayerController by lazy { PlayerController(appContext) }
-    internal val beatModels by lazy { com.bandmr.app.rhythm.BeatModelManager(appContext, appScope) }
-    internal val rhythmAnalysis by lazy {
-        com.bandmr.app.rhythm.RhythmAnalysis(appContext, database, settings, beatModels)
-    }
+    internal val beatModels by lazy { BeatModelManager(appContext, appScope) }
+    internal val rhythmAnalysis by lazy { RhythmAnalysis(appContext, database, settings, beatModels) }
     val exporter: Exporter by lazy { Exporter(appContext) }
     val exportTasks by lazy { ExportTasks(appScope) }
     val localImports by lazy {

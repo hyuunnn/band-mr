@@ -50,6 +50,10 @@ data class SongRhythm(
         result = 31 * result + (analyzedModel?.hashCode() ?: 0)
         return result
     }
+
+    companion object {
+        const val DEFAULT_CLICK_VOLUME = 60
+    }
 }
 
 @Dao
@@ -60,7 +64,7 @@ interface SongRhythmDao {
     // 곡이 아직 있을 때만 만들고, 분석과 화면 조작이 겹쳐도 기존 설정을 보존한다.
     @Query("""
         INSERT OR IGNORE INTO song_rhythm (songId, clickEnabled, countInBeats, clickVolume)
-        SELECT id, 0, 0, 60 FROM songs WHERE id = :songId
+        SELECT id, 0, 0, ${SongRhythm.DEFAULT_CLICK_VOLUME} FROM songs WHERE id = :songId
     """)
     suspend fun ensureSong(songId: Long)
 

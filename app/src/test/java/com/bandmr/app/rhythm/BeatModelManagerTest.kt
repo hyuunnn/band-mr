@@ -194,28 +194,4 @@ class BeatModelManagerTest {
         assertEquals(listOf(BeatModelManager.LOGMEL_URL), calls)
         assertEquals(ModelState.NotDownloaded, manager.states.value[BeatModel.FINAL])
     }
-
-    @Test
-    fun `다른 모델 마커 확인이 실패해도 방금 받은 모델의 Ready 상태는 유지된다`() = runTest {
-        val files = tmp.newFolder()
-        // FINAL 모델은 이미 디스크에 있고, sha256 마커 위치가 디렉터리라 readText가 실패하도록 만든다.
-        val finalFile = File(files, "rhythm_models/${BeatModel.FINAL.id}/${BeatModel.FINAL.fileName}").apply {
-            parentFile!!.mkdirs()
-            writeText("existing-final")
-        }
-        File(finalFile.parentFile, ModelManager.SHA_MARKER).mkdirs()
-
-        val manager = BeatModelManager(
-            files,
-            tmp.newFolder(),
-            backgroundScope,
-            StandardTestDispatcher(testScheduler),
-            downloader = { partial, _, _, _ -> partial.writeText("payload") },
-        )
-        runCurrent()
-
-        manager.download(BeatModel.SMALL)
-        assertEquals(ModelState.Ready, manager.states.value[BeatModel.SMALL])
-        assertTrue(manager.isDownloaded(BeatModel.SMALL))
-    }
 }

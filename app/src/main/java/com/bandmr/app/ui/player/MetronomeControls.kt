@@ -50,6 +50,7 @@ import com.bandmr.app.audio.MetronomeVisual
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import com.bandmr.app.audio.PlayerController
 import com.bandmr.app.data.MetronomeStyle
+import com.bandmr.app.data.SongRhythm
 import com.bandmr.app.data.SongRhythmDao
 import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.rhythm.RhythmStatus
@@ -64,7 +65,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
-internal fun MetronomeControls(songId: Long, player: PlayerController, playing: Boolean, releaseEpoch: Int) {
+internal fun MetronomeControls(songId: Long, player: PlayerController, playing: Boolean) {
     val dao = remember { Locator.database.songRhythmDao() }
     val rhythm by remember(songId) { dao.observe(songId) }.collectAsState(initial = null)
     val status by Locator.rhythmAnalysis.status.collectAsState()
@@ -88,7 +89,8 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
     }
     val enabled = saved?.clickEnabled ?: false
     val count = saved?.countInBeats ?: 0
-    var volume by remember(songId, saved?.clickVolume ?: 60) { mutableIntStateOf(saved?.clickVolume ?: 60) }
+    val savedVolume = saved?.clickVolume ?: SongRhythm.DEFAULT_CLICK_VOLUME
+    var volume by remember(songId, savedVolume) { mutableIntStateOf(savedVolume) }
     var editingTempo by remember(songId) { mutableStateOf(false) }
     var editingCountIn by remember(songId) { mutableStateOf(false) }
     var editingStyle by remember(songId) { mutableStateOf(false) }
@@ -100,10 +102,12 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
     }
 
     val songStatus = status[songId]
-    val analyzingStatus = songStatus as? RhythmStatus.Analyzing
-    val analyzing = analyzingStatus != null
     val runningSep = sepState as? SepState.Running
     val sepRunning = runningSep != null
+    // 서비스가 이 곡의 측정을 시작한 직후에는 분석 상태가 아직 등록되지 않았을 수 있다.
+    val analyzingModel = (songStatus as? RhythmStatus.Analyzing)?.model
+        ?: selectedBeatModel.takeIf { runningSep?.task == SepTask.TEMPO && runningSep.songId == songId }
+    val analyzing = analyzingModel != null
     val beatModelChecking = beatStates[selectedBeatModel] == ModelState.Checking
 
     fun startMeasure() {
@@ -123,7 +127,7 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
         }
     }
 
-    LaunchedEffect(songId, grid, enabled, count, volume, releaseEpoch) {
+    LaunchedEffect(songId, grid, enabled, count, volume) {
         player.setMetronome(songId, MetronomeSettings(grid, enabled, count, volume))
     }
 
@@ -177,7 +181,7 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
                 Text("BPM 측정", style = MaterialTheme.typography.bodyMedium)
                 Text(
                     when {
-                        analyzingStatus != null -> "${analyzingStatus.model.label}로 원곡의 박자를 분석하고 있어요."
+                        analyzingModel != null -> "${analyzingModel.label}로 원곡의 박자를 분석하고 있어요."
                         beatModelChecking -> "BPM 모델 파일을 확인하고 있어요…"
                         runningSep != null && runningSep.task == SepTask.SEPARATION ->
                             "AI 분리가 끝나면 측정할 수 있어요"
@@ -376,9 +380,10 @@ private fun MetronomeStyleDialog(
                                 Text(style.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                        val preview = previewVisualFor(style)
                         MetronomeVisualCanvas(
                             style = style,
-                            visual = previewVisualFor(style),
+                            visual = { preview },
                             modifier = Modifier.fillMaxWidth().height(54.dp),
                         )
                     }
@@ -390,12 +395,12 @@ private fun MetronomeStyleDialog(
 }
 
 private fun previewVisualFor(style: MetronomeStyle): MetronomeVisual = when (style) {
-    MetronomeStyle.PENDULUM -> MetronomeVisual(swing = 0.55f, beatInBar = 0, beatProgress = 0.3f, count = null)
-    MetronomeStyle.TIMELINE -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.88f, count = null)
-    MetronomeStyle.LAMP -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.25f, count = null)
-    MetronomeStyle.BOUNCE -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.48f, count = null)
-    MetronomeStyle.RHYTHM_SCROLL -> MetronomeVisual(swing = 0f, beatInBar = 0, beatProgress = 0.10f, count = null)
-    MetronomeStyle.CIRCULAR_DIAL -> MetronomeVisual(swing = 0f, beatInBar = 1, beatProgress = 0.15f, count = null)
+    MetronomeStyle.PENDULUM -> MetronomeVisual(beatInBar = 0, beatProgress = 0.69f, count = null)
+    MetronomeStyle.TIMELINE -> MetronomeVisual(beatInBar = 0, beatProgress = 0.88f, count = null)
+    MetronomeStyle.LAMP -> MetronomeVisual(beatInBar = 0, beatProgress = 0.25f, count = null)
+    MetronomeStyle.BOUNCE -> MetronomeVisual(beatInBar = 0, beatProgress = 0.48f, count = null)
+    MetronomeStyle.RHYTHM_SCROLL -> MetronomeVisual(beatInBar = 0, beatProgress = 0.10f, count = null)
+    MetronomeStyle.CIRCULAR_DIAL -> MetronomeVisual(beatInBar = 1, beatProgress = 0.15f, count = null)
 }
 
 @Composable
@@ -430,7 +435,7 @@ private fun RhythmVisual(
             },
         contentAlignment = Alignment.Center,
     ) {
-        MetronomeVisualCanvas(style = style, visual = visual, modifier = Modifier.matchParentSize())
+        MetronomeVisualCanvas(style = style, visual = { visual }, modifier = Modifier.matchParentSize())
         count?.let {
             Text(it.toString(), Modifier.align(Alignment.BottomEnd), style = MaterialTheme.typography.headlineMedium, color = accent)
         }

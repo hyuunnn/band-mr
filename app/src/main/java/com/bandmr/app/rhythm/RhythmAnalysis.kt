@@ -41,19 +41,17 @@ internal class RhythmAnalysis(
         mutableStatus.update { it + (songId to RhythmStatus.ModelUnavailable(model)) }
     }
 
-    suspend fun measure(song: Song, onStarted: () -> Unit) {
+    suspend fun measure(song: Song) {
         val songId = song.id
         val dao = database.songRhythmDao()
         var failure: RhythmStatus? = null
         try {
             val model = settings.beatModel.first()
             mutableStatus.update { it + (songId to RhythmStatus.Analyzing(model)) }
-            onStarted()
             val files = models.requireFiles(model)
             val positions = withContext(Dispatchers.IO) {
                 val job = currentCoroutineContext()
                 val wav = MixCache.prepare(context, songId, song.uri.toUri()) { job.ensureActive() }
-                if (!wav.isFile) return@withContext null
                 BeatAnalyzer(files.frontend, files.detector).analyze(wav) { job.ensureActive() }
             }
             if (positions == null) {

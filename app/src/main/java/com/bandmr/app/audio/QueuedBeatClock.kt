@@ -1,7 +1,6 @@
 package com.bandmr.app.audio
 
 internal data class MetronomeVisual(
-    val swing: Float,
     /** 4박 마디 안의 현재 박 인덱스(0..3). */
     val beatInBar: Int,
     /** 현재 박 타격(0f)에서 다음 박 직전(1f)까지의 진행률. */

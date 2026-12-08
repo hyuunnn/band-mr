@@ -327,11 +327,11 @@ abstract class AudioTrackEngine(
         val lead = beat.countIn
         if (lead != null) {
             val phase = lead.phase(beat.frame)
-            MetronomeVisual(phase.swing, phase.beatInBar, phase.beatProgress, lead.beatNumber(beat.frame))
+            MetronomeVisual(phase.beatInBar, phase.beatProgress, lead.beatNumber(beat.frame))
         } else if (rhythm.clickEnabled) {
             val phase = rhythm.grid.phase(beat.frame)
             val scrollBeats = if (includeScrollBeats) rhythm.grid.scrollBeats(beat.frame) else null
-            MetronomeVisual(phase.swing, phase.beatInBar, phase.beatProgress, null, scrollBeats)
+            MetronomeVisual(phase.beatInBar, phase.beatProgress, null, scrollBeats)
         } else null
     }
 
@@ -406,7 +406,7 @@ abstract class AudioTrackEngine(
                 if (rhythm?.clickEnabled == true && rhythm.volume > 0) {
                     rhythm.grid.mixClicks(outShort, pos, produced, rhythm.volume)
                 }
-                if (!writeChunk(epoch, sink, produced, pos, trackBeat = rhythm?.clickEnabled == true)) {
+                if (!writeChunk(epoch, sink, produced, pos)) {
                     closedAfterError = true
                     break
                 }
@@ -422,14 +422,7 @@ abstract class AudioTrackEngine(
     }
 
     /** 짧은 쓰기는 남은 샘플부터 계속한다. 실패하면 락 안에서 트랙을 닫고 false를 반환한다. */
-    private fun writeChunk(
-        epoch: Long,
-        sink: PlaybackOutput,
-        frames: Int,
-        position: Long,
-        lead: CountIn? = null,
-        trackBeat: Boolean = false,
-    ): Boolean =
+    private fun writeChunk(epoch: Long, sink: PlaybackOutput, frames: Int, position: Long, lead: CountIn? = null): Boolean =
         synchronized(stateLock) {
             val samples = frames * 2
             var offset = 0
@@ -447,9 +440,7 @@ abstract class AudioTrackEngine(
                     continue
                 }
                 val writtenFrames = written / 2
-                if (trackBeat || lead != null) {
-                    beatClock.record(sink.playbackHead, submittedFrames, position + offset / 2, writtenFrames, lead)
-                }
+                beatClock.record(sink.playbackHead, submittedFrames, position + offset / 2, writtenFrames, lead)
                 submittedFrames += writtenFrames
                 if (lead == null) {
                     framePos += writtenFrames

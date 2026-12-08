@@ -385,7 +385,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                     Locator.songDao.updateLoop(songId, null, null)
                 }
             },
-            metronome = { MetronomeControls(songId, ctrl, playing, releaseEpoch) },
+            metronome = { MetronomeControls(songId, ctrl, playing) },
         )
 
         PlayerTabs(selected = selectedTab, exporting = exporting, onSelect = { selectedTab = it })

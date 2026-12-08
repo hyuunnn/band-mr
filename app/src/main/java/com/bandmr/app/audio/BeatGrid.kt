@@ -3,7 +3,6 @@ package com.bandmr.app.audio
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
@@ -26,7 +25,7 @@ internal class BeatGrid private constructor(
         } else period
         // 튀는 추정값 하나가 도입부 전체를 늦추지 않도록 곡 템포 근처의 간격만 사용한다.
         val step = periodNearTarget.takeIf { it in period / 2..period * 2 } ?: period
-        val gap = Math.floorMod((next ?: anchorFrame) - target, step)
+        val gap = Math.floorMod((next ?: ticks?.last() ?: anchorFrame) - target, step)
         return CountIn(target + gap - beats * step, target, step, beats)
     }
 
@@ -65,48 +64,25 @@ internal class BeatGrid private constructor(
     }
 
     fun phase(frame: Long): BeatPhase {
-        val ticks = detected
-        if (ticks == null) {
-            val rel = frame - anchorFrame
-            val beatNum = Math.floorDiv(rel, period)
-            val offset = Math.floorMod(rel, period)
-            return BeatPhase(
-                swing = swingBetween(frame, anchorFrame, period),
-                beatInBar = Math.floorMod(beatNum, BAR_BEATS.toLong()).toInt(),
-                beatProgress = (offset.toDouble() / period).toFloat().coerceIn(0f, 1f),
-            )
-        }
+        val ticks = detected ?: return steadyPhase(frame, anchorFrame, 0)
         val match = ticks.binarySearch(frame)
         // 타격 프레임이 현재 박의 시작이 되도록 그다음 박을 찾는다.
         val next = if (match >= 0) match + 1 else -match - 1
-        if (next == 0) {
-            val rel = frame - ticks.first()
-            val beatNum = Math.floorDiv(rel, period)
-            val offset = Math.floorMod(rel, period)
-            return BeatPhase(
-                swing = swingBetween(frame, ticks.first(), period),
-                beatInBar = Math.floorMod(beatNum, BAR_BEATS.toLong()).toInt(),
-                beatProgress = (offset.toDouble() / period).toFloat().coerceIn(0f, 1f),
-            )
-        }
-        if (next == ticks.size) {
-            val rel = frame - ticks.last()
-            val extra = Math.floorDiv(rel, period)
-            val offset = Math.floorMod(rel, period)
-            val rawSwing = swingBetween(frame, ticks.last(), period)
-            return BeatPhase(
-                swing = if (ticks.lastIndex % 2 == 0) rawSwing else -rawSwing,
-                beatInBar = Math.floorMod(ticks.lastIndex.toLong() + extra, BAR_BEATS.toLong()).toInt(),
-                beatProgress = (offset.toDouble() / period).toFloat().coerceIn(0f, 1f),
-            )
-        }
+        if (next == 0) return steadyPhase(frame, ticks.first(), 0)
+        if (next == ticks.size) return steadyPhase(frame, ticks.last(), ticks.lastIndex)
         val left = next - 1
         val span = (ticks[next] - ticks[left]).coerceAtLeast(1L)
-        val rawSwing = swingBetween(frame, ticks[left], span)
         return BeatPhase(
-            swing = if (left % 2 == 0) rawSwing else -rawSwing,
             beatInBar = left % BAR_BEATS,
             beatProgress = ((frame - ticks[left]).toDouble() / span).toFloat().coerceIn(0f, 1f),
+        )
+    }
+
+    private fun steadyPhase(frame: Long, anchor: Long, anchorIndex: Int): BeatPhase {
+        val rel = frame - anchor
+        return BeatPhase(
+            beatInBar = Math.floorMod(anchorIndex + Math.floorDiv(rel, period), BAR_BEATS.toLong()).toInt(),
+            beatProgress = (Math.floorMod(rel, period).toDouble() / period).toFloat().coerceIn(0f, 1f),
         )
     }
 
@@ -155,7 +131,6 @@ internal class BeatGrid private constructor(
 }
 
 internal data class BeatPhase(
-    val swing: Float,
     val beatInBar: Int,
     val beatProgress: Float,
 )
@@ -193,7 +168,6 @@ internal data class CountIn(
         val beatNum = rel / period
         val offset = rel % period
         return BeatPhase(
-            swing = swingBetween(frame, firstFrame, period),
             beatInBar = (beatNum % BeatGrid.BAR_BEATS).toInt(),
             beatProgress = (offset.toDouble() / period).toFloat().coerceIn(0f, 1f),
         )
@@ -204,9 +178,6 @@ internal data class CountIn(
 
 private fun LongArray.lowerBound(frame: Long): Int =
     binarySearch(frame).let { if (it >= 0) it else -it - 1 }
-
-private fun swingBetween(frame: Long, anchor: Long, period: Long): Float =
-    -cos(PI * ((frame - anchor).toDouble() / period)).toFloat()
 
 // 중심에 배치한 짧은 합성 클릭. 양 끝을 감쇠해 청크 경계와 관계없이 같은 PCM을 믹스한다.
 private val clickSamples = IntArray(PIPELINE_SAMPLE_RATE / 65) { i ->
