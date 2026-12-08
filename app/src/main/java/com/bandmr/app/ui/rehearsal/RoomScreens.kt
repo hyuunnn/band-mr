@@ -60,6 +60,7 @@ import com.bandmr.app.rehearsal.RoomNetworkException
 import com.bandmr.app.rehearsal.RoomPlayback
 import com.bandmr.app.rehearsal.RoomPlaybackHost
 import com.bandmr.app.rehearsal.RoomServer
+import com.bandmr.app.rehearsal.asRoomPlayer
 import com.bandmr.app.rehearsal.roomHostSlot
 import com.bandmr.app.rehearsal.roomWifiAddress
 import com.bandmr.app.rehearsal.withRoomHotspot
@@ -210,7 +211,7 @@ private suspend fun hostRoom(
     onOpen: (OpenRoom) -> Unit,
 ): Unit = coroutineScope {
     val player = Locator.playerController
-    val playback = RoomPlaybackHost(player, song, isCurrent) {
+    val playback = RoomPlaybackHost(player.asRoomPlayer(), song, isCurrent) {
         lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     }
     var identity: RoomIdentity? = null
@@ -439,6 +440,7 @@ private fun RoomParticipant(
     }
     val current by frames.collectAsState()
     val playback = current
+    KeepRoomScreenOn(playback != null && error == null)
     val artworkSeed = playback?.title?.hashCode()?.toLong() ?: 0L
     RoomPage(seed = artworkSeed) {
         when {

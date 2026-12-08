@@ -10,9 +10,50 @@ import com.bandmr.app.separation.StemLayout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** 메인폰 [RoomPlaybackHost]가 쓰는 재생 기능. 테스트에서 [PlayerController] 없이 조작 규칙을 검증한다. */
+internal interface RoomPlayer {
+    val isPlaying: Boolean
+    val pendingPlayback: Boolean
+    val durationMs: Long
+    val preparingSongId: Long?
+    val prepareFailedSongId: Long?
+    fun currentSongId(): Long?
+    fun positionMs(): Long
+    fun load(song: Song, aiOn: Boolean, stemGainsPacked: Long, semitones: Int, speed: Float, loopStartMs: Long?, loopEndMs: Long?)
+    fun setPlaying(shouldPlay: Boolean)
+    fun seekTo(ms: Long)
+    fun skipBy(deltaMs: Long)
+    fun setLoop(startMs: Long?, endMs: Long?)
+    fun setSemitones(semitones: Int)
+    fun setSpeed(speed: Float)
+    fun setStemLevels(packed: Long)
+}
+
+internal fun PlayerController.asRoomPlayer(): RoomPlayer = object : RoomPlayer {
+    private val player = this@asRoomPlayer
+    override val isPlaying get() = player.isPlaying.value
+    override val pendingPlayback get() = player.pendingPlayback.value
+    override val durationMs get() = player.durationMs.value
+    override val preparingSongId get() = player.preparingSongId.value
+    override val prepareFailedSongId get() = player.prepareFailedSongId.value
+    override fun currentSongId() = player.currentSongId()
+    override fun positionMs() = player.positionMs()
+    override fun load(song: Song, aiOn: Boolean, stemGainsPacked: Long, semitones: Int, speed: Float, loopStartMs: Long?, loopEndMs: Long?) {
+        player.setLoop(loopStartMs, loopEndMs, apply = false)
+        player.ensureLoaded(song, aiOn, stemGainsPacked, semitones, speed)
+    }
+    override fun setPlaying(shouldPlay: Boolean) = player.setPlaying(shouldPlay)
+    override fun seekTo(ms: Long) = player.seekTo(ms)
+    override fun skipBy(deltaMs: Long) = player.skipBy(deltaMs)
+    override fun setLoop(startMs: Long?, endMs: Long?) = player.setLoop(startMs, endMs)
+    override fun setSemitones(semitones: Int) = player.setSemitones(semitones)
+    override fun setSpeed(speed: Float) = player.setSpeed(speed)
+    override fun setStemLevels(packed: Long) = player.setStemLevels(packed)
+}
+
 /** Main thread only. Both the host UI and remote peers apply commands here. */
 internal class RoomPlaybackHost(
-    private val player: PlayerController,
+    private val player: RoomPlayer,
     song: Song,
     private val isCurrent: () -> Boolean,
     private val mayStartPlayback: () -> Boolean,
@@ -35,8 +76,10 @@ internal class RoomPlaybackHost(
     fun load(song: Song, layout: StemLayout?) {
         if (!isCurrent()) return
         val settings = state.value
-        player.setLoop(settings.loopStartMs, settings.loopEndMs, apply = false)
-        player.ensureLoaded(song, layout != null, settings.stemGainsPacked, settings.semitones, settings.speed)
+        player.load(
+            song, layout != null, settings.stemGainsPacked, settings.semitones, settings.speed,
+            settings.loopStartMs, settings.loopEndMs,
+        )
         state.value = settings.copy(durationMs = song.durationMs.coerceAtLeast(0), mixStems = layout?.displayStems?.size ?: 0)
         refresh()
     }
@@ -44,25 +87,25 @@ internal class RoomPlaybackHost(
     fun refresh() {
         if (player.currentSongId() != songId) return
         val settings = state.value
-        val duration = player.durationMs.value.takeIf { it > 0 } ?: settings.durationMs
+        val duration = player.durationMs.takeIf { it > 0 } ?: settings.durationMs
         state.value = settings.copy(
             durationMs = duration,
             positionMs = PlaybackSkip.clamp(player.positionMs(), duration),
-            playing = player.isPlaying.value,
-            preparing = player.preparingSongId.value == songId,
-            failed = player.prepareFailedSongId.value == songId ||
-                (settings.mixStems > 0 && player.durationMs.value == 0L),
-            pendingPlay = player.pendingPlayback.value,
+            playing = player.isPlaying,
+            preparing = player.preparingSongId == songId,
+            failed = player.prepareFailedSongId == songId ||
+                (settings.mixStems > 0 && player.durationMs == 0L),
+            pendingPlay = player.pendingPlayback,
             canStartPlayback = mayStartPlayback(),
         )
     }
 
     fun apply(command: RoomCommand) {
-        // The outgoing destination can still be composed while its navigation animation finishes.
+        // 방 화면을 나간 뒤(코루틴 취소 전) 도착했거나, 다른 곡·해제된 플레이어에 대한 조작은 버린다.
         if (!isCurrent() || player.currentSongId() != songId) return
         val settings = state.value
         when (command) {
-            RoomCommand.Play -> if (mayStartPlayback() && !player.isPlaying.value && !player.pendingPlayback.value) {
+            RoomCommand.Play -> if (mayStartPlayback() && !player.isPlaying && !player.pendingPlayback) {
                 player.setPlaying(true)
             }
             RoomCommand.Pause -> player.setPlaying(false)

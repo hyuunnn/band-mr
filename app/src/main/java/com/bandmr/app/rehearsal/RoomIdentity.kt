@@ -28,9 +28,14 @@ internal class RoomIdentity private constructor(
     }
 
     companion object {
+        private const val ALIAS_PREFIX = "rehearsal-"
+
         fun create(): RoomIdentity {
-            val alias = "rehearsal-" + UUID.randomUUID()
             val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            // 방은 한 번에 하나뿐이라 남은 키는 방이 열린 채 프로세스가 끝난 흔적이다.
+            store.aliases().toList().filter { it.startsWith(ALIAS_PREFIX) }
+                .forEach { runCatching { store.deleteEntry(it) } }
+            val alias = ALIAS_PREFIX + UUID.randomUUID()
             try {
                 val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, store.type)
                 generator.initialize(
