@@ -8,20 +8,13 @@
 #include <stdexcept>
 #include <cstring>
 #include <cmath>
-#include <cstdlib>
+#include <cstdio>
+#include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace {
-bool EnvIsSet(const char* name) {
-#if defined(_MSC_VER)
-    size_t required = 0;
-    return ::getenv_s(&required, nullptr, 0, name) == 0 && required > 0;
-#else
-    return std::getenv(name) != nullptr;
-#endif
-}
-
 ggml_tensor* ApplyRopeExtNormalInplace(ggml_context* ctx, ggml_tensor* tensor, ggml_tensor* pos, int dim_head) {
     return ggml_rope_ext_inplace(ctx, tensor, pos, nullptr, dim_head,
                                  GGML_ROPE_TYPE_NORMAL, 0, 10000.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
@@ -91,20 +84,6 @@ BSRoformer::~BSRoformer() {
     if (ctx_weights_) ggml_free(ctx_weights_);
 }
 
-void BSRoformer::Initialize(const std::string& model_path) {
-    if (EnvIsSet("BSR_FORCE_CPU")) {
-        backend_ = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
-    } else {
-        backend_ = ggml_backend_init_best();
-    }
-    if (!backend_) {
-        throw std::runtime_error("Failed to initialize ggml backend");
-    }
-    std::cout << "Using backend: " << ggml_backend_name(backend_) << std::endl;
-
-    LoadWeights(model_path);
-}
-
 void BSRoformer::Initialize(const std::string& model_path, bool use_gpu, int num_threads) {
     if (use_gpu) {
         backend_ = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_GPU, nullptr);
@@ -115,7 +94,7 @@ void BSRoformer::Initialize(const std::string& model_path, bool use_gpu, int num
             throw std::runtime_error("Failed to initialize ggml GPU (Vulkan) backend");
         }
     } else {
-        backend_ = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
+        backend_ = ggml_backend_cpu_init();
         if (!backend_) {
             throw std::runtime_error("Failed to initialize ggml CPU backend");
         }
@@ -138,8 +117,10 @@ void BSRoformer::LoadWeights(const std::string& path) {
         /*.ctx      = */ &ctx_weights_,
     };
 
-    struct gguf_context* ctx_gguf = gguf_init_from_file(path.c_str(), params);
-    if (!ctx_gguf) {
+    const std::unique_ptr<gguf_context, decltype(&gguf_free)> metadata(
+        gguf_init_from_file(path.c_str(), params), gguf_free);
+    auto* ctx_gguf = metadata.get();
+    if (!ctx_gguf || !ctx_weights_) {
         throw std::runtime_error("Failed to load GGUF file: " + path);
     }
 
@@ -211,13 +192,6 @@ void BSRoformer::LoadWeights(const std::string& path) {
     kv_idx = gguf_find_key(ctx_gguf, (kp + "sample_rate").c_str());
     if (kv_idx >= 0) sample_rate_ = (int)gguf_get_val_u32(ctx_gguf, kv_idx);
     
-    // Inference defaults (optional, fallback to hardcoded values)
-    kv_idx = gguf_find_key(ctx_gguf, (kp + "default_chunk_size").c_str());
-    if (kv_idx >= 0) default_chunk_size_ = (int)gguf_get_val_u32(ctx_gguf, kv_idx);
-    
-    kv_idx = gguf_find_key(ctx_gguf, (kp + "default_num_overlap").c_str());
-    if (kv_idx >= 0) default_num_overlap_ = (int)gguf_get_val_u32(ctx_gguf, kv_idx);
-    
     kv_idx = gguf_find_key(ctx_gguf, (kp + "linear_transformer_depth").c_str());
     if (kv_idx >= 0) {
         int lin_depth = (int)gguf_get_val_u32(ctx_gguf, kv_idx);
@@ -230,9 +204,6 @@ void BSRoformer::LoadWeights(const std::string& path) {
     std::cout << "Model Config: n_fft=" << n_fft_ << ", hop_length=" << hop_length_ 
               << ", num_bands=" << num_bands_ << ", dim=" << dim_ << ", depth=" << depth_ 
               << ", num_stems=" << num_stems_ << ", skip_conn=" << skip_connection_ << std::endl;
-    std::cout << "Inference Defaults: chunk_size=" << default_chunk_size_ 
-              << ", num_overlap=" << default_num_overlap_ << std::endl;
-
     // 2. Allocate backend buffer for ALL tensors
     buffer_weights_ = ggml_backend_alloc_ctx_tensors_from_buft(
         ctx_weights_, 
@@ -243,8 +214,8 @@ void BSRoformer::LoadWeights(const std::string& path) {
     }
 
     // 3. Read data from file and upload to backend
-    FILE* file = fopen(path.c_str(), "rb");
-    if (!file) throw std::runtime_error("Cannot open file");
+    const std::unique_ptr<FILE, decltype(&fclose)> file(fopen(path.c_str(), "rb"), fclose);
+    if (!file) throw std::runtime_error("Cannot open BS-Roformer weights");
     
     size_t data_offset = gguf_get_data_offset(ctx_gguf);
     
@@ -254,13 +225,19 @@ void BSRoformer::LoadWeights(const std::string& path) {
     while (t) {
         int tid = gguf_find_tensor(ctx_gguf, t->name);
         if (tid >= 0) {
-            size_t offset = data_offset + gguf_get_tensor_offset(ctx_gguf, tid);
-            size_t size = ggml_nbytes(t);
+            const size_t offset = gguf_get_tensor_offset(ctx_gguf, tid);
+            const size_t max_offset = static_cast<size_t>(std::numeric_limits<off_t>::max());
+            const size_t size = ggml_nbytes(t);
             
             if (read_buf.size() < size) read_buf.resize(size);
             
-            fseek(file, (long)offset, SEEK_SET);
-            fread(read_buf.data(), 1, size, file);
+            if (data_offset > max_offset || offset > max_offset - data_offset ||
+                fseeko(file.get(), static_cast<off_t>(data_offset + offset), SEEK_SET) != 0) {
+                throw std::runtime_error("Failed to seek to BS-Roformer tensor: " + std::string(t->name));
+            }
+            if (fread(read_buf.data(), 1, size, file.get()) != size) {
+                throw std::runtime_error("Incomplete BS-Roformer tensor: " + std::string(t->name));
+            }
             
             // Upload to backend
             ggml_backend_tensor_set(t, read_buf.data(), 0, size);
@@ -290,8 +267,6 @@ void BSRoformer::LoadWeights(const std::string& path) {
         t = ggml_get_next_tensor(ctx_weights_, t);
     }
     
-    fclose(file);
-    
     int n_tensors = gguf_get_n_tensors(ctx_gguf);
     std::cout << "Loaded " << n_tensors << " tensors" << std::endl;
     
@@ -309,7 +284,6 @@ void BSRoformer::LoadWeights(const std::string& path) {
     }
     std::cout << "Detected MLP layers: " << mlp_num_layers_ << std::endl;
 
-    gguf_free(ctx_gguf);
 }
 
 ggml_tensor* BSRoformer::GetWeight(const std::string& name) const {

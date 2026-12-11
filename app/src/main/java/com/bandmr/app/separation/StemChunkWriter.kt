@@ -1,0 +1,132 @@
+package com.bandmr.app.separation
+
+import com.bandmr.app.audio.DspChain
+import com.bandmr.app.audio.WavReader
+import com.bandmr.app.audio.WavWriter
+import com.bandmr.app.data.Stem
+import com.bandmr.app.separation.DemucsSeparator.Companion.FADE_DIVISOR
+import com.bandmr.app.separation.DemucsSeparator.Companion.chunkPlan
+import com.bandmr.app.separation.DemucsSeparator.Companion.closeWriters
+import com.bandmr.app.separation.DemucsSeparator.Companion.interleavedS16ToPlanar
+import com.bandmr.app.separation.DemucsSeparator.Companion.isAllFinite
+import com.bandmr.app.separation.DemucsSeparator.Companion.weightAt
+import com.bandmr.app.separation.DemucsSeparator.ExecutionBackend
+import java.io.File
+import java.util.concurrent.CancellationException
+
+/** Reads one shared WAV stream and writes overlap-added PCM stems from either model runtime. */
+internal fun separateStemChunks(
+    backend: ExecutionBackend,
+    config: ModelConfig,
+    inputWav: File,
+    outDir: File,
+    seg: Int,
+    onProgress: (Float, String) -> Unit,
+    isCancelled: () -> Boolean,
+    planar: Boolean,
+    infer: (FloatArray, FloatArray) -> Int,
+): Map<Stem, File> {
+    val sr = config.sampleRate
+    val nStems = config.stemOrder.size
+    val fade = seg / FADE_DIVISOR
+    val hop = seg - fade
+
+    val stride = if (planar) 1 else 2
+    val rightOffset = if (planar) seg else 1
+
+    outDir.mkdirs()
+    val stemIndex = HashMap<Stem, Int>()
+    config.stemOrder.forEachIndexed { idx, name ->
+        Stem.fromFileName(name)?.let { stemIndex[it] = idx }
+    }
+    require(stemIndex.isNotEmpty()) { "모델 출력에 유효한 스템이 없습니다" }
+
+    val writers = LinkedHashMap<Stem, WavWriter>()
+    var completed = false
+    try {
+        Stem.entries.forEach { stem ->
+            if (stem !in stemIndex) return@forEach
+            writers[stem] = WavWriter.create(File(outDir, "${stem.fileName}.wav"), sr)
+        }
+
+        // 이전 구간 꼬리(fade 샘플) 보관용: [stem][L/R][fade]
+        val carry = FloatArray(nStems * 2 * fade)
+        val input = FloatArray(2 * seg)
+        val outArr = FloatArray(nStems * 2 * seg)
+        val readShorts = ShortArray(seg * 2)
+        val shortBuf = ShortArray(seg * 2)
+        var chunkIdx = 0
+
+        WavReader(inputWav).use { reader ->
+            require(reader.sampleRate == sr && reader.channels == 2) {
+                "분리 입력은 ${sr}Hz 스테레오 WAV여야 합니다 (got ${reader.sampleRate}Hz/${reader.channels}ch)"
+            }
+            val totalFrames = reader.totalFrames
+            var written = 0L
+            for (chunk in chunkPlan(totalFrames, seg)) {
+                if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
+                val len = reader.read(chunk.pos, readShorts, chunk.len)
+                if (len == 0) break
+                val truncated = len < chunk.len
+                val isLast = chunk.isLast || truncated
+                if (planar) {
+                    interleavedS16ToPlanar(readShorts, len, seg, input)
+                } else {
+                    interleavedS16ToFloat(readShorts, len, input)
+                }
+
+                val outCount = infer(input, outArr)
+
+                if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
+                if (outCount != outArr.size || !isAllFinite(outArr)) {
+                    throw IllegalStateException("${backend.name} 추론 출력이 비정상입니다 (count=$outCount/${outArr.size})")
+                }
+
+                val writable = if (isLast) len else chunk.writable
+                for ((stem, writer) in writers) {
+                    val si = stemIndex.getValue(stem)
+                    val base = si * 2 * seg
+                    val co = si * 2 * fade
+                    for (j in 0 until writable) {
+                        val w = weightAt(j, len, chunkIdx == 0, isLast, fade)
+                        var vl = outArr[base + j * stride] * w
+                        var vr = outArr[base + j * stride + rightOffset] * w
+                        if (chunkIdx > 0 && j < fade) {
+                            vl += carry[co + j]
+                            vr += carry[co + fade + j]
+                        }
+                        shortBuf[j * 2] = DspChain.clampShort(vl)
+                        shortBuf[j * 2 + 1] = DspChain.clampShort(vr)
+                    }
+                    if (!isLast && len > hop) {
+                        for (j in hop until len) {
+                            val w = weightAt(j, len, chunkIdx == 0, false, fade)
+                            carry[co + (j - hop)] = outArr[base + j * stride] * w
+                            carry[co + fade + (j - hop)] = outArr[base + j * stride + rightOffset] * w
+                        }
+                    }
+                    writer.writeShorts(shortBuf, writable * 2)
+                }
+
+                written += writable
+                chunkIdx++
+                onProgress((written.toFloat() / totalFrames).coerceIn(0f, 1f), "분리 중${backend.stageSuffix}… ${chunkIdx}구간")
+                if (truncated) break
+            }
+            if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
+            check(written > 0) { "분리할 오디오 데이터가 없습니다" }
+        }
+        completed = true
+    } finally {
+        closeWriters(writers.values, rethrow = completed)
+    }
+    if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
+    return writers.keys.associateWith { File(outDir, "${it.fileName}.wav") }
+}
+
+/** 16비트 스테레오 입력을 interleaved float로 변환하고 마지막 청크의 꼬리를 0으로 채운다. */
+internal fun interleavedS16ToFloat(src: ShortArray, frames: Int, dst: FloatArray) {
+    val samples = frames * 2
+    for (i in 0 until samples) dst[i] = src[i] / 32768f
+    dst.fill(0f, fromIndex = samples)
+}

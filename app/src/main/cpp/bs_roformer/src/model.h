@@ -27,7 +27,6 @@ public:
     ~BSRoformer();
 
     // Initialize model from GGUF file
-    void Initialize(const std::string& model_path);
     void Initialize(const std::string& model_path, bool use_gpu, int num_threads = 4);
 
     // Get initialized backend name
@@ -62,10 +61,6 @@ public:
     const std::string& GetArchitecture() const { return architecture_; }
     bool HasFinalNorm() const { return has_final_norm_; }
     bool GetTransformerNormOutput() const { return transformer_norm_output_; }
-    
-    // Inference defaults (from GGUF, can be overridden at runtime)
-    int GetDefaultChunkSize() const { return default_chunk_size_; }
-    int GetDefaultNumOverlap() const { return default_num_overlap_; }
     
     // ========== Buffer Accessors ==========
     const std::vector<int>& GetFreqIndices() const { return freq_indices_; }
@@ -162,10 +157,6 @@ private:
     int mlp_num_layers_ = 3;                 // Detected from weights (BS=2 for depth=2)
     int sample_rate_ = 44100;
 
-    // Inference defaults
-    int default_chunk_size_ = 352800;
-    int default_num_overlap_ = 2;
-    
     // Buffers loaded from GGUF
     std::vector<int> freq_indices_;
     std::vector<int> num_bands_per_freq_;

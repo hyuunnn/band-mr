@@ -5,9 +5,6 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtProvider
 import ai.onnxruntime.OrtSession
 import android.util.Log
-import com.bandmr.app.audio.DspChain
-import com.bandmr.app.audio.WavReader
-import com.bandmr.app.audio.WavWriter
 import com.bandmr.app.data.Stem
 import java.io.Closeable
 import java.io.File
@@ -97,126 +94,21 @@ class DemucsSeparator {
         onProgress: (Float, String) -> Unit,
         isCancelled: () -> Boolean,
     ): Map<Stem, File> {
-        val sr = config.sampleRate
-        val nStems = config.stemOrder.size
-        val fade = seg / FADE_DIVISOR
-        val hop = seg - fade
-
-        outDir.mkdirs()
-        val stemIndex = HashMap<Stem, Int>()
-        config.stemOrder.forEachIndexed { idx, name ->
-            Stem.fromFileName(name)?.let { stemIndex[it] = idx }
-        }
-        require(stemIndex.isNotEmpty()) { "모델 출력에 유효한 스템이 없습니다" }
-
-        val writers = LinkedHashMap<Stem, WavWriter>()
-        var completed = false
-        try {
-            Stem.entries.forEach { stem ->
-                if (stem !in stemIndex) return@forEach
-                writers[stem] = WavWriter.create(File(outDir, "${stem.fileName}.wav"), sr)
-            }
-
-            // 이전 구간 꼬리(fade 샘플) 보관용: [stem][L/R][fade]
-            val carry = FloatArray(nStems * 2 * fade)
-            val inPlanar = FloatArray(2 * seg)
-            val outArr = FloatArray(nStems * 2 * seg)
-            val readShorts = ShortArray(seg * 2)
-            val tmpL = FloatArray(seg)
-            val tmpR = FloatArray(seg)
-            val shortBuf = ShortArray(seg * 2)
-            var chunkIdx = 0
-            val inputName = session.inputNames.iterator().next()
-
-            WavReader(inputWav).use { reader ->
-                require(reader.sampleRate == sr && reader.channels == 2) {
-                    "분리 입력은 ${sr}Hz 스테레오 WAV여야 합니다 (got ${reader.sampleRate}Hz/${reader.channels}ch)"
-                }
-                val totalFrames = reader.totalFrames
-                var written = 0L
-                for (chunk in chunkPlan(totalFrames, seg)) {
-                    // 취소는 오류가 아니므로 CancellationException으로 전파한다
-                    // (SeparationService가 Idle 상태로 정리하고 UI에 오류를 띄우지 않음)
-                    if (isCancelled()) throw java.util.concurrent.CancellationException("사용자가 취소했습니다")
-                    val len = reader.read(chunk.pos, readShorts, chunk.len)
-                    if (len == 0) break
-                    // 헤더가 알리는 길이보다 파일이 짧으면(잘린 WAV) 읽힌 만큼만 기록하고 끝낸다
-                    val truncated = len < chunk.len
-                    val isLast = chunk.isLast || truncated
-                    interleavedS16ToPlanar(readShorts, len, seg, inPlanar)
-
-                    // ---- 추론 ----
-                    var outCount = 0
-                    OnnxTensor.createTensor(
-                        env, FloatBuffer.wrap(inPlanar), longArrayOf(1, 2, seg.toLong())
-                    ).use { tensor ->
-                        session.run(mapOf(inputName to tensor)).use { results ->
-                            val outTensor = results.get(0) as OnnxTensor
-                            val fb = outTensor.floatBuffer
-                            fb.rewind()
-                            outCount = minOf(outArr.size, fb.remaining())
-                            fb.get(outArr, 0, outCount)
-                        }
-                    }
-
-                    // 마지막 추론 중 취소되면 다음 청크의 시작 검사가 없다.
-                    if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
-                    if (backend == ExecutionBackend.GPU && (outCount < outArr.size || !isAllFinite(outArr, outCount))) {
-                        throw IllegalStateException("GPU 추론 출력이 비정상입니다 (count=$outCount/${outArr.size})")
-                    }
-
-                    // ---- 오버랩-애드 기록 ----
-                    // 출력 텐서 레이아웃은 [stem][channel][seg] 이므로 stride는 len이 아니라 seg.
-                    val writable = if (isLast) len else chunk.writable
-                    for ((stem, writer) in writers) {
-                        val si = stemIndex.getValue(stem)
-                        val baseL = si * 2 * seg
-                        val baseR = baseL + seg
-                        val co = si * 2 * fade
-                        for (j in 0 until writable) {
-                            var vl = 0f
-                            var vr = 0f
-                            if (j < len) {
-                                val w = weightAt(j, len, chunkIdx == 0, isLast, fade)
-                                vl = outArr[baseL + j] * w
-                                vr = outArr[baseR + j] * w
-                            }
-                            if (chunkIdx > 0 && j < fade) {
-                                vl += carry[co + j]
-                                vr += carry[co + fade + j]
-                            }
-                            tmpL[j] = vl
-                            tmpR[j] = vr
-                        }
-                        if (!isLast && len > hop) {
-                            // 다음 구간과 겹치는 영역은 가중치 적용 후 캐리로 보관
-                            for (j in hop until len) {
-                                val w = weightAt(j, len, chunkIdx == 0, false, fade)
-                                carry[co + (j - hop)] = outArr[baseL + j] * w
-                                carry[co + fade + (j - hop)] = outArr[baseR + j] * w
-                            }
-                        }
-                        var f = 0
-                        while (f < writable) {
-                            shortBuf[f * 2] = DspChain.clampShort(tmpL[f])
-                            shortBuf[f * 2 + 1] = DspChain.clampShort(tmpR[f])
-                            f++
-                        }
-                        writer.writeShorts(shortBuf, writable * 2)
-                    }
-
-                    written += writable
-                    chunkIdx++
-                    onProgress((written.toFloat() / totalFrames).coerceIn(0f, 1f), "분리 중${backend.stageSuffix}… ${chunkIdx}구간")
-                    if (truncated) break
+        val inputName = session.inputNames.first()
+        val inputShape = longArrayOf(1, 2, seg.toLong())
+        return separateStemChunks(
+            backend, config, inputWav, outDir, seg, onProgress, isCancelled, planar = true,
+        ) { input, output ->
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(input), inputShape).use { tensor ->
+                session.run(mapOf(inputName to tensor)).use { results ->
+                    val floats = (results.get(0) as OnnxTensor).floatBuffer
+                    floats.rewind()
+                    val count = floats.remaining()
+                    if (count == output.size) floats.get(output)
+                    count
                 }
             }
-            completed = true
-        } finally {
-            closeWriters(writers.values, rethrow = completed)
         }
-        if (isCancelled()) throw java.util.concurrent.CancellationException("사용자가 취소했습니다")
-        return writers.keys.associateWith { File(outDir, "${it.fileName}.wav") }
     }
 
     internal companion object {

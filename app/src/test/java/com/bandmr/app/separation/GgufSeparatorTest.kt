@@ -38,7 +38,7 @@ class GgufSeparatorTest {
     fun `interleavedS16ToFloat는 활성 구간을 정규화하고 나머지를 0으로 채운다`() {
         val src = shortArrayOf(16384, -16384, 8192, -8192)
         val dst = FloatArray(8) { 99f }
-        GgufSeparator.interleavedS16ToFloat(src, frames = 2, seg = 4, dst = dst)
+        interleavedS16ToFloat(src, frames = 2, dst = dst)
         assertEquals(0.5f, dst[0], 1e-5f)
         assertEquals(-0.5f, dst[1], 1e-5f)
         assertEquals(0.25f, dst[2], 1e-5f)
@@ -72,7 +72,6 @@ class GgufSeparatorTest {
         var processed = false
 
         val separator = GgufSeparator(
-            gpuAvailable = { true },
             openEngine = { _, backend ->
                 assertEquals(ExecutionBackend.GPU, backend)
                 object : GgufSeparator.ChunkEngine {
@@ -158,7 +157,6 @@ class GgufSeparatorTest {
         var gpuClosed = false
 
         val separator = GgufSeparator(
-            gpuAvailable = { true },
             openEngine = { _, backend ->
                 backends += backend
                 if (backend == ExecutionBackend.CPU) {
@@ -200,6 +198,52 @@ class GgufSeparatorTest {
     }
 
     @Test
+    fun `Vulkan 초기화는 복구 마커 안에서 하고 실패하면 CPU로 재시도한다`() {
+        val marker = File(tmp.root, "gpu-attempt")
+        val attempts = mutableListOf<ExecutionBackend>()
+        val tier = Tier.BS_ROFORMER_6
+        val separator = GgufSeparator { _, backend ->
+            attempts += backend
+            if (backend == ExecutionBackend.GPU) {
+                assertTrue(marker.exists())
+                error("Vulkan initialization failed")
+            }
+            assertFalse(marker.exists())
+            object : GgufSeparator.ChunkEngine {
+                override val numStems = tier.stemOrder.size
+                override val sampleRate = PIPELINE_SAMPLE_RATE
+                override fun processChunk(input: FloatArray, output: FloatArray): Int = output.size
+                override fun close() = Unit
+            }
+        }
+
+        separator.separate(
+            tmp.newFile(), ModelConfig(stemOrder = tier.stemOrder), writeStereoWav(20), tmp.newFolder(),
+            segmentSamples = 64, gpuAttemptMarker = marker,
+        )
+
+        assertEquals(listOf(ExecutionBackend.GPU, ExecutionBackend.CPU), attempts)
+        assertFalse(marker.exists())
+    }
+
+    @Test
+    fun `입력 프레임을 읽지 못하면 스템 파일을 분리 결과로 반환하지 않는다`() {
+        val empty = writeStereoWav(0)
+        val headerOnly = writeStereoWav(10)
+        java.io.RandomAccessFile(headerOnly, "rw").use { it.setLength(44) }
+        val tier = Tier.DEMUCS_4_GGUF
+        for (input in listOf(empty, headerOnly)) {
+            val error = assertThrows(IllegalStateException::class.java) {
+                separateStemChunks(
+                    ExecutionBackend.CPU, ModelConfig(stemOrder = tier.stemOrder), input, tmp.newFolder(),
+                    seg = 64, onProgress = { _, _ -> }, isCancelled = { false }, planar = true,
+                ) { _, _ -> throw AssertionError("빈 입력을 추론했습니다") }
+            }
+            assertEquals("분리할 오디오 데이터가 없습니다", error.message)
+        }
+    }
+
+    @Test
     fun `CPU 두 번째 청크의 출력이 부족하거나 비유한 값이 있으면 실패한다`() {
         val inputWav = writeStereoWav(130)
         val modelFile = tmp.newFile("dummy.gguf")
@@ -217,7 +261,6 @@ class GgufSeparatorTest {
             var progressUpdates = 0
             var closed = false
             val separator = GgufSeparator(
-                gpuAvailable = { false },
                 openEngine = { _, backend ->
                     assertEquals(ExecutionBackend.CPU, backend)
                     object : GgufSeparator.ChunkEngine {
@@ -256,20 +299,21 @@ class GgufSeparatorTest {
     }
 
     @Test
-    fun `사용자 취소는 CPU로 폴백하지 않고 CancellationException을 던진다`() {
-        val inputWav = writeStereoWav(100)
+    fun `마지막 청크 추론 중 취소하면 결과를 쓰거나 CPU로 폴백하지 않는다`() {
+        val inputWav = writeStereoWav(20)
         val outDir = tmp.newFolder("out-cancel")
         val modelFile = tmp.newFile("dummy.gguf")
         val backends = mutableListOf<ExecutionBackend>()
+        var cancelled = false
 
         val separator = GgufSeparator(
-            gpuAvailable = { true },
             openEngine = { _, backend ->
                 backends += backend
                 object : GgufSeparator.ChunkEngine {
                     override val numStems = 6
                     override val sampleRate = PIPELINE_SAMPLE_RATE
                     override fun processChunk(input: FloatArray, output: FloatArray): Int {
+                        cancelled = true
                         return output.size
                     }
                     override fun close() {}
@@ -277,8 +321,7 @@ class GgufSeparatorTest {
             },
         )
 
-        var threwCancel = false
-        try {
+        assertThrows(CancellationException::class.java) {
             separator.separate(
                 modelFile = modelFile,
                 config = ModelConfig(stemOrder = Tier.BS_ROFORMER_6.stemOrder),
@@ -286,12 +329,11 @@ class GgufSeparatorTest {
                 outDir = outDir,
                 segmentSamples = 64,
                 preferGpu = true,
-                isCancelled = { true },
+                onProgress = { _, _ -> throw AssertionError("취소 후 진행률이 갱신됐습니다") },
+                isCancelled = { cancelled },
             )
-        } catch (_: CancellationException) {
-            threwCancel = true
         }
-        assertTrue(threwCancel)
+        assertTrue(cancelled)
         assertEquals(listOf(ExecutionBackend.GPU), backends)
         assertFalse(File(outDir, "vocals.wav").exists() && WavReader(File(outDir, "vocals.wav")).use { it.totalFrames > 0 })
     }

@@ -13,53 +13,27 @@ internal object BsRoformerNative {
     private const val CPU_THREADS = 4
 
     fun openEngine(file: File, backend: ExecutionBackend): GgufSeparator.ChunkEngine {
-        val handle = open(file.absolutePath, backend == ExecutionBackend.GPU, CPU_THREADS)
+        GgufNativeLibrary.ensureLoaded()
+        val handle = nativeOpen(file.absolutePath, backend == ExecutionBackend.GPU, CPU_THREADS)
+        check(handle != 0L) { "BS-Roformer 네이티브 엔진을 열지 못했습니다" }
         return Engine(handle)
     }
 
     private class Engine(private var handle: Long) : GgufSeparator.ChunkEngine {
-        override val numStems = getNumStems(handle)
-        override val sampleRate = getSampleRate(handle)
+        override val numStems = nativeGetNumStems(handle)
+        override val sampleRate = nativeGetSampleRate(handle)
 
         override fun processChunk(input: FloatArray, output: FloatArray): Int {
             check(handle != 0L) { "BS-Roformer 엔진이 이미 닫혔습니다" }
-            return BsRoformerNative.processChunk(handle, input, output)
+            return nativeProcessChunk(handle, input, output)
         }
 
         override fun close() {
             val owned = handle
             handle = 0L
-            close(owned)
+            if (owned != 0L) nativeClose(owned)
         }
     }
-
-    fun isVulkanAvailable(): Boolean {
-        return runCatching {
-            GgufNativeLibrary.ensureLoaded()
-            nativeIsVulkanAvailable()
-        }.getOrDefault(false)
-    }
-
-    fun open(modelPath: String, useGpu: Boolean, numThreads: Int): Long {
-        GgufNativeLibrary.ensureLoaded()
-        val handle = nativeOpen(modelPath, useGpu, numThreads)
-        check(handle != 0L) { "BS-Roformer 네이티브 엔진을 열지 못했습니다" }
-        return handle
-    }
-
-    fun getNumStems(handle: Long): Int = nativeGetNumStems(handle)
-
-    fun getSampleRate(handle: Long): Int = nativeGetSampleRate(handle)
-
-    fun processChunk(handle: Long, inputInterleaved: FloatArray, outputStems: FloatArray): Int =
-        nativeProcessChunk(handle, inputInterleaved, outputStems)
-
-    fun close(handle: Long) {
-        if (handle != 0L) nativeClose(handle)
-    }
-
-    @JvmStatic
-    private external fun nativeIsVulkanAvailable(): Boolean
 
     @JvmStatic
     private external fun nativeOpen(modelPath: String, useGpu: Boolean, numThreads: Int): Long

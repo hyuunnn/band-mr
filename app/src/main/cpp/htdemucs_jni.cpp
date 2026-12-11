@@ -12,8 +12,8 @@ namespace {
 using Backend = std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)>;
 
 Backend openBackend(bool useGpu, int threads) {
-    auto handle = ggml_backend_init_by_type(
-        useGpu ? GGML_BACKEND_DEVICE_TYPE_GPU : GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
+    auto handle = useGpu ? ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_GPU, nullptr)
+                         : ggml_backend_cpu_init();
     if (!handle && useGpu) {
         handle = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU, nullptr);
     }

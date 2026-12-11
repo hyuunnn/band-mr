@@ -419,14 +419,13 @@ struct HTDemucs::Impl {
         const int T = n_frames(), F = kNfft / 2;
 
         // Spectrogram, complex-as-channels: channel index c*2 + {re, im}; layout [T, F, 2C].
-        std::vector<std::vector<cplx>> z(C);
         std::vector<float> mag((size_t)2 * C * F * T);
         for (int c = 0; c < C; c++) {
             int frames = 0;
-            z[c] = htdemucs_spec(fft, seg + (size_t)c * L, L, frames);
+            const auto spectrum = htdemucs_spec(fft, seg + (size_t)c * L, L, frames);
             for (size_t i = 0; i < (size_t)F * T; i++) {
-                mag[(size_t)(2 * c) * F * T + i] = (float)z[c][i].real();
-                mag[(size_t)(2 * c + 1) * F * T + i] = (float)z[c][i].imag();
+                mag[(size_t)(2 * c) * F * T + i] = (float)spectrum[i].real();
+                mag[(size_t)(2 * c + 1) * F * T + i] = (float)spectrum[i].imag();
             }
         }
         const double mean = mean_of(mag.data(), mag.size());

@@ -1,9 +1,9 @@
 #include "bs_roformer/inference.h"
-#include <ggml-backend.h>
 #include <android/log.h>
 #include <jni.h>
-#include <cstring>
+#include <cstdint>
 #include <exception>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -26,19 +26,6 @@ Inference* FromHandle(jlong handle) {
 
 extern "C" {
 
-JNIEXPORT jboolean JNICALL
-Java_com_bandmr_app_separation_BsRoformerNative_nativeIsVulkanAvailable(JNIEnv*, jclass) {
-    try {
-        ggml_backend_dev_t dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
-        if (dev == nullptr) {
-            dev = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU);
-        }
-        return dev != nullptr ? JNI_TRUE : JNI_FALSE;
-    } catch (...) {
-        return JNI_FALSE;
-    }
-}
-
 JNIEXPORT jlong JNICALL
 Java_com_bandmr_app_separation_BsRoformerNative_nativeOpen(
     JNIEnv* env,
@@ -56,11 +43,10 @@ Java_com_bandmr_app_separation_BsRoformerNative_nativeOpen(
         ThrowIllegalState(env, "Failed to read model path string");
         return 0;
     }
-    std::string modelPath(pathChars);
-    env->ReleaseStringUTFChars(jModelPath, pathChars);
-
+    auto releasePath = [env, jModelPath](const char* path) { env->ReleaseStringUTFChars(jModelPath, path); };
+    const std::unique_ptr<const char, decltype(releasePath)> modelPath(pathChars, releasePath);
     try {
-        auto* engine = new Inference(modelPath, jUseGpu == JNI_TRUE, static_cast<int>(jNumThreads));
+        auto* engine = new Inference(modelPath.get(), jUseGpu == JNI_TRUE, static_cast<int>(jNumThreads));
         __android_log_print(
             ANDROID_LOG_INFO, kTag,
             "Opened BS-Roformer GGUF: backend=%s stems=%d sr=%d",

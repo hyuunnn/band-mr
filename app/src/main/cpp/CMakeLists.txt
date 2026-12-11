@@ -6,12 +6,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(FetchContent)
 
-# Android arm64-v8a (minSdk 33+): enable dotprod & fp16 vector instructions for ggml-cpu Q8_0 fallback.
-if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -march=armv8.2-a+dotprod+fp16")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -march=armv8.2-a+dotprod+fp16")
-endif()
-
 # Static ggml linked into a single libbsroformer_jni.so
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(GGML_CUDA OFF CACHE BOOL "" FORCE)
@@ -118,7 +112,6 @@ endif()
 # Vendored BSRoformer.cpp core library
 add_library(bs_roformer STATIC
     bs_roformer/src/model.cpp
-    bs_roformer/src/utils.cpp
     bs_roformer/src/inference.cpp
 )
 target_include_directories(bs_roformer
