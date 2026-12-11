@@ -136,7 +136,7 @@ class SeparationService : Service() {
                         onProgress = onProgress,
                         isCancelled = isCancelled,
                     )
-                    ModelRuntime.GGML_BS_ROFORMER -> BsRoformerSeparator().separate(
+                    ModelRuntime.GGML_BS_ROFORMER, ModelRuntime.GGML_DEMUCS -> GgufSeparator.create(tier).separate(
                         modelFile, config, wav, partDir,
                         segmentSamples = tier.segmentSamples,
                         preferGpu = preferGpu,

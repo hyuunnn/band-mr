@@ -11,27 +11,18 @@ import java.io.File
 import java.util.concurrent.CancellationException
 
 /**
- * `BSRoformer.cpp` + `ggml` (Vulkan / CPU) 기반 GGUF 스템 분리기.
- *
- * [DemucsSeparator]와 같은 스트리밍 오버랩-애드 루프([DemucsSeparator.chunkPlan]·[DemucsSeparator.weightAt])와
- * GPU 폴백/크래시 가드([DemucsSeparator.runWithGpuFallback])를 공유해 곡 길이와 무관하게 일정한
- * 메모리(~450 MB)로 동작하고 출력 프레임 수가 입력과 정확히 일치하게 보장한다.
- *
- * 세션(네이티브 `Inference` 인스턴스)은 호출마다 열고 닫아 가중치·그래프 버퍼를 즉시 반환한다.
+ * GGUF 스템 분리기의 청크 처리와 WAV 기록. Vulkan 오류 시 엔진을 닫고 CPU로 재시도한다.
+ * [ChunkEngine.planar]가 거짓이면 BS-Roformer의 스테레오 인터리브 레이아웃을 사용한다.
  */
-class BsRoformerSeparator internal constructor(
-    private val gpuAvailable: () -> Boolean = { BsRoformerNative.isVulkanAvailable() },
-    private val openEngine: (File, ExecutionBackend) -> ChunkEngine = ::openNativeEngine,
+internal class GgufSeparator(
+    private val openEngine: (File, ExecutionBackend) -> ChunkEngine,
+    private val gpuAvailable: () -> Boolean = BsRoformerNative::isVulkanAvailable,
 ) {
-    constructor() : this(
-        gpuAvailable = { BsRoformerNative.isVulkanAvailable() },
-        openEngine = ::openNativeEngine,
-    )
-
     internal interface ChunkEngine : Closeable {
         val numStems: Int
         val sampleRate: Int
-        fun processChunk(inputInterleaved: FloatArray, outputStems: FloatArray): Int
+        val planar: Boolean get() = false
+        fun processChunk(input: FloatArray, output: FloatArray): Int
     }
 
     fun separate(
@@ -83,6 +74,10 @@ class BsRoformerSeparator internal constructor(
         val fade = seg / DemucsSeparator.FADE_DIVISOR
         val hop = seg - fade
 
+        val planar = engine.planar
+        val stride = if (planar) 1 else 2
+        val rightOffset = if (planar) seg else 1
+
         outDir.mkdirs()
         val stemIndex = HashMap<Stem, Int>()
         config.stemOrder.forEachIndexed { idx, name ->
@@ -100,8 +95,7 @@ class BsRoformerSeparator internal constructor(
 
             // 이전 구간 꼬리(fade 샘플) 보관용: [stem][L/R][fade]
             val carry = FloatArray(nStems * 2 * fade)
-            val inInterleaved = FloatArray(2 * seg)
-            // 네이티브 ProcessChunk 출력 레이아웃: [stem][L0, R0, L1, R1, ...] (각 스템 2 * seg)
+            val input = FloatArray(2 * seg)
             val outArr = FloatArray(nStems * 2 * seg)
             val readShorts = ShortArray(seg * 2)
             val tmpL = FloatArray(seg)
@@ -121,9 +115,13 @@ class BsRoformerSeparator internal constructor(
                     if (len == 0) break
                     val truncated = len < chunk.len
                     val isLast = chunk.isLast || truncated
-                    interleavedS16ToFloat(readShorts, len, seg, inInterleaved)
+                    if (planar) {
+                        DemucsSeparator.interleavedS16ToPlanar(readShorts, len, seg, input)
+                    } else {
+                        interleavedS16ToFloat(readShorts, len, seg, input)
+                    }
 
-                    val outCount = engine.processChunk(inInterleaved, outArr)
+                    val outCount = engine.processChunk(input, outArr)
 
                     if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
                     if (outCount != outArr.size || !DemucsSeparator.isAllFinite(outArr)) {
@@ -140,8 +138,8 @@ class BsRoformerSeparator internal constructor(
                             var vr = 0f
                             if (j < len) {
                                 val w = DemucsSeparator.weightAt(j, len, chunkIdx == 0, isLast, fade)
-                                vl = outArr[base + j * 2] * w
-                                vr = outArr[base + j * 2 + 1] * w
+                                vl = outArr[base + j * stride] * w
+                                vr = outArr[base + j * stride + rightOffset] * w
                             }
                             if (chunkIdx > 0 && j < fade) {
                                 vl += carry[co + j]
@@ -153,8 +151,8 @@ class BsRoformerSeparator internal constructor(
                         if (!isLast && len > hop) {
                             for (j in hop until len) {
                                 val w = DemucsSeparator.weightAt(j, len, chunkIdx == 0, false, fade)
-                                carry[co + (j - hop)] = outArr[base + j * 2] * w
-                                carry[co + fade + (j - hop)] = outArr[base + j * 2 + 1] * w
+                                carry[co + (j - hop)] = outArr[base + j * stride] * w
+                                carry[co + fade + (j - hop)] = outArr[base + j * stride + rightOffset] * w
                             }
                         }
                         var f = 0
@@ -181,32 +179,13 @@ class BsRoformerSeparator internal constructor(
     }
 
     internal companion object {
-        private const val TAG = "BsRoformerSeparator"
-        private const val CPU_THREADS = 4
-
-        private fun openNativeEngine(modelFile: File, backend: ExecutionBackend): ChunkEngine {
-            val handle = BsRoformerNative.open(
-                modelPath = modelFile.absolutePath,
-                useGpu = backend == ExecutionBackend.GPU,
-                numThreads = CPU_THREADS,
-            )
-            return NativeChunkEngine(handle)
-        }
-
-        private class NativeChunkEngine(private var handle: Long) : ChunkEngine {
-            override val numStems: Int = BsRoformerNative.getNumStems(handle)
-            override val sampleRate: Int = BsRoformerNative.getSampleRate(handle)
-
-            override fun processChunk(inputInterleaved: FloatArray, outputStems: FloatArray): Int {
-                check(handle != 0L) { "BS-Roformer 엔진이 이미 닫혔습니다" }
-                return BsRoformerNative.processChunk(handle, inputInterleaved, outputStems)
-            }
-
-            override fun close() {
-                val h = handle
-                handle = 0L
-                BsRoformerNative.close(h)
-            }
+        private const val TAG = "GgufSeparator"
+        fun create(tier: Tier): GgufSeparator = when (tier.runtime) {
+            ModelRuntime.GGML_BS_ROFORMER -> GgufSeparator(BsRoformerNative::openEngine)
+            ModelRuntime.GGML_DEMUCS -> GgufSeparator({ file, backend ->
+                DemucsGgufNative.openEngine(file, backend, tier.segmentSamples)
+            })
+            ModelRuntime.ONNX -> error("ONNX 모델은 GGUF 엔진으로 실행할 수 없습니다")
         }
 
         /**

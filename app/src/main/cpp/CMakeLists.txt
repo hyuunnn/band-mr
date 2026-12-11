@@ -126,9 +126,11 @@ target_include_directories(bs_roformer
 )
 target_link_libraries(bs_roformer PUBLIC ggml)
 
-# JNI shared library loaded by BsRoformerNative
+# Share the ggml backend and Vulkan shaders between the two GGUF engines.
 add_library(bsroformer_jni SHARED
     bsroformer_jni.cpp
+    htdemucs_jni.cpp
+    htdemucs/htdemucs.cpp
 )
 target_link_libraries(bsroformer_jni PRIVATE
     bs_roformer

@@ -35,12 +35,15 @@ enum class StemLayout(
 /**
  * 분리 모델 실행 런타임.
  *
- * Demucs·SCNet-Roformer는 ONNX Runtime(WebGPU/CPU), BS-Roformer 6스템은 ggml(Vulkan/CPU)을 쓴다.
+ * ONNX Runtime은 WebGPU/CPU, GGUF는 ggml Vulkan/CPU를 쓴다.
  */
 enum class ModelRuntime {
     ONNX,
     GGML_BS_ROFORMER,
+    GGML_DEMUCS,
 }
+
+private const val MODEL_V4_URL = "https://github.com/hyuunnn/band-mr/releases/download/model-v4/"
 
 /**
  * 다운로드 가능한 온디바이스 분리 모델.
@@ -67,23 +70,45 @@ enum class Tier(
 ) {
     DEMUCS_4(
         id = "demucs-4s",
-        label = "Demucs 4스템",
+        label = "Demucs 4스템 · ONNX",
         description = "보컬 · 드럼 · 베이스 · 그 외 반주",
         layout = StemLayout.FOUR,
-        url = "https://github.com/hyuunnn/band-mr/releases/download/model-v4/htdemucs4s-fp32.onnx",
+        url = MODEL_V4_URL + "htdemucs4s-fp32.onnx",
         sha256 = "46da05af0844769ff1f095a5ed473ed9987cf09ddaf425a1944af296911720a5",
         fileName = "model-4s.onnx",
         approxSizeMb = 236,
     ),
     DEMUCS_6(
         id = "demucs-6s",
-        label = "Demucs 6스템",
+        label = "Demucs 6스템 · ONNX",
         description = "기타 · 피아노 추가, 품질은 4스템보다 조금 낮아요",
         layout = StemLayout.SIX,
-        url = "https://github.com/hyuunnn/band-mr/releases/download/model-v4/htdemucs6s-fp32.onnx",
+        url = MODEL_V4_URL + "htdemucs6s-fp32.onnx",
         sha256 = "d2d04ceaeaa865dd6ab35c41526baecfd7d4353e532b87fe134dc0873a66c597",
         fileName = "model-6s.onnx",
         approxSizeMb = 178,
+    ),
+    DEMUCS_4_GGUF(
+        id = "demucs-4s-gguf",
+        label = "Demucs 4스템 · GGUF",
+        description = "보컬 · 드럼 · 베이스 · 그 외 반주",
+        layout = StemLayout.FOUR,
+        url = MODEL_V4_URL + "htdemucs-42M-v1.0-F16.gguf",
+        sha256 = "0531c009533f69d292f71263815d447ce23224062fbf6335db19d3577efb87c7",
+        fileName = "model-4s.gguf",
+        approxSizeMb = 105,
+        runtime = ModelRuntime.GGML_DEMUCS,
+    ),
+    DEMUCS_6_GGUF(
+        id = "demucs-6s-gguf",
+        label = "Demucs 6스템 · GGUF",
+        description = "기타 · 피아노 추가, 품질은 4스템보다 조금 낮아요",
+        layout = StemLayout.SIX,
+        url = MODEL_V4_URL + "htdemucs_6s-27M-v1.0-F16.gguf",
+        sha256 = "37f766646feb272ab022d83f054f0d395f7326915b3edd72535adb7c432aba13",
+        fileName = "model-6s.gguf",
+        approxSizeMb = 74,
+        runtime = ModelRuntime.GGML_DEMUCS,
     ),
     /**
      * ZFTurbo SCNet-Roformer (MUSDB18HQ + MoisesDB). 학습은 8초지만 온디바이스는 6초(262144).
@@ -95,7 +120,7 @@ enum class Tier(
         label = "SCNet-Roformer",
         description = "보컬 · 드럼 · 베이스 · 그 외 반주. Demucs 4스템보다 더 깔끔하게 분리하지만 시간과 메모리를 더 써요",
         layout = StemLayout.FOUR,
-        url = "https://github.com/hyuunnn/band-mr/releases/download/model-v4/scnet-roformer-fp32.onnx",
+        url = MODEL_V4_URL + "scnet-roformer-fp32.onnx",
         sha256 = "7777822fe7728fda31ef71202004ada28997a056997b48c7b31542e258c4d620",
         fileName = "model-scnet-roformer.onnx",
         approxSizeMb = 152,
@@ -110,7 +135,7 @@ enum class Tier(
         label = "BS-Roformer 6스템",
         description = "보컬 · 드럼 · 베이스 · 기타 · 피아노 · 그 외 반주. Demucs 6스템보다 깔끔하게 분리하지만 시간이 더 걸려요",
         layout = StemLayout.SIX,
-        url = "https://github.com/hyuunnn/band-mr/releases/download/model-v4/BS-RoFormer-SW-6stem-fp16.gguf",
+        url = MODEL_V4_URL + "BS-RoFormer-SW-6stem-fp16.gguf",
         sha256 = "f4bb0d024db4cbb1d38c043652f7277d830e25babafcf013403ee7344641a82a",
         fileName = "model-bs-roformer-6s.gguf",
         approxSizeMb = 350,
@@ -119,9 +144,10 @@ enum class Tier(
         stemOrder = listOf("bass", "drums", "other", "vocals", "guitar", "piano"),
     );
 
-    /** 라이브러리·플레이어 칩. Demucs는 4/6스템만, Roformer 계열은 모델 이름을 표시한다. */
+    /** 라이브러리·플레이어 칩에 분리 결과를 만든 모델을 표시한다. */
     val chipLabel: String get() = when (this) {
         DEMUCS_4, DEMUCS_6 -> layout.label
+        DEMUCS_4_GGUF, DEMUCS_6_GGUF -> "${layout.label} GGUF"
         SCNET_ROFORMER -> label
         BS_ROFORMER_6 -> "BS-Roformer"
     }

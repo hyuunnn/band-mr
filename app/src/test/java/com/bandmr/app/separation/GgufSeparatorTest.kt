@@ -16,13 +16,13 @@ import java.io.File
 import java.util.concurrent.CancellationException
 import kotlin.math.abs
 
-class BsRoformerSeparatorTest {
+class GgufSeparatorTest {
 
     @get:Rule
     val tmp = TemporaryFolder()
 
     private fun writeStereoWav(frames: Int): File {
-        val file = tmp.newFile("input_${frames}.wav")
+        val file = File.createTempFile("input_${frames}_", ".wav", tmp.root)
         WavWriter.create(file, PIPELINE_SAMPLE_RATE).use { w ->
             val buf = ShortArray(frames * 2)
             for (i in 0 until frames) {
@@ -38,7 +38,7 @@ class BsRoformerSeparatorTest {
     fun `interleavedS16ToFloat는 활성 구간을 정규화하고 나머지를 0으로 채운다`() {
         val src = shortArrayOf(16384, -16384, 8192, -8192)
         val dst = FloatArray(8) { 99f }
-        BsRoformerSeparator.interleavedS16ToFloat(src, frames = 2, seg = 4, dst = dst)
+        GgufSeparator.interleavedS16ToFloat(src, frames = 2, seg = 4, dst = dst)
         assertEquals(0.5f, dst[0], 1e-5f)
         assertEquals(-0.5f, dst[1], 1e-5f)
         assertEquals(0.25f, dst[2], 1e-5f)
@@ -48,40 +48,55 @@ class BsRoformerSeparatorTest {
 
     @Test
     fun `6스템 스트리밍 오버랩-애드는 원본 길이와 스템별 L R 매핑을 정확히 보존한다`() {
+        assertStereoLayout(planar = false)
+        assertStereoLayout(planar = true)
+    }
+
+    private fun assertStereoLayout(planar: Boolean) {
         val totalFrames = 260
         val seg = 64
         val inputWav = writeStereoWav(totalFrames)
-        val outDir = tmp.newFolder("out")
-        val modelFile = tmp.newFile("dummy.gguf")
-        val stemOrder = Tier.BS_ROFORMER_6.stemOrder
+        val outDir = tmp.newFolder()
+        val modelFile = tmp.newFile()
+        val tier = if (planar) Tier.DEMUCS_6_GGUF else Tier.BS_ROFORMER_6
+        val stemOrder = tier.stemOrder
         val stemValues = listOf(
-            0.10f to -0.10f, // 0: bass
-            0.20f to -0.20f, // 1: drums
+            0.10f to -0.10f, // 0
+            0.20f to -0.20f, // 1
             0.30f to -0.30f, // 2: other
             0.40f to -0.40f, // 3: vocals
             0.50f to -0.50f, // 4: guitar
             0.60f to -0.60f, // 5: piano
         )
         var closed = false
+        var processed = false
 
-        val separator = BsRoformerSeparator(
+        val separator = GgufSeparator(
             gpuAvailable = { true },
             openEngine = { _, backend ->
                 assertEquals(ExecutionBackend.GPU, backend)
-                object : BsRoformerSeparator.ChunkEngine {
+                object : GgufSeparator.ChunkEngine {
                     override val numStems = 6
                     override val sampleRate = PIPELINE_SAMPLE_RATE
-                    override fun processChunk(inputInterleaved: FloatArray, outputStems: FloatArray): Int {
-                        assertEquals(seg * 2, inputInterleaved.size)
+                    override val planar = planar
+                    override fun processChunk(input: FloatArray, output: FloatArray): Int {
+                        assertEquals(seg * 2, input.size)
+                        if (!processed) {
+                            val right = if (planar) seg + 1 else 3
+                            assertEquals(50f / 32768f, input[if (planar) 1 else 2], 0f)
+                            assertEquals(-40f / 32768f, input[right], 0f)
+                            processed = true
+                        }
                         for (s in 0 until 6) {
                             val (vl, vr) = stemValues[s]
                             val base = s * 2 * seg
                             for (j in 0 until seg) {
-                                outputStems[base + j * 2] = vl
-                                outputStems[base + j * 2 + 1] = vr
+                                val sample = if (planar) j else j * 2
+                                output[base + sample] = vl
+                                output[base + sample + if (planar) seg else 1] = vr
                             }
                         }
-                        return outputStems.size
+                        return output.size
                     }
 
                     override fun close() {
@@ -142,22 +157,22 @@ class BsRoformerSeparatorTest {
         var gpuClosedBeforeCpuOpen = false
         var gpuClosed = false
 
-        val separator = BsRoformerSeparator(
+        val separator = GgufSeparator(
             gpuAvailable = { true },
             openEngine = { _, backend ->
                 backends += backend
                 if (backend == ExecutionBackend.CPU) {
                     gpuClosedBeforeCpuOpen = gpuClosed
                 }
-                object : BsRoformerSeparator.ChunkEngine {
+                object : GgufSeparator.ChunkEngine {
                     override val numStems = 6
                     override val sampleRate = PIPELINE_SAMPLE_RATE
-                    override fun processChunk(inputInterleaved: FloatArray, outputStems: FloatArray): Int {
-                        java.util.Arrays.fill(outputStems, 0.25f)
+                    override fun processChunk(input: FloatArray, output: FloatArray): Int {
+                        java.util.Arrays.fill(output, 0.25f)
                         if (backend == ExecutionBackend.GPU) {
-                            outputStems[10] = Float.NaN
+                            output[10] = Float.NaN
                         }
-                        return outputStems.size
+                        return output.size
                     }
 
                     override fun close() {
@@ -201,19 +216,19 @@ class BsRoformerSeparatorTest {
             var chunks = 0
             var progressUpdates = 0
             var closed = false
-            val separator = BsRoformerSeparator(
+            val separator = GgufSeparator(
                 gpuAvailable = { false },
                 openEngine = { _, backend ->
                     assertEquals(ExecutionBackend.CPU, backend)
-                    object : BsRoformerSeparator.ChunkEngine {
+                    object : GgufSeparator.ChunkEngine {
                         override val numStems = 6
                         override val sampleRate = PIPELINE_SAMPLE_RATE
 
-                        override fun processChunk(inputInterleaved: FloatArray, outputStems: FloatArray): Int {
+                        override fun processChunk(input: FloatArray, output: FloatArray): Int {
                             chunks++
-                            if (chunks == 2) return invalidOutput(outputStems)
-                            outputStems.fill(0.25f)
-                            return outputStems.size
+                            if (chunks == 2) return invalidOutput(output)
+                            output.fill(0.25f)
+                            return output.size
                         }
 
                         override fun close() {
@@ -247,15 +262,15 @@ class BsRoformerSeparatorTest {
         val modelFile = tmp.newFile("dummy.gguf")
         val backends = mutableListOf<ExecutionBackend>()
 
-        val separator = BsRoformerSeparator(
+        val separator = GgufSeparator(
             gpuAvailable = { true },
             openEngine = { _, backend ->
                 backends += backend
-                object : BsRoformerSeparator.ChunkEngine {
+                object : GgufSeparator.ChunkEngine {
                     override val numStems = 6
                     override val sampleRate = PIPELINE_SAMPLE_RATE
-                    override fun processChunk(inputInterleaved: FloatArray, outputStems: FloatArray): Int {
-                        return outputStems.size
+                    override fun processChunk(input: FloatArray, output: FloatArray): Int {
+                        return output.size
                     }
                     override fun close() {}
                 }

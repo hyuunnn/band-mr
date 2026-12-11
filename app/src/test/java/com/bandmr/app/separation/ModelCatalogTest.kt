@@ -33,7 +33,10 @@ class ModelCatalogTest {
     @Test
     fun `모델별 레이아웃과 세그먼트 길이와 런타임이 일치한다`() {
         assertEquals(
-            listOf(Tier.DEMUCS_4, Tier.DEMUCS_6, Tier.SCNET_ROFORMER, Tier.BS_ROFORMER_6),
+            listOf(
+                Tier.DEMUCS_4, Tier.DEMUCS_6, Tier.DEMUCS_4_GGUF, Tier.DEMUCS_6_GGUF,
+                Tier.SCNET_ROFORMER, Tier.BS_ROFORMER_6,
+            ),
             Tier.entries,
         )
         assertEquals(StemLayout.FOUR, Tier.DEMUCS_4.layout)
@@ -50,6 +53,27 @@ class ModelCatalogTest {
         assertEquals(ModelRuntime.ONNX, Tier.DEMUCS_6.runtime)
         assertEquals(ModelRuntime.ONNX, Tier.SCNET_ROFORMER.runtime)
         assertEquals(ModelRuntime.GGML_BS_ROFORMER, Tier.BS_ROFORMER_6.runtime)
+    }
+
+    @Test
+    fun `Demucs GGUF는 별도 파일과 동일한 스템 순서로 등록된다`() {
+        for ((onnx, gguf) in listOf(Tier.DEMUCS_4 to Tier.DEMUCS_4_GGUF, Tier.DEMUCS_6 to Tier.DEMUCS_6_GGUF)) {
+            assertEquals(onnx.id + "-gguf", gguf.id)
+            assertEquals(Tier.findById(gguf.id), gguf)
+            assertEquals(ModelRuntime.GGML_DEMUCS, gguf.runtime)
+            assertEquals(onnx.layout, gguf.layout)
+            assertEquals(onnx.stemOrder, gguf.stemOrder)
+            assertEquals(onnx.segmentSamples, gguf.segmentSamples)
+            assertEquals(onnx.fileName.replace(".onnx", ".gguf"), gguf.fileName)
+        }
+        assertEquals(
+            "https://github.com/hyuunnn/band-mr/releases/download/model-v4/htdemucs-42M-v1.0-F16.gguf",
+            Tier.DEMUCS_4_GGUF.url,
+        )
+        assertEquals(
+            "https://github.com/hyuunnn/band-mr/releases/download/model-v4/htdemucs_6s-27M-v1.0-F16.gguf",
+            Tier.DEMUCS_6_GGUF.url,
+        )
     }
 
     @Test

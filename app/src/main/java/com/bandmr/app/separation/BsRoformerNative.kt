@@ -1,5 +1,8 @@
 package com.bandmr.app.separation
 
+import com.bandmr.app.separation.DemucsSeparator.ExecutionBackend
+import java.io.File
+
 /**
  * `BSRoformer.cpp` + `ggml` (Vulkan / CPU) JNI 브리지.
  *
@@ -7,20 +10,38 @@ package com.bandmr.app.separation
  * JVM 단위 테스트에서도 안전하게 참조할 수 있도록 로딩 실패를 지연 보고한다.
  */
 internal object BsRoformerNative {
-    private val loadError: Throwable? = try {
-        System.loadLibrary("bsroformer_jni")
-        null
-    } catch (t: Throwable) {
-        t
+    private const val CPU_THREADS = 4
+
+    fun openEngine(file: File, backend: ExecutionBackend): GgufSeparator.ChunkEngine {
+        val handle = open(file.absolutePath, backend == ExecutionBackend.GPU, CPU_THREADS)
+        return Engine(handle)
+    }
+
+    private class Engine(private var handle: Long) : GgufSeparator.ChunkEngine {
+        override val numStems = getNumStems(handle)
+        override val sampleRate = getSampleRate(handle)
+
+        override fun processChunk(input: FloatArray, output: FloatArray): Int {
+            check(handle != 0L) { "BS-Roformer 엔진이 이미 닫혔습니다" }
+            return BsRoformerNative.processChunk(handle, input, output)
+        }
+
+        override fun close() {
+            val owned = handle
+            handle = 0L
+            close(owned)
+        }
     }
 
     fun isVulkanAvailable(): Boolean {
-        if (loadError != null) return false
-        return runCatching { nativeIsVulkanAvailable() }.getOrDefault(false)
+        return runCatching {
+            GgufNativeLibrary.ensureLoaded()
+            nativeIsVulkanAvailable()
+        }.getOrDefault(false)
     }
 
     fun open(modelPath: String, useGpu: Boolean, numThreads: Int): Long {
-        loadError?.let { throw UnsatisfiedLinkError("libbsroformer_jni 로드 실패: ${it.message}") }
+        GgufNativeLibrary.ensureLoaded()
         val handle = nativeOpen(modelPath, useGpu, numThreads)
         check(handle != 0L) { "BS-Roformer 네이티브 엔진을 열지 못했습니다" }
         return handle
@@ -58,4 +79,13 @@ internal object BsRoformerNative {
 
     @JvmStatic
     private external fun nativeClose(handle: Long)
+}
+
+/** Both backends share the same native library and Vulkan shader binaries. */
+internal object GgufNativeLibrary {
+    private val loadResult = runCatching { System.loadLibrary("bsroformer_jni") }
+
+    fun ensureLoaded() {
+        loadResult.getOrThrow()
+    }
 }

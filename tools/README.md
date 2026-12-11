@@ -29,6 +29,10 @@ python export_scnet_roformer_onnx.py ./exported
 
 세부 변환 코드는 [Demucs](export_demucs_onnx.py) · [SCNet-Roformer](export_scnet_roformer_onnx.py)를 참고한다.
 
+# Demucs 4·6스템 FP16 GGUF
+
+[model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)에서 `htdemucs-42M-v1.0-F16.gguf`와 `htdemucs_6s-27M-v1.0-F16.gguf`를 내려받는다. 두 파일의 출처는 [thepatch/htdemucs-GGUF](https://huggingface.co/thepatch/htdemucs-GGUF/tree/2108da44a1102a16b96046977fd4c079435a072c)이며, [ModelCatalog.kt](../app/src/main/java/com/bandmr/app/separation/ModelCatalog.kt)에 배포본 SHA-256을 핀한다. GGUF와 ONNX는 별도 ID로 등록하며, 같은 262,144프레임 청크·25% 오버랩·끝 0 패딩·스템 순서로 처리한다.
+
 # BS-Roformer SW 6스템 GGUF
 
 [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)의 `BS-RoFormer-SW-6stem-fp16.gguf`는 studio409의 FP16 변환본과 동일하다. 출처와 가중치 라이선스 표기는 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md), SHA-256 핀은 [ModelCatalog.kt](../app/src/main/java/com/bandmr/app/separation/ModelCatalog.kt)를 참고한다.

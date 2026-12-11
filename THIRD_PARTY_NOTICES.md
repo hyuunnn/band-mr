@@ -11,7 +11,7 @@ Demucs 가중치는 연구 목적으로만 제공되고, 학습 데이터 MUSDB1
 비상업 연구용(CC BY-NC-SA 4.0)입니다. 따라서 이 앱이 내려받는 모델과 분리 결과를
 상업적으로 이용하거나 재배포하지 마세요.
 
-## Demucs 모델 가중치 (ONNX 변환 포함)
+## Demucs 모델 가중치 (GGUF 및 ONNX 변환 포함)
 
 `htdemucs`(4스템)·`htdemucs_6s`(6스템) 사전학습 가중치를 ONNX로 변환한 모델 파일
 (이 저장소 GitHub Releases `model-v4`의 `htdemucs4s-fp32.onnx`·`htdemucs6s-fp32.onnx`)은
@@ -19,6 +19,11 @@ Demucs 가중치는 연구 목적으로만 제공되고, 학습 데이터 MUSDB1
 파생되었습니다. 아래 MIT 라이선스는 Demucs 코드에 적용됩니다. 가중치는 MIT 대상이 아니며
 연구 목적으로만 제공된다고 저자가 밝혔습니다([facebookresearch/demucs#327](https://github.com/facebookresearch/demucs/issues/327)).
 학습 데이터는 MUSDB18HQ(연구용 라이선스)와 Meta 내부 추가 곡입니다.
+
+GGUF 버전은 [Band MR `model-v4`](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)의
+`htdemucs-42M-v1.0-F16.gguf`와 `htdemucs_6s-27M-v1.0-F16.gguf`를 내려받습니다. 두 파일은
+[thepatch/htdemucs-GGUF](https://huggingface.co/thepatch/htdemucs-GGUF/tree/2108da44a1102a16b96046977fd4c079435a072c)의 변환본과 바이트 단위로 같습니다.
+원본 체크포인트는 `955717e8-8726e21a.th`와 `5c90dfd2-34c22ccb.th`입니다. 가중치에는 위 원저자 고지와 학습 데이터 조건을 적용합니다.
 
 ```
 MIT License
@@ -92,17 +97,22 @@ studio409 모델 카드의 MIT 표기와 별개로, ONNX 모델 카드는 MIT가
 라이선스가 명시되지 않은 사전학습 가중치를 구분합니다.
 모델 아키텍처 구현은 [lucidrains/BS-RoFormer](https://github.com/lucidrains/BS-RoFormer)의 MIT 코드를 기반으로 합니다.
 
-## BSRoformer.cpp / ggml
+## BSRoformer.cpp / stems.cpp / ggml
 
 BS-Roformer 6스템의 온디바이스 Vulkan/CPU 추론에
 [chenmozhijin/BSRoformer.cpp](https://github.com/chenmozhijin/BSRoformer.cpp)와
-[ggml-org/ggml](https://github.com/ggml-org/ggml)을 사용합니다.
+[ggml-org/ggml](https://github.com/ggml-org/ggml)을 사용합니다. Demucs 4·6스템 GGUF의 그래프, STFT와 가중치 로더는
+[stems.cpp `ea608c2`](https://github.com/betweentwomidnights/stems.cpp/tree/ea608c2a1f2db45a6aac5d4c23bf9446ff9a1548)에서 가져와
+262,144프레임 입력으로 실행하도록 수정했습니다.
 
 ```
 MIT License
 
 Copyright (c) 2026 沉默の金 <cmzj@cmzj.org>
 Copyright (c) 2023-2026 The ggml authors
+Copyright (c) 2026 ath (tinycrops)
+Portions (src/gguf_model.h, src/wav.h, src/serve/http.h, CMakeLists.txt, build.sh, build.cmd)
+Copyright (c) 2026 betweentwomidnights
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
