@@ -33,11 +33,20 @@ enum class StemLayout(
 }
 
 /**
+ * 분리 모델 실행 런타임.
+ *
+ * Demucs·SCNet-Roformer는 ONNX Runtime(WebGPU/CPU), BS-Roformer 6스템은 ggml(Vulkan/CPU)을 쓴다.
+ */
+enum class ModelRuntime {
+    ONNX,
+    GGML_BS_ROFORMER,
+}
+
+/**
  * 다운로드 가능한 온디바이스 분리 모델.
  *
- * 모델은 GitHub Releases `model-v4`에서 내려받는다. [id]는 모델 파일 경로와 곡의 분리 기록에 쓰인다.
- *
- * 모델을 다시 올리면 SHA-256을 반드시 갱신할 것 (export 스크립트가 해시 출력).
+ * [id]는 모델 파일 경로와 곡의 분리 기록에 쓰인다.
+ * 모델을 다시 올리면 SHA-256을 반드시 갱신할 것 (export 스크립트·배포본 해시).
  */
 enum class Tier(
     val id: String,
@@ -52,6 +61,9 @@ enum class Tier(
     val sha256: String,
     val fileName: String,
     val approxSizeMb: Int,
+    val segmentSamples: Int = 262_144,
+    val runtime: ModelRuntime = ModelRuntime.ONNX,
+    val stemOrder: List<String> = layout.stemOrder,
 ) {
     DEMUCS_4(
         id = "demucs-4s",
@@ -87,12 +99,32 @@ enum class Tier(
         sha256 = "7777822fe7728fda31ef71202004ada28997a056997b48c7b31542e258c4d620",
         fileName = "model-scnet-roformer.onnx",
         approxSizeMb = 152,
+    ),
+    /**
+     * BS-Roformer SW 6스템 (FP16 GGUF). ggml Vulkan/CPU 엔진으로 4초(176400) 청크를 분리한다.
+     * 시간축 어텐션은 ggml Flash Attention으로 처리해 ONNX WebGPU 경로의 큰 점수 텐서 생성을 줄인다.
+     * GGUF 출력 순서는 bass, drums, other, vocals, guitar, piano다.
+     */
+    BS_ROFORMER_6(
+        id = "bs-roformer-6s",
+        label = "BS-Roformer 6스템",
+        description = "보컬 · 드럼 · 베이스 · 기타 · 피아노 · 그 외 반주. Demucs 6스템보다 깔끔하게 분리하지만 시간이 더 걸려요",
+        layout = StemLayout.SIX,
+        url = "https://github.com/hyuunnn/band-mr/releases/download/model-v4/BS-RoFormer-SW-6stem-fp16.gguf",
+        sha256 = "f4bb0d024db4cbb1d38c043652f7277d830e25babafcf013403ee7344641a82a",
+        fileName = "model-bs-roformer-6s.gguf",
+        approxSizeMb = 350,
+        segmentSamples = 176_400,
+        runtime = ModelRuntime.GGML_BS_ROFORMER,
+        stemOrder = listOf("bass", "drums", "other", "vocals", "guitar", "piano"),
     );
 
-    /** 라이브러리 칩. Demucs는 4/6스템만, SCNet-Roformer는 모델 이름. */
-    val chipLabel: String get() = if (this == SCNET_ROFORMER) label else layout.label
-    val segmentSamples: Int get() = 262_144
-    val stemOrder: List<String> get() = layout.stemOrder
+    /** 라이브러리·플레이어 칩. Demucs는 4/6스템만, Roformer 계열은 모델 이름을 표시한다. */
+    val chipLabel: String get() = when (this) {
+        DEMUCS_4, DEMUCS_6 -> layout.label
+        SCNET_ROFORMER -> label
+        BS_ROFORMER_6 -> "BS-Roformer"
+    }
 
     companion object {
         const val LEGACY_LABEL = "이전 모델"

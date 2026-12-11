@@ -14,6 +14,7 @@ val keystoreProps = Properties().apply {
 android {
     namespace = "com.bandmr.app"
     compileSdk = 37
+    ndkVersion = "29.0.14206865"
 
     defaultConfig {
         applicationId = "com.bandmr.app"
@@ -28,6 +29,21 @@ android {
             // x86/x86_64는 에뮬레이터 전용이다. minSdk 33 실기기는 전부 arm64-v8a.
             // (Apple Silicon 에뮬레이터도 arm64-v8a라 개발에 지장 없음)
             abiFilters += "arm64-v8a"
+        }
+
+        externalNativeBuild {
+            cmake {
+                abiFilters += "arm64-v8a"
+                // Debug APK에서도 ggml Vulkan/CPU 추론·STFT가 Release 속도로 동작하도록 최적화한다
+                arguments += "-DCMAKE_BUILD_TYPE=Release"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.31.6"
         }
     }
 

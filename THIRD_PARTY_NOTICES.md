@@ -76,6 +76,53 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## BS-Roformer SW 6스템 가중치 (GGUF 변환 포함)
+
+`bs-roformer-6s` 모델은 [Band MR `model-v4`](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)의
+`BS-RoFormer-SW-6stem-fp16.gguf`를 내려받아 사용합니다. 이 파일은
+[studio409/BSRoformer-SW-6Stem-GGUF](https://huggingface.co/studio409/BSRoformer-SW-6Stem-GGUF/blob/e34d663/bs_roformer_sw_6stem-F16.gguf)의
+`bs_roformer_sw_6stem-F16.gguf`와 내용이 같습니다.
+SHA-256은 `f4bb0d024db4cbb1d38c043652f7277d830e25babafcf013403ee7344641a82a`입니다.
+
+studio409는 [elicwhite의 ONNX 변환본](https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx)을
+관련 배포본으로 소개합니다. ONNX 모델 카드는 `jarredou`가 재게시한 `BS-ROFO-SW-Fixed` 가중치를 사용했다고 밝힙니다.
+현재 [체크포인트 미러](https://huggingface.co/enerjazzer/BS-ROFO-SW-Fixed)의 라이선스 표기는 `unknown`입니다.
+학습 주체, 학습 데이터 및 원본 가중치의 이용·재배포 조건은 확인되지 않았습니다.
+studio409 모델 카드의 MIT 표기와 별개로, ONNX 모델 카드는 MIT가 적용되는 구현·추론·변환 코드와
+라이선스가 명시되지 않은 사전학습 가중치를 구분합니다.
+모델 아키텍처 구현은 [lucidrains/BS-RoFormer](https://github.com/lucidrains/BS-RoFormer)의 MIT 코드를 기반으로 합니다.
+
+## BSRoformer.cpp / ggml
+
+BS-Roformer 6스템의 온디바이스 Vulkan/CPU 추론에
+[chenmozhijin/BSRoformer.cpp](https://github.com/chenmozhijin/BSRoformer.cpp)와
+[ggml-org/ggml](https://github.com/ggml-org/ggml)을 사용합니다.
+
+```
+MIT License
+
+Copyright (c) 2026 沉默の金 <cmzj@cmzj.org>
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## ONNX Runtime
 
 앱 내 추론에 [onnxruntime-android](https://github.com/microsoft/onnxruntime) 사용.

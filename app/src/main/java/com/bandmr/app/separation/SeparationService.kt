@@ -121,17 +121,30 @@ class SeparationService : Service() {
                 decodeContext.ensureActive()
 
                 partDir.deleteRecursively()
-                val stems = DemucsSeparator().separate(
-                    modelFile, ModelConfig(stemOrder = tier.stemOrder), wav, partDir,
-                    segmentSamples = tier.segmentSamples,
-                    preferGpu = preferGpu,
-                    gpuAttemptMarker = gpuMarker,
-                    onProgress = { p, stage ->
-                        // 추론 후 취소 확인과 이 콜백 사이에 취소돼도 상태를 되살리지 않는다.
-                        if (self?.isActive == true) setState(SepState.Running(songId, stage, p))
-                    },
-                    isCancelled = { self?.isActive != true },
-                )
+                val onProgress: (Float, String) -> Unit = { p, stage ->
+                    // 추론 후 취소 확인과 이 콜백 사이에 취소돼도 상태를 되살리지 않는다.
+                    if (self?.isActive == true) setState(SepState.Running(songId, stage, p))
+                }
+                val isCancelled: () -> Boolean = { self?.isActive != true }
+                val config = ModelConfig(stemOrder = tier.stemOrder)
+                val stems = when (tier.runtime) {
+                    ModelRuntime.ONNX -> DemucsSeparator().separate(
+                        modelFile, config, wav, partDir,
+                        segmentSamples = tier.segmentSamples,
+                        preferGpu = preferGpu,
+                        gpuAttemptMarker = gpuMarker,
+                        onProgress = onProgress,
+                        isCancelled = isCancelled,
+                    )
+                    ModelRuntime.GGML_BS_ROFORMER -> BsRoformerSeparator().separate(
+                        modelFile, config, wav, partDir,
+                        segmentSamples = tier.segmentSamples,
+                        preferGpu = preferGpu,
+                        gpuAttemptMarker = gpuMarker,
+                        onProgress = onProgress,
+                        isCancelled = isCancelled,
+                    )
+                }
                 check(stems.isNotEmpty()) { "분리 결과가 없습니다" }
                 // 취소를 확인한 뒤 파일·DB를 함께 확정한다. DB 갱신을 IO 밖에 두면 복귀 시
                 // 취소가 전달되어 파일만 새 결과로 바뀔 수 있다.
