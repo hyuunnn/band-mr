@@ -29,6 +29,12 @@ python export_scnet_roformer_onnx.py ./exported
 
 세부 변환 코드는 [Demucs](export_demucs_onnx.py) · [SCNet-Roformer](export_scnet_roformer_onnx.py)를 참고한다.
 
+# BS-Roformer SW 6스템 GGUF
+
+[model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)의 `BS-RoFormer-SW-6stem-fp16.gguf`는 studio409의 FP16 변환본과 동일하다. 출처와 가중치 라이선스 표기는 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md), SHA-256 핀은 [ModelCatalog.kt](../app/src/main/java/com/bandmr/app/separation/ModelCatalog.kt)를 참고한다.
+
+앱은 Vulkan으로 4초 청크를 처리하고 오류 시 CPU로 전환한다. ggml의 Flash Attention은 ONNX WebGPU 실측에서 병목이었던 시간축 어텐션의 중간 텐서 읽기·쓰기를 줄인다.
+
 # AI OFF 제거 DSP 기준 구현
 
 [ai_off_dsp_reference.py](ai_off_dsp_reference.py)는 앱의 `SpectralStage`·`DspChain`과 같은 계산을 numpy로 옮긴 것이다. 같은 입력에서 앱 출력과 PCM16 ±1 LSB 안으로 맞는다.

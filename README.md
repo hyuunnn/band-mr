@@ -43,7 +43,7 @@ AI OFF는 모델 없이 동작하는 근사 처리입니다.
 
 Demucs 6스템은 기타·피아노를 더 분리합니다. 보컬·드럼·베이스 품질은 4스템보다 조금 낮고, 피아노에는 다른 소리가 섞일 수 있습니다.
 SCNet-Roformer는 Demucs 4스템보다 분리 품질이 더 높지만 시간과 메모리를 더 쓰며, 메모리 4GB 이상인 기기를 권장합니다.
-Demucs와 SCNet-Roformer는 약 6초씩 ONNX Runtime으로, BS-Roformer SW는 4초씩 ggml로 처리합니다.
+Demucs와 SCNet-Roformer는 약 6초씩 ONNX Runtime으로, BS-Roformer SW는 FP16 GGUF 모델을 4초씩 ggml로 처리합니다.
 지원 기기에서는 GPU 가속을 기본 사용합니다. ONNX Runtime은 WebGPU, ggml은 Vulkan을 사용하고, 오류가 나면 자동으로 CPU로 전환됩니다. GPU 가속은 설정에서 켜고 끌 수 있습니다. GPU로 분리하던 중 앱이 꺼지면 다음 분리부터 GPU 가속을 끕니다.
 BPM 측정 모델은 설정에서 `소형 (small0)` 또는 `일반 (final0)`을 내려받아 선택하며, 공용 전처리(`logmel.onnx`)는 처음 하나를 받을 때 함께 받아 공유합니다. 플레이어에서 선택한 모델로 원곡의 박자를 측정할 수 있습니다.
 분리·분석 시간은 곡·모델·기기에 따라 달라집니다.
@@ -65,7 +65,7 @@ BPM 측정 모델은 설정에서 `소형 (small0)` 또는 `일반 (final0)`을 
 
 ## 개발
 
-JDK 17, Android SDK 37 필요. Android 13 이상 지원.
+JDK 17과 Android SDK 37이 필요합니다. BS-Roformer 네이티브 빌드에 필요한 NDK와 CMake 버전은 [앱 빌드 설정](app/build.gradle.kts)에 지정되어 있습니다. Android 13 이상을 지원합니다.
 
 ```bash
 ./gradlew :app:testDebugUnitTest

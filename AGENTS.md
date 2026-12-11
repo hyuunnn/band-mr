@@ -116,8 +116,8 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 ## 분리·유튜브
 
 - 분리·내보내기 입력은 MixCache WAV. 별도 raw 디코딩을 만들지 않는다.
-- `OrtSession`은 분리마다 열고 닫는다. 세션 캐시는 금지한다.
-- AI 분리는 설정(`gpuAcceleration`, 기본 켜짐)에 따라 WebGPU를 우선 시도하고, 세션·추론 오류나 비유한 출력(NaN/Inf) 시 GPU 세션을 닫고 부분 파일을 지운 뒤 CPU로 폴백한다. 사용자 취소(`CancellationException`)는 폴백하지 않는다.
+- ONNX의 `OrtSession`과 BS-Roformer의 ggml 엔진은 분리 시도마다 열고 닫는다. 세션·엔진을 캐시하지 않는다.
+- AI 분리는 설정(`gpuAcceleration`, 기본 켜짐)에 따라 ONNX 모델은 WebGPU, BS-Roformer는 Vulkan을 우선 시도한다. 초기화·추론 오류나 비유한 출력(NaN/Inf) 시 GPU 세션이나 엔진을 닫고 부분 파일을 지운 뒤 CPU로 폴백한다. 사용자 취소(`CancellationException`)는 폴백하지 않는다.
 - 추론은 `Tier.segmentSamples` 고정 shape, 마지막 청크는 0 패딩. 동적 축은 사용하지 않는다.
 - 취소는 `currentCoroutineContext()[Job]`으로 판정한다. 새 분리는 이전 Job을 join한 뒤 시작한다.
 - 입력 디코딩은 출력 유무와 무관하게 반복마다 취소를 확인하고, 캐시 승격 전에도 다시 확인한다. `MixCache.prepare`의 취소 확인은 `checkCancelled`로 전달한다.
