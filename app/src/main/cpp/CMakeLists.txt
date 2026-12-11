@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.22)
+cmake_minimum_required(VERSION 3.24)
 project(bandmr_bsroformer LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -71,14 +71,15 @@ if(NOT SPIRV-Headers_DIR)
         set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH)
     else()
         FetchContent_Declare(
-            spirv_headers
+            SPIRV-Headers
             GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Headers.git
             GIT_TAG vulkan-sdk-1.4.304.0
             GIT_SHALLOW TRUE
+            OVERRIDE_FIND_PACKAGE
         )
         set(SPIRV_HEADERS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
         set(SPIRV_HEADERS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
-        FetchContent_MakeAvailable(spirv_headers)
+        FetchContent_MakeAvailable(SPIRV-Headers)
     endif()
 endif()
 

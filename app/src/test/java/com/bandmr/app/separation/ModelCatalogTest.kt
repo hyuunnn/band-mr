@@ -136,6 +136,7 @@ class ModelCatalogTest {
         assertEquals("model-4s.onnx", Tier.DEMUCS_4.fileName)
         assertEquals("model-scnet-roformer.onnx", Tier.SCNET_ROFORMER.fileName)
         assertEquals("model-bs-roformer-6s.gguf", Tier.BS_ROFORMER_6.fileName)
+        assertEquals("BS-Roformer 6스템 · GGUF", Tier.BS_ROFORMER_6.label)
         assertEquals("SCNet-Roformer", Tier.SCNET_ROFORMER.chipLabel)
         assertEquals("BS-Roformer", Tier.BS_ROFORMER_6.chipLabel)
         assertEquals("4스템", Tier.DEMUCS_4.chipLabel)

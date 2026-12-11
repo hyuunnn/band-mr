@@ -175,7 +175,8 @@ Inference::GraphState* Inference::EnsureGraph(int n_frames) {
         return nullptr;
     }
     // Allocate compute buffer (VRAM)
-    graph->allocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(model_->GetBackend()));
+    ggml_backend_t backend = model_->GetBackend();
+    graph->allocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend));
     if (!ggml_gallocr_reserve(graph->allocr, graph->gf)) {
         std::cerr << "[Inference] Warning: failed to reserve graph VRAM; trying direct graph allocation" << std::endl;
     }
@@ -186,6 +187,14 @@ Inference::GraphState* Inference::EnsureGraph(int n_frames) {
     }
 
     graph->graph_nodes = ggml_graph_n_nodes(graph->gf);
+    // The Vulkan backend checks the Flash Attention tensors' allocated buffer offsets.
+    for (int i = 0; i < graph->graph_nodes; ++i) {
+        const ggml_tensor* node = ggml_graph_node(graph->gf, i);
+        if (node->op == GGML_OP_FLASH_ATTN_EXT && !ggml_backend_supports_op(backend, node)) {
+            ReleaseGraphState(*graph);
+            throw std::runtime_error("BS-Roformer backend does not support Flash Attention for this graph");
+        }
+    }
     graph->compute_buffer_size = ggml_gallocr_get_buffer_size(graph->allocr, 0);
     std::cout << "[Inference] Graph ready: n_frames=" << n_frames
               << ", nodes=" << graph->graph_nodes

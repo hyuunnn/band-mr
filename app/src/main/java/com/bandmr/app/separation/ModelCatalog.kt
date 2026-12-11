@@ -127,12 +127,12 @@ enum class Tier(
     ),
     /**
      * BS-Roformer SW 6스템 (FP16 GGUF). ggml Vulkan/CPU 엔진으로 4초(176400) 청크를 분리한다.
-     * 시간축 어텐션은 ggml Flash Attention으로 처리해 ONNX WebGPU 경로의 큰 점수 텐서 생성을 줄인다.
+     * 시간축·주파수축 어텐션은 ggml Flash Attention으로 처리해 큰 점수 텐서 생성을 줄인다.
      * GGUF 출력 순서는 bass, drums, other, vocals, guitar, piano다.
      */
     BS_ROFORMER_6(
         id = "bs-roformer-6s",
-        label = "BS-Roformer 6스템",
+        label = "BS-Roformer 6스템 · GGUF",
         description = "보컬 · 드럼 · 베이스 · 기타 · 피아노 · 그 외 반주. Demucs 6스템보다 깔끔하게 분리하지만 시간이 더 걸려요",
         layout = StemLayout.SIX,
         url = MODEL_V4_URL + "BS-RoFormer-SW-6stem-fp16.gguf",
@@ -158,7 +158,7 @@ enum class Tier(
         /** 등록된 모델 ID면 해당 [Tier], 아니면 null. 곡의 과거 분리 기록 판별에 쓴다. */
         fun findById(id: String?): Tier? = entries.firstOrNull { it.id == id }
 
-        /** 등록되지 않은 모델 ID의 기본값은 Demucs 6스템이다. */
+        /** 등록되지 않은 모델 ID의 기본값은 Demucs 6스템 ONNX다. */
         fun fromId(id: String?): Tier = findById(id) ?: DEMUCS_6
     }
 }

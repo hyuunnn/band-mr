@@ -37,13 +37,14 @@ AI OFF는 모델 없이 동작하는 근사 처리입니다.
 | Demucs htdemucs | 스템 분리 | 보컬·드럼·베이스·그 외 | GGUF 약 105 MB, ONNX 약 236 MB |
 | Demucs htdemucs_6s | 스템 분리 | 위 4종 + 기타·피아노 | GGUF 약 74 MB, ONNX 약 178 MB |
 | SCNet-Roformer | 스템 분리 | 보컬·드럼·베이스·그 외 | 약 152MB |
-| BS-Roformer SW 6스템 | 스템 분리 | 보컬·드럼·베이스·기타·피아노·그 외 | 약 350MB |
+| BS-Roformer SW 6스템 | 스템 분리 | 보컬·드럼·베이스·기타·피아노·그 외 | GGUF 약 350 MB |
 | Beat This! small0 | BPM·박자 측정 | 소형, 빠르고 가벼운 분석(공용 `logmel` 포함) | 약 15MB |
 | Beat This! final0 | BPM·박자 측정 | 일반, 더 정밀한 분석(공용 `logmel` 포함) | 약 88MB |
 
 Demucs 6스템은 기타·피아노를 더 분리합니다. 보컬·드럼·베이스 품질은 4스템보다 조금 낮고, 피아노에는 다른 소리가 섞일 수 있습니다.
 SCNet-Roformer는 Demucs 4스템보다 분리 품질이 더 높지만 시간과 메모리를 더 쓰며, 메모리 4GB 이상인 기기를 권장합니다.
-설정에서 Demucs 4·6스템의 GGUF 또는 ONNX 버전을 선택할 수 있습니다. Demucs와 SCNet-Roformer는 약 6초씩, BS-Roformer SW는 4초씩 처리합니다.
+기본 모델은 Demucs 6스템 ONNX입니다. 설정에서 Demucs 4·6스템의 ONNX와 FP16 GGUF 버전을 각각 다운로드하고 선택할 수 있습니다.
+Demucs와 SCNet-Roformer는 약 6초 길이의 구간을 처리합니다. BS-Roformer SW는 GGUF로 배포하며, 4초 길이의 구간에 ggml Flash Attention을 적용합니다.
 지원 기기에서는 GPU 가속을 기본 사용합니다. ONNX Runtime은 WebGPU, ggml은 Vulkan을 사용하고, 오류가 나면 자동으로 CPU로 전환됩니다. GPU 가속은 설정에서 켜고 끌 수 있습니다. GPU로 분리하던 중 앱이 꺼지면 다음 분리부터 GPU 가속을 끕니다.
 BPM 측정 모델은 설정에서 `소형 (small0)` 또는 `일반 (final0)`을 내려받아 선택하며, 공용 전처리(`logmel.onnx`)는 처음 하나를 받을 때 함께 받아 공유합니다. 플레이어에서 선택한 모델로 원곡의 박자를 측정할 수 있습니다.
 분리·분석 시간은 곡·모델·기기에 따라 달라집니다.
