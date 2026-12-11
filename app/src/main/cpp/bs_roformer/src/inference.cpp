@@ -388,7 +388,7 @@ void Inference::RunInference(std::shared_ptr<ChunkState> state) {
 
     GraphState* graph = EnsureGraph(state->n_frames);
     if (!graph) {
-        return;
+        throw std::runtime_error("Failed to prepare GGML inference graph");
     }
 
     int n_bands = model_->GetNumBands();
@@ -426,14 +426,13 @@ void Inference::RunInference(std::shared_ptr<ChunkState> state) {
 
     // 5. Compute
     enum ggml_status status = ggml_backend_graph_compute(backend, graph->gf);
+    if (status != GGML_STATUS_SUCCESS) {
+        throw std::runtime_error(std::string("GGML graph compute failed: ") + ggml_status_to_string(status));
+    }
 
     // 6. Device -> Host
     state->mask_output.resize(ggml_nelements(graph->mask_out_tensor));
     ggml_backend_tensor_get(graph->mask_out_tensor, state->mask_output.data(), 0, output_bytes);
-
-    if (status != GGML_STATUS_SUCCESS) {
-        throw std::runtime_error(std::string("GGML graph compute failed: ") + ggml_status_to_string(status));
-    }
 }
 
 void Inference::PostProcessChunk(std::shared_ptr<ChunkState> state, CpuScratch& scratch) {

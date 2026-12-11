@@ -7,6 +7,7 @@ import com.bandmr.app.data.Stem
 import com.bandmr.app.separation.DemucsSeparator.ExecutionBackend
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -180,6 +181,62 @@ class BsRoformerSeparatorTest {
         assertEquals(6, result.size)
         result.values.forEach { file ->
             WavReader(file).use { r -> assertEquals(totalFrames.toLong(), r.totalFrames) }
+        }
+    }
+
+    @Test
+    fun `CPU 두 번째 청크의 출력이 부족하거나 비유한 값이 있으면 실패한다`() {
+        val inputWav = writeStereoWav(130)
+        val modelFile = tmp.newFile("dummy.gguf")
+        val invalidOutputs: List<(FloatArray) -> Int> = listOf(
+            { 0 },
+            { it.size - 1 },
+            { output ->
+                output[10] = Float.POSITIVE_INFINITY
+                output.size
+            },
+        )
+
+        for (invalidOutput in invalidOutputs) {
+            var chunks = 0
+            var progressUpdates = 0
+            var closed = false
+            val separator = BsRoformerSeparator(
+                gpuAvailable = { false },
+                openEngine = { _, backend ->
+                    assertEquals(ExecutionBackend.CPU, backend)
+                    object : BsRoformerSeparator.ChunkEngine {
+                        override val numStems = 6
+                        override val sampleRate = PIPELINE_SAMPLE_RATE
+
+                        override fun processChunk(inputInterleaved: FloatArray, outputStems: FloatArray): Int {
+                            chunks++
+                            if (chunks == 2) return invalidOutput(outputStems)
+                            outputStems.fill(0.25f)
+                            return outputStems.size
+                        }
+
+                        override fun close() {
+                            closed = true
+                        }
+                    }
+                },
+            )
+
+            assertThrows(IllegalStateException::class.java) {
+                separator.separate(
+                    modelFile = modelFile,
+                    config = ModelConfig(stemOrder = Tier.BS_ROFORMER_6.stemOrder),
+                    inputWav = inputWav,
+                    outDir = tmp.newFolder(),
+                    segmentSamples = 64,
+                    preferGpu = false,
+                    onProgress = { _, _ -> progressUpdates++ },
+                )
+            }
+            assertEquals(2, chunks)
+            assertEquals(1, progressUpdates)
+            assertTrue(closed)
         }
     }
 

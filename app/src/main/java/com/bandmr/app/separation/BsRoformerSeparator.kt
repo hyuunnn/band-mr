@@ -126,8 +126,8 @@ class BsRoformerSeparator internal constructor(
                     val outCount = engine.processChunk(inInterleaved, outArr)
 
                     if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
-                    if (backend == ExecutionBackend.GPU && (outCount < outArr.size || !DemucsSeparator.isAllFinite(outArr, outCount))) {
-                        throw IllegalStateException("GPU 추론 출력이 비정상입니다 (count=$outCount/${outArr.size})")
+                    if (outCount != outArr.size || !DemucsSeparator.isAllFinite(outArr)) {
+                        throw IllegalStateException("${backend.name} 추론 출력이 비정상입니다 (count=$outCount/${outArr.size})")
                     }
 
                     val writable = if (isLast) len else chunk.writable
