@@ -43,11 +43,11 @@ AI OFF는 모델 없이 동작하는 근사 처리입니다.
 
 Demucs 6스템은 기타·피아노를 더 분리합니다. 보컬·드럼·베이스 품질은 4스템보다 조금 낮고, 피아노에는 다른 소리가 섞일 수 있습니다.
 SCNet-Roformer는 Demucs 4스템보다 분리 품질이 더 높지만 시간과 메모리를 더 쓰며, 메모리 4GB 이상인 기기를 권장합니다.
-기본 모델은 Demucs 6스템 ONNX입니다. 설정에서 Demucs 4·6스템의 ONNX와 FP16 GGUF 버전을 각각 다운로드하고 선택할 수 있습니다.
-Demucs와 SCNet-Roformer는 약 6초 길이의 구간을 처리합니다. BS-Roformer SW는 GGUF로 배포하며, 4초 길이의 구간에 ggml Flash Attention을 적용합니다.
+기본 모델은 Demucs 6스템 ONNX입니다. 설정에서 Demucs 4·6스템의 ONNX(속도 우선)와 FP16 GGUF(용량·메모리 절약) 버전을 각각 다운로드하고 선택할 수 있습니다.
+Demucs와 SCNet-Roformer는 약 6초 길이의 구간을 처리합니다. BS-Roformer SW는 GGUF로 배포하며, 4초 길이의 구간에 ggml Flash Attention을 적용합니다. CPU에서는 처리 시간이 매우 길어 GPU 가속을 켜고 사용하는 것을 권장합니다.
 GPU 가속은 기본으로 켜져 있으며 설정에서 끌 수 있습니다. 가속이 켜져 있으면 ONNX Runtime은 WebGPU, ggml은 Vulkan을 먼저 시도하고 초기화나 추론에 실패하면 CPU로 다시 실행합니다. GPU 초기화나 추론 도중 앱이 종료되면 다음 분리를 시작할 때 GPU 가속을 끕니다.
 BPM 측정 모델은 설정에서 `소형 (small0)` 또는 `일반 (final0)`을 내려받아 선택하며, 공용 전처리(`logmel.onnx`)는 처음 하나를 받을 때 함께 받아 공유합니다. 플레이어에서 선택한 모델로 원곡의 박자를 측정할 수 있습니다.
-분리·분석 시간은 곡·모델·기기에 따라 달라집니다.
+분리·분석 시간은 곡·모델·기기에 따라 달라집니다([실기기 벤치마크](docs/onnx-gguf-runtime-benchmark.md)).
 모델은 [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)에서 내려받으며 SHA-256을 검증합니다.
 
 ## 동작 안내

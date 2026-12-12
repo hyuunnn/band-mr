@@ -133,7 +133,7 @@ enum class Tier(
     BS_ROFORMER_6(
         id = "bs-roformer-6s",
         label = "BS-Roformer 6스템 · GGUF",
-        description = "보컬 · 드럼 · 베이스 · 기타 · 피아노 · 그 외 반주. Demucs 6스템보다 깔끔하게 분리하지만 시간이 더 걸려요",
+        description = "보컬 · 드럼 · 베이스 · 기타 · 피아노 · 그 외 반주. Demucs 6스템보다 깔끔하게 분리하지만 시간이 오래 걸려 GPU 가속을 켜는 것을 권장해요",
         layout = StemLayout.SIX,
         url = MODEL_V4_URL + "BS-RoFormer-SW-6stem-fp16.gguf",
         sha256 = "f4bb0d024db4cbb1d38c043652f7277d830e25babafcf013403ee7344641a82a",
