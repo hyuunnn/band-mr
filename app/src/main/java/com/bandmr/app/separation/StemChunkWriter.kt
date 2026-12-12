@@ -12,14 +12,19 @@ import com.bandmr.app.separation.DemucsSeparator.Companion.isAllFinite
 import com.bandmr.app.separation.DemucsSeparator.Companion.weightAt
 import com.bandmr.app.separation.DemucsSeparator.ExecutionBackend
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.concurrent.CancellationException
 
 internal class InvalidInputWavException(message: String, cause: Throwable? = null) :
-    IllegalStateException(message, cause)
+    IOException(message, cause)
 
 // 입력을 열고 읽는 부분만 감싸서 추론 오류는 기존 CPU 재시도 경로로 보낸다.
 private inline fun <T> readInputWav(block: () -> T): T = try {
     block()
+} catch (e: FileNotFoundException) {
+    // 정리로 사라진 캐시는 손상으로 처리하지 않는다. 같은 경로에 새 캐시가 생길 수 있다.
+    throw e
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {

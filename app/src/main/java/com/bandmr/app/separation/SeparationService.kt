@@ -111,7 +111,7 @@ class SeparationService : Service() {
             val modelFile = Locator.modelManager.requireModel(tier)
 
             setState(SepState.Running(songId, "입력 준비 중…", 0f))
-            // MixCache.prepare와 ONNX 추론은 둘 다 블로킹이라 IO 디스패처에서 돌린다
+            // MixCache.prepare와 모델 추론은 둘 다 블로킹이라 IO 디스패처에서 돌린다
             withContext(Dispatchers.IO) {
                 val decodeContext = currentCoroutineContext()
                 val wav = MixCache.prepare(
@@ -159,12 +159,16 @@ class SeparationService : Service() {
             }
             // 완료 여부는 Song.isSeparated가 갖는다 — 버스는 진행/오류 표시 전용이라 Idle로 되돌린다
             setState(SepState.Idle)
-        } catch (e: CancellationException) {
-            partDir.deleteRecursively()
-            setState(SepState.Idle)
-            throw e
         } catch (t: Throwable) {
             partDir.deleteRecursively()
+            // 취소와 파일 오류가 겹쳐도 취소한 작업의 오류를 표시하지 않는다.
+            if (t is CancellationException || self?.isCancelled == true) {
+                setState(SepState.Idle)
+                self?.ensureActive()
+                throw t
+            }
+            // prepare는 기존 파일을 재사용한다. 입력이 손상된 경우에만 다음 시도에서 다시 디코딩한다.
+            if (t is InvalidInputWavException) MixCache.delete(this, songId)
             setState(SepState.Error(songId, t.message ?: "분리 중 오류가 발생했습니다"))
         } finally {
             releaseWakeLock()

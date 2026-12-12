@@ -13,8 +13,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.concurrent.CancellationException
-import kotlin.math.abs
 
 class GgufSeparatorTest {
 
@@ -55,6 +56,8 @@ class GgufSeparatorTest {
     private fun assertStereoLayout(planar: Boolean) {
         val totalFrames = 260
         val seg = 64
+        val fade = seg / 4
+        val hop = seg - fade
         val inputWav = writeStereoWav(totalFrames)
         val outDir = tmp.newFolder()
         val modelFile = tmp.newFile()
@@ -129,17 +132,11 @@ class GgufSeparatorTest {
                 val pcm = ShortArray(totalFrames * 2)
                 assertEquals(totalFrames, r.read(0, pcm, totalFrames))
                 for (i in 0 until totalFrames) {
-                    val gotL = pcm[i * 2] / 32768f
-                    val gotR = pcm[i * 2 + 1] / 32768f
-                    // 크로스페이드 구간(weightAt 합 = 1 ± 1/fade) 포함 1 LSB~약간 여유 허용
-                    assertTrue(
-                        "$name L[$i]=$gotL expected=$expectedL",
-                        abs(gotL - expectedL) < 0.04f,
-                    )
-                    assertTrue(
-                        "$name R[$i]=$gotR expected=$expectedR",
-                        abs(gotR - expectedR) < 0.04f,
-                    )
+                    // 기존 선형 램프는 겹친 구간에서 두 가중치의 합이 (fade - 1) / fade다.
+                    val overlap = i >= hop && i % hop < fade
+                    val gain = if (overlap) (fade - 1f) / fade else 1f
+                    assertEquals("$name L[$i]", expectedL * gain * 32767f, pcm[i * 2].toFloat(), 1f)
+                    assertEquals("$name R[$i]", expectedR * gain * 32767f, pcm[i * 2 + 1].toFloat(), 1f)
                 }
             }
         }
@@ -233,7 +230,7 @@ class GgufSeparatorTest {
         java.io.RandomAccessFile(headerOnly, "rw").use { it.setLength(44) }
         val tier = Tier.DEMUCS_4_GGUF
         for (input in listOf(empty, headerOnly)) {
-            val error = assertThrows(IllegalStateException::class.java) {
+            val error = assertThrows(InvalidInputWavException::class.java) {
                 separateStemChunks(
                     ExecutionBackend.CPU, ModelConfig(stemOrder = tier.stemOrder), input, tmp.newFolder(),
                     seg = 64, onProgress = { _, _ -> }, isCancelled = { false }, planar = true,
@@ -247,35 +244,52 @@ class GgufSeparatorTest {
     fun `잘리거나 빈 WAV는 GPU 분리 중 실패해도 CPU로 다시 처리하지 않는다`() {
         val truncated = writeStereoWav(130)
         java.io.RandomAccessFile(truncated, "rw").use { it.setLength(44L + 70 * 4) }
+        assertTrue(wavFailure(truncated, expectedChunks = 1) is InvalidInputWavException)
+        assertTrue(wavFailure(writeStereoWav(0)) is InvalidInputWavException)
+        assertTrue(wavFailure(tmp.newFile()) is InvalidInputWavException)
+    }
+
+    @Test
+    fun `사라진 WAV는 손상된 캐시로 처리하지 않는다`() {
+        assertTrue(wavFailure(File(tmp.root, "missing.wav")) is FileNotFoundException)
+    }
+
+    @Test
+    fun `스템 파일을 만들 수 없으면 CPU 추론을 반복하거나 입력 캐시를 무효화하지 않는다`() {
+        val out = tmp.newFile()
+        assertFalse(wavFailure(writeStereoWav(20), out) is InvalidInputWavException)
+        assertTrue(out.isFile)
+    }
+
+    private fun wavFailure(input: File, out: File = tmp.newFolder(), expectedChunks: Int = 0): IOException {
         val tier = Tier.DEMUCS_4_GGUF
         val marker = File(tmp.root, "gpu-attempt")
-        for ((input, expectedChunks) in listOf(truncated to 1, writeStereoWav(0) to 0, tmp.newFile() to 0)) {
-            val attempts = mutableListOf<ExecutionBackend>()
-            var inferred = 0
-            val separator = GgufSeparator { _, backend ->
-                attempts += backend
-                object : GgufSeparator.ChunkEngine {
-                    override val numStems = tier.stemOrder.size
-                    override val sampleRate = PIPELINE_SAMPLE_RATE
-                    override val planar = true
-                    override fun processChunk(input: FloatArray, output: FloatArray): Int {
-                        inferred++
-                        return output.size
-                    }
-                    override fun close() = Unit
+        val attempts = mutableListOf<ExecutionBackend>()
+        var inferred = 0
+        val separator = GgufSeparator { _, backend ->
+            attempts += backend
+            object : GgufSeparator.ChunkEngine {
+                override val numStems = tier.stemOrder.size
+                override val sampleRate = PIPELINE_SAMPLE_RATE
+                override val planar = true
+                override fun processChunk(input: FloatArray, output: FloatArray): Int {
+                    inferred++
+                    return output.size
                 }
+                override fun close() = Unit
             }
-
-            assertThrows(InvalidInputWavException::class.java) {
-                separator.separate(
-                    tmp.newFile(), ModelConfig(stemOrder = tier.stemOrder), input, tmp.newFolder(),
-                    segmentSamples = 64, gpuAttemptMarker = marker,
-                )
-            }
-            assertEquals(listOf(ExecutionBackend.GPU), attempts)
-            assertEquals(expectedChunks, inferred)
-            assertFalse(marker.exists())
         }
+
+        val error = assertThrows(IOException::class.java) {
+            separator.separate(
+                tmp.newFile(), ModelConfig(stemOrder = tier.stemOrder), input, out,
+                segmentSamples = 64, gpuAttemptMarker = marker,
+            )
+        }
+        assertEquals(listOf(ExecutionBackend.GPU), attempts)
+        assertEquals(expectedChunks, inferred)
+        assertFalse(marker.exists())
+        return error
     }
 
     @Test

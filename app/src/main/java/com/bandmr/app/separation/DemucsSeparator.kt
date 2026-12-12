@@ -8,6 +8,7 @@ import android.util.Log
 import com.bandmr.app.data.Stem
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.nio.FloatBuffer
 import java.util.concurrent.CancellationException
 
@@ -121,7 +122,7 @@ class DemucsSeparator {
         }.getOrDefault(false)
 
         /**
-         * GPU 실행 실패 시 리소스를 닫고 CPU로 재시도한다. 사용자 취소와 입력 WAV 오류는 그대로 전파한다.
+         * GPU 실행 실패 시 리소스를 닫고 CPU로 재시도한다. 사용자 취소와 WAV 입출력 오류는 그대로 전파한다.
          * GPU·CPU 세션을 동시에 열지 않기 위해 [runOn]은 호출이 끝날 때 자체 세션을 닫아야 한다.
          * [gpuAttemptMarker]는 GPU 실행 동안만 존재한다. 성공·폴백·취소 어느 쪽이든 지운다.
          */
@@ -134,23 +135,34 @@ class DemucsSeparator {
             runOn: (ExecutionBackend) -> T,
         ): T {
             if (!preferGpu || !gpuAvailable) return runOn(ExecutionBackend.CPU)
-            return try {
-                // 표시를 남기지 못하면 드라이버 충돌을 감지할 수 없으므로 CPU로 전환한다.
-                gpuAttemptMarker?.createNewFile()
-                try {
-                    runOn(ExecutionBackend.GPU)
-                } finally {
-                    gpuAttemptMarker?.delete()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                if (t !is Exception && t !is UnsatisfiedLinkError) throw t
+
+            fun retryOnCpu(error: Throwable): T {
                 if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
-                if (t is InvalidInputWavException) throw t
-                onFallback(t)
-                runOn(ExecutionBackend.CPU)
+                onFallback(error)
+                // 부분 파일을 정리하는 동안 취소됐다면 새 엔진을 열지 않는다.
+                if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
+                return runOn(ExecutionBackend.CPU)
             }
+
+            // 표시를 남기지 못하면 드라이버 충돌을 감지할 수 없으므로 CPU로 전환한다.
+            try {
+                gpuAttemptMarker?.createNewFile()
+            } catch (e: IOException) {
+                return retryOnCpu(e)
+            } catch (e: SecurityException) {
+                return retryOnCpu(e)
+            }
+
+            val failure = try {
+                return runOn(ExecutionBackend.GPU)
+            } catch (t: Throwable) {
+                if (t is CancellationException || t is IOException) throw t
+                if (t !is Exception && t !is UnsatisfiedLinkError) throw t
+                t
+            } finally {
+                gpuAttemptMarker?.delete()
+            }
+            return retryOnCpu(failure)
         }
 
         /**
@@ -170,14 +182,7 @@ class DemucsSeparator {
             return true
         }
 
-        internal fun isAllFinite(values: FloatArray, count: Int = values.size): Boolean {
-            var i = 0
-            while (i < count) {
-                if (!values[i].isFinite()) return false
-                i++
-            }
-            return true
-        }
+        internal fun isAllFinite(values: FloatArray): Boolean = values.all { it.isFinite() }
 
         /**
          * 전부 닫은 뒤 첫 닫기 실패를 던진다. 닫기 실패(남은 버퍼 flush·헤더 패치)를 삼키면

@@ -116,8 +116,8 @@ Inference::GraphState& Inference::EnsureGraph(int n_frames) {
     // The Vulkan backend checks the Flash Attention tensors' allocated buffer offsets.
     for (int i = 0; i < ggml_graph_n_nodes(graph->gf); ++i) {
         const ggml_tensor* node = ggml_graph_node(graph->gf, i);
-        if (node->op == GGML_OP_FLASH_ATTN_EXT && !ggml_backend_supports_op(backend, node)) {
-            throw std::runtime_error("BS-Roformer backend does not support Flash Attention for this graph");
+        if (!ggml_backend_supports_op(backend, node)) {
+            throw std::runtime_error(std::string("Unsupported BS-Roformer backend operator: ") + ggml_op_name(node->op));
         }
     }
 

@@ -3,6 +3,7 @@ package com.bandmr.app.separation
 import com.bandmr.app.separation.DemucsSeparator.ExecutionBackend
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -139,6 +140,23 @@ class DemucsGpuFallbackTest {
     }
 
     @Test
+    fun `GPU 실패 후 정리 중 취소하면 CPU 엔진을 열지 않는다`() {
+        var cancelled = false
+        assertThrows(CancellationException::class.java) {
+            DemucsSeparator.runWithGpuFallback(
+                preferGpu = true,
+                gpuAvailable = true,
+                isCancelled = { cancelled },
+                onFallback = { cancelled = true },
+                runOn = { backend ->
+                    assertEquals(ExecutionBackend.GPU, backend)
+                    error("GPU 추론 실패")
+                },
+            )
+        }
+    }
+
+    @Test
     fun `치명적 Error는 폴백하지 않고 그대로 전파한다`() {
         try {
             DemucsSeparator.runWithGpuFallback(
@@ -155,12 +173,11 @@ class DemucsGpuFallbackTest {
     }
 
     @Test
-    fun `isAllFinite는 NaN과 무한대를 감지하고 앞부분 count까지만 검사한다`() {
+    fun `isAllFinite는 NaN과 무한대를 감지한다`() {
         assertTrue(DemucsSeparator.isAllFinite(floatArrayOf(0f, -1f, 0.5f)))
         assertFalse(DemucsSeparator.isAllFinite(floatArrayOf(0f, Float.NaN, 0.5f)))
         assertFalse(DemucsSeparator.isAllFinite(floatArrayOf(0f, Float.POSITIVE_INFINITY)))
         assertFalse(DemucsSeparator.isAllFinite(floatArrayOf(Float.NEGATIVE_INFINITY, 0f)))
-        assertTrue(DemucsSeparator.isAllFinite(floatArrayOf(0f, 1f, Float.NaN), count = 2))
     }
 
     @Test
