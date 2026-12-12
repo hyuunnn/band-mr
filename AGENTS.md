@@ -40,6 +40,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 ## 패키징·화면
 
 - ABI는 `arm64-v8a`만. `material-icons-extended`는 추가하지 않고 필요한 아이콘은 벡터 리소스로 둔다.
+- Android 네이티브 빌드는 `arm64-v8a` 기본 명령어 집합을 사용한다. 선택적 ARM 명령어를 전역 컴파일 옵션으로 강제하면 지원 기기에서도 분리 중 앱이 종료될 수 있다.
 - R8을 켜면 NewPipeExtractor/rhino keep 규칙이 필요하다.
 - 첫 프레임 전에 테마는 `startupDesign()`, 곡 목록은 `librarySongs()`로 읽는다.
 - 라이브러리 목록은 `librarySongState`를 구독한다. Room 관찰은 `appScope`에서 계속해 화면 밖의 추가·삭제·분리 상태 변경도 반영한다.
@@ -118,7 +119,9 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 분리·내보내기 입력은 MixCache WAV. 별도 raw 디코딩을 만들지 않는다.
 - ONNX의 `OrtSession`과 GGUF 모델의 ggml 엔진은 분리 시도마다 열고 닫는다. 세션·엔진을 캐시하지 않는다.
 - AI 분리는 설정(`gpuAcceleration`, 기본 켜짐)에 따라 ONNX 모델은 WebGPU, GGUF 모델은 Vulkan을 우선 시도한다. 초기화·추론 오류나 비유한 출력(NaN/Inf) 시 GPU 세션이나 엔진을 닫고 부분 파일을 지운 뒤 CPU로 폴백한다. 사용자 취소(`CancellationException`)는 폴백하지 않는다.
+- GGUF는 GPU 시도 마커를 기록한 뒤 Vulkan을 초기화한다. CPU 모드에서는 ggml CPU 백엔드를 직접 연다.
 - 추론은 `Tier.segmentSamples` 고정 shape, 마지막 청크는 0 패딩. 동적 축은 사용하지 않는다.
+- ONNX와 GGUF의 PCM 변환·오버랩·WAV 기록은 `separateStemChunks`를 사용한다. 읽은 프레임이 없거나 추론 출력의 샘플 수가 다르거나 비유한 값이 있으면 결과를 확정하지 않는다.
 - 취소는 `currentCoroutineContext()[Job]`으로 판정한다. 새 분리는 이전 Job을 join한 뒤 시작한다.
 - 입력 디코딩은 출력 유무와 무관하게 반복마다 취소를 확인하고, 캐시 승격 전에도 다시 확인한다. `MixCache.prepare`의 취소 확인은 `checkCancelled`로 전달한다.
 - 마지막 추론 후·결과 반환 전에도 취소를 확인한다. 승격·DB 갱신은 `commitSeparation`의 짧은 `NonCancellable` 구간에서 확정한다. 추론 전체를 감싸지 않는다.
@@ -148,6 +151,6 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 기존 모델의 핀 검증은 IO에서 수행하고, 검증 전에는 분리에 공개하지 않는다. 다운로드 완료는 그동안의 수동 모델 선택을 덮지 않는다.
 - 다른 모델의 다운로드 버튼 잠금은 `ModelState.Downloading`도 확인해 설정 화면 재진입 후에도 유지한다.
 - 플레이어는 모델 `Checking`을 미다운로드 오류로 처리하지 않는다. 확인 중에는 재생을 해제하지 않고 분리 버튼을 비활성화하며, 검증 완료를 관찰해 갱신한다.
-- 등록되지 않은 모델 ID의 기본값은 Demucs 6스템이다. 모델별 저장 경로와 곡의 분리 기록은 `Tier.id`를 쓴다.
+- 등록되지 않은 모델 ID의 기본값은 Demucs 6스템 ONNX다. 모델별 저장 경로와 곡의 분리 기록은 `Tier.id`를 쓴다.
 - IO 시작 검증에서 미등록 모델 디렉터리·임시 파일을 정리한다. SHA 마커가 현재 핀과 같은 모델은 `FilePromote`로 옮기고 `model_tier`가 그 ID면 함께 갱신하며, 이전 실패 시 구 디렉터리는 보존한다.
 - 곡의 미등록 `separatedTier` 표시는 `Tier.findById`로 구분해 `이전 모델`을 쓰고, 믹서 4/6스템 구성은 `StemFiles.detectLayout`으로 실제 WAV에서 판별한다.

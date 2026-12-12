@@ -4,7 +4,7 @@
 
 [APK 다운로드](https://github.com/hyuunnn/band-mr/releases/latest) · [라이선스 고지](THIRD_PARTY_NOTICES.md)
 
-GPL-3.0 오픈소스로 비상업적으로 배포합니다. 분리 모델 가중치는 연구·비상업 목적으로만 쓸 수 있습니다([이용 조건](THIRD_PARTY_NOTICES.md#배포-방식과-이용-조건)).
+GPL-3.0 오픈소스로 비상업적으로 배포합니다. Demucs 가중치는 연구용이며, BS-Roformer SW 원본 가중치의 이용·재배포 조건은 확인되지 않았습니다. [모델별 라이선스 고지](THIRD_PARTY_NOTICES.md)
 
 ## 사용법
 
@@ -13,7 +13,7 @@ GPL-3.0 오픈소스로 비상업적으로 배포합니다. 분리 모델 가중
 3. 악기별 볼륨·키·배속·반복 구간을 조절합니다.
 4. 필요하면 믹스 또는 스템별 WAV를 저장합니다.
 
-![라이브러리 · 플레이어 · 설정](images/ui-mockup.svg)
+![라이브러리 · 플레이어 · 설정 구성 예시](images/ui-mockup.svg)
 
 ## 주요 기능
 
@@ -45,7 +45,7 @@ Demucs 6스템은 기타·피아노를 더 분리합니다. 보컬·드럼·베�
 SCNet-Roformer는 Demucs 4스템보다 분리 품질이 더 높지만 시간과 메모리를 더 쓰며, 메모리 4GB 이상인 기기를 권장합니다.
 기본 모델은 Demucs 6스템 ONNX입니다. 설정에서 Demucs 4·6스템의 ONNX와 FP16 GGUF 버전을 각각 다운로드하고 선택할 수 있습니다.
 Demucs와 SCNet-Roformer는 약 6초 길이의 구간을 처리합니다. BS-Roformer SW는 GGUF로 배포하며, 4초 길이의 구간에 ggml Flash Attention을 적용합니다.
-지원 기기에서는 GPU 가속을 기본 사용합니다. ONNX Runtime은 WebGPU, ggml은 Vulkan을 사용하고, 오류가 나면 자동으로 CPU로 전환됩니다. GPU 가속은 설정에서 켜고 끌 수 있습니다. GPU로 분리하던 중 앱이 꺼지면 다음 분리부터 GPU 가속을 끕니다.
+GPU 가속은 기본으로 켜져 있으며 설정에서 끌 수 있습니다. 가속이 켜져 있으면 ONNX Runtime은 WebGPU, ggml은 Vulkan을 먼저 시도하고 초기화나 추론에 실패하면 CPU로 다시 실행합니다. GPU 초기화나 추론 도중 앱이 종료되면 다음 분리를 시작할 때 GPU 가속을 끕니다.
 BPM 측정 모델은 설정에서 `소형 (small0)` 또는 `일반 (final0)`을 내려받아 선택하며, 공용 전처리(`logmel.onnx`)는 처음 하나를 받을 때 함께 받아 공유합니다. 플레이어에서 선택한 모델로 원곡의 박자를 측정할 수 있습니다.
 분리·분석 시간은 곡·모델·기기에 따라 달라집니다.
 모델은 [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)에서 내려받으며 SHA-256을 검증합니다.
@@ -66,7 +66,7 @@ BPM 측정 모델은 설정에서 `소형 (small0)` 또는 `일반 (final0)`을 
 
 ## 개발
 
-JDK 17과 Android SDK 37이 필요합니다. BS-Roformer 네이티브 빌드에 필요한 NDK와 CMake 버전은 [앱 빌드 설정](app/build.gradle.kts)에 지정되어 있습니다. Android 13 이상을 지원합니다.
+JDK 17과 Android SDK 37이 필요합니다. Demucs GGUF와 BS-Roformer 네이티브 빌드에 필요한 NDK와 CMake 버전은 앱 빌드 설정에 지정되어 있습니다. Android 13 이상을 지원합니다. [앱 빌드 설정](app/build.gradle.kts)
 
 ```bash
 ./gradlew :app:testDebugUnitTest
