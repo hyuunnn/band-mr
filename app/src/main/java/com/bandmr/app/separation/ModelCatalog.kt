@@ -71,7 +71,7 @@ enum class Tier(
     DEMUCS_4(
         id = "demucs-4s",
         label = "Demucs 4스템 · ONNX",
-        description = "보컬 · 드럼 · 베이스 · 그 외 반주",
+        description = "보컬 · 드럼 · 베이스 · 그 외 반주. GGUF보다 빠르게 분리하지만 용량과 메모리를 더 써요",
         layout = StemLayout.FOUR,
         url = MODEL_V4_URL + "htdemucs4s-fp32.onnx",
         sha256 = "46da05af0844769ff1f095a5ed473ed9987cf09ddaf425a1944af296911720a5",
@@ -81,7 +81,7 @@ enum class Tier(
     DEMUCS_6(
         id = "demucs-6s",
         label = "Demucs 6스템 · ONNX",
-        description = "기타 · 피아노 추가, 품질은 4스템보다 조금 낮아요",
+        description = "기타 · 피아노 추가(품질은 4스템보다 조금 낮아요). GGUF보다 빠르게 분리하지만 용량과 메모리를 더 써요",
         layout = StemLayout.SIX,
         url = MODEL_V4_URL + "htdemucs6s-fp32.onnx",
         sha256 = "d2d04ceaeaa865dd6ab35c41526baecfd7d4353e532b87fe134dc0873a66c597",
@@ -91,7 +91,7 @@ enum class Tier(
     DEMUCS_4_GGUF(
         id = "demucs-4s-gguf",
         label = "Demucs 4스템 · GGUF",
-        description = "보컬 · 드럼 · 베이스 · 그 외 반주",
+        description = "보컬 · 드럼 · 베이스 · 그 외 반주. 용량과 메모리를 훨씬 적게 쓰지만 ONNX보다 시간이 더 걸려요",
         layout = StemLayout.FOUR,
         url = MODEL_V4_URL + "htdemucs-42M-v1.0-F16.gguf",
         sha256 = "0531c009533f69d292f71263815d447ce23224062fbf6335db19d3577efb87c7",
@@ -102,7 +102,7 @@ enum class Tier(
     DEMUCS_6_GGUF(
         id = "demucs-6s-gguf",
         label = "Demucs 6스템 · GGUF",
-        description = "기타 · 피아노 추가, 품질은 4스템보다 조금 낮아요",
+        description = "기타 · 피아노 추가(품질은 4스템보다 조금 낮아요). 용량과 메모리를 훨씬 적게 쓰지만 ONNX보다 시간이 더 걸려요",
         layout = StemLayout.SIX,
         url = MODEL_V4_URL + "htdemucs_6s-27M-v1.0-F16.gguf",
         sha256 = "37f766646feb272ab022d83f054f0d395f7326915b3edd72535adb7c432aba13",
@@ -117,7 +117,7 @@ enum class Tier(
      */
     SCNET_ROFORMER(
         id = "scnet-roformer",
-        label = "SCNet-Roformer",
+        label = "SCNet-Roformer 4스템 · ONNX",
         description = "보컬 · 드럼 · 베이스 · 그 외 반주. Demucs 4스템보다 더 깔끔하게 분리하지만 시간과 메모리를 더 써요",
         layout = StemLayout.FOUR,
         url = MODEL_V4_URL + "scnet-roformer-fp32.onnx",
@@ -148,7 +148,7 @@ enum class Tier(
     val chipLabel: String get() = when (this) {
         DEMUCS_4, DEMUCS_6 -> layout.label
         DEMUCS_4_GGUF, DEMUCS_6_GGUF -> "${layout.label} GGUF"
-        SCNET_ROFORMER -> label
+        SCNET_ROFORMER -> "SCNet-Roformer"
         BS_ROFORMER_6 -> "BS-Roformer"
     }
 

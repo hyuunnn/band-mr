@@ -1,0 +1,230 @@
+# AI 분리 런타임 실기기 벤치마크 (CPU vs GPU · ONNX vs GGUF)
+
+Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONNX vs GGUF** 도입 과정에서 흩어져 있던 기록([이슈 #1](https://github.com/hyuunnn/band-mr/issues/1), [이슈 #18](https://github.com/hyuunnn/band-mr/issues/18), [v0.1.13](https://github.com/hyuunnn/band-mr/releases/tag/v0.1.13), [v0.1.15](https://github.com/hyuunnn/band-mr/releases/tag/v0.1.15), [v0.1.16](https://github.com/hyuunnn/band-mr/releases/tag/v0.1.16), [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4))을 한데 묶고, **2026-12-12~13 연결된 갤럭시 S25(SM-S931N, Android 17)** 에서 최신 `feat/demucs-gguf`(`979ba72`) Release 빌드로 직접 측정한 속도·CPU·GPU·RAM·출력 파일 비교 결과를 정리한다.
+
+---
+
+## 핵심 요약
+
+1. **CPU → GPU 가속은 모든 ONNX·Demucs GGUF 모델에서 확실히 빠르고 RAM도 크게 줄인다.**
+   - 30초 입력 기준: ONNX Demucs **1.82~1.90배**, Demucs GGUF **2.31~2.56배**, SCNet-Roformer ONNX **2.76배** 빨라졌다.
+   - 3분 15초 실제 곡(44구간) 지속 실행에서도 ONNX Demucs **1.59~1.74배**(약 3분 → 1분 50~54초), Demucs GGUF **1.97~2.41배**(약 5분 41초~6분 57초 → 2분 53초) 빨라졌다.
+   - 피크 RAM(RSS)도 GPU에서 크게 줄어든다(ONNX CPU **3.4~3.5 GiB** → GPU **0.7~1.1 GiB**, GGUF CPU **~700 MiB** → GPU **~460 MiB**).
+2. **Demucs만 동일 조건으로 비교하면 속도는 ONNX가 빠르고, 메모리·용량은 GGUF가 압도적으로 유리하다.**
+   - 30초 입력: ONNX GPU **14.7~15.0초** vs GGUF GPU **19.6~20.2초**(GGUF가 1.33~1.35배 느림). CPU는 ONNX **27.3~28.0초** vs GGUF **46.7~50.1초**(1.71~1.79배 느림).
+   - 3분 15초 실제 곡: ONNX GPU **1분 50~54초** vs GGUF GPU **2분 53초**(1.52~1.57배 느림). CPU는 ONNX **2분 55초~3분 18초** vs GGUF **5분 41초~6분 57초**(1.95~2.11배 느림).
+   - 대신 GGUF는 **피크 RAM이 CPU에서 ONNX의 약 20%(700 vs 3,530 MiB), GPU에서 약 40%(460 vs 1,130 MiB)** 이며, 모델 파일도 4스템 `236 → 105 MB`, 6스템 `178 → 74 MB`, 세션 초기화도 `2.4~2.5초 → 0.3~0.4초`로 훨씬 가볍다.
+3. **출력 결과물 차이는 CPU/GPU 및 ONNX/GGUF 모두 청감상 구분하기 어려운 수준으로 매우 작다.**
+   - **ONNX CPU vs ONNX GPU**: 30초·3분 15초 모두 Demucs 4·6스템(피아노 제외) SNR **68.9~85.6 dB**, 상관계수 **≥ 0.99999994**, 평균 차이 **0.01~0.13 LSB**, 최대 **1~8 LSB**. SCNet-Roformer도 SNR **65.0~80.5 dB**, 상관계수 **≥ 0.99999984**.
+   - **ONNX CPU vs GGUF CPU**: FP32 vs FP16 가중치인데도 3분 15초 실제 곡 기준 SNR **64.3~78.9 dB**, 상관계수 **≥ 0.99999982**, RMS 차이 **−93.4 dBFS 이하**, 평균 **0.05~0.30 LSB**.
+   - **ONNX GPU vs GGUF GPU / GGUF CPU vs GGUF GPU**: Vulkan FP 연산·누적 차이로 CPU끼리보다는 크지만 3분 15초 실제 곡 기준 SNR **57.1~70.2 dB**, 상관계수 **≥ 0.99999902**, 최악 RMS 차이 **−80.4 dBFS**, 평균 **0.4~2.0 LSB** 수준이다.
+4. **BS-Roformer SW 6스템 GGUF는 기기·Vulkan 드라이버 의존성이 크다.**
+   - `model-v4` 기록의 SM-S942N에서는 Vulkan 4초 청크 중앙값 3.52초였지만, 이번 **SM-S931N(Adreno 830, Android 17, Vulkan 드라이버 `0800.64.8`)** 에서는 냉각 상태 포함 2회 모두 1구간 약 7.3~8.3초 시점에 `vk::Queue::submit: ErrorDeviceLost`가 발생했다.
+   - 앱의 자동 CPU 폴백 경로에서는 정상 복구되어 30초(10구간)를 **375.7초(구간당 ~36.8초, 피크 RSS 810 MiB)** 로 완료했다.
+
+### 현재 기준 모델·백엔드 선택 가이드
+
+| 목적 | 권장 선택 |
+|---|---|
+| 갤럭시 S25(SM-S931N) 기준 가장 빠른 Demucs 분리 | **Demucs ONNX + GPU(WebGPU)** (3분 15초 곡 약 1분 50~54초) |
+| 4스템 최고 품질 + 빠른 속도 + 적당한 메모리 | **SCNet-Roformer ONNX + GPU(WebGPU)** (3분 15초 곡 약 2분 01초, 피크 734 MiB) |
+| GPU 미지원/비활성화 기기에서 메모리 부족 방지 | **Demucs GGUF + CPU** (피크 ~700 MiB vs ONNX ~3.5 GiB) |
+| 모델 다운로드 용량·저장 공간 절약 | **Demucs GGUF** (4스템 105 MB / 6스템 74 MB) |
+| BS-Roformer 6스템 사용 | **GGUF 전용** (SM-S931N Adreno 830 드라이버 `0800.64.8`에서는 Vulkan `ErrorDeviceLost`로 CPU 폴백됨) |
+
+---
+
+## 1. 측정 환경과 방법
+
+| 항목 | 값 |
+|---|---|
+| 기기 | 갤럭시 S25 (`SM-S931N`) |
+| OS / 빌드 | Android 17, `CP2A.260605.016.S931NKSSEDZL2` |
+| SoC / GPU / 드라이버 | SM8750 (Snapdragon 8 Elite for Galaxy), Adreno 830, `vulkan.adreno.so 0800.64.8` |
+| 앱 커밋 / 빌드 | `feat/demucs-gguf` (`979ba72`, 3분 15초 Demucs 8개·30초 3회 반복은 `f7ffab7`), Release APK + `testBuildType="release"`, 네이티브 CMake Release |
+| ONNX 런타임 | `onnxruntime-android:1.29.0` (CPU 4스레드 / WebGPU) |
+| GGUF 런타임 | 앱 내 `ggml` (`libbsroformer_jni.so`, CPU 4스레드 / Vulkan) |
+| 입력 A (단기 비교) | 30.0초, 44.1 kHz 스테레오 PCM16 WAV, `1,323,000`프레임, SHA-256 `6d2d614514011f0cb95485769621a2eb4c0779e17de350416e44a9eddb1ccc24` |
+| 입력 B (실제 곡 지속 성능) | 3분 15.2초(195.2초), 44.1 kHz 스테레오 PCM16 WAV, `8,608,256`프레임, SHA-256 `2e5ab8bb5381eca8df2fdd7d0c8a9fd2611afbe5ff7303c4e64a76755adb8c22` |
+| 청크 규격 | Demucs·SCNet: 262,144프레임(약 5.94초), 25% 크로스페이드 (30초=7구간, 3분 15초=44구간) / BS-Roformer: 176,400프레임(4.0초), 25% 크로스페이드 (30초=10구간) |
+
+측정은 [SeparationBenchTest.kt](../app/src/androidTest/java/com/bandmr/app/bench/SeparationBenchTest.kt)로 조합마다 별도 `am instrument` 프로세스를 띄워 수행했다.
+- **wall time**: 모델 열기 + 세션/엔진 초기화(`setupSec`) + 추론(`inferTotalSec`) + 오버랩-애드·WAV 기록(`pipelineOtherSec`) 전체. (MixCache 디코딩 제외)
+- **CPU**: `/proc/self/stat`의 `utime + stime`(총 CPU 초)과 `평균 CPU 코어 = procCpuSec / wallSec`.
+- **RAM(피크 RSS)**: `/proc/self/status`의 `VmRSS` 50ms 폴링 최고값과 `VmHWM` 중 큰 값. (프로세스 기준이며 Vulkan/WebGPU의 dma-buf 커널 할당 일부는 빠질 수 있음)
+- **GPU 점유**: `/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage` 50ms 폴링의 시스템 전체 평균 및 활성(5% 이상) 비율.
+- **출력 비교**: `SeparationBenchTest#compareOutputDirs`가 두 출력 디렉터리의 스템 WAV 전체 샘플을 스트리밍 비교해 프레임 수 일치, 기준 RMS(dBFS), 차이 RMS(dBFS), SNR(dB), Pearson 상관계수, 평균/최대 절대 차이(LSB)를 산출했다.
+
+---
+
+## 2. 실기기 측정 결과 — 30초 입력 (전 모델 · 최신 `979ba72`)
+
+2026-12-13에 동일 30.0초 입력(`1,323,000`프레임)으로 앱의 **전체 6개 분리 모델 × CPU/GPU**를 `979ba72` Release 빌드에서 직접 측정한 결과다.
+
+| 모델 / 런타임 / 백엔드 | wall (초) | 초기화 (초) | 순수 추론 합계 (초) | 구간 추론 중앙값 (초) | CPU 시간 (초) | 평균 CPU 코어 | 피크 RSS (MiB) | GPU 점유 평균 / 활성 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Demucs 4스템 · ONNX · CPU | 27.27 | 1.79 | 24.78 | 3.42 | 100.55 | 3.69 | 3,532 | 0.1% / 0.2% |
+| Demucs 4스템 · ONNX · GPU | 15.02 | 2.52 | 11.67 | 1.46 | 8.30 | 0.55 | 1,113 | 60.7% / 69.0% |
+| Demucs 4스템 · GGUF · CPU | 46.69 | 0.09 | 46.27 | 6.48 | 177.09 | 3.79 | 697 | 0.0% / 0.0% |
+| Demucs 4스템 · GGUF · GPU | 20.25 | 0.43 | 19.41 | 2.73 | 5.47 | 0.27 | 461 | 68.2% / 73.3% |
+| Demucs 6스템 · ONNX · CPU | 27.98 | 1.98 | 25.12 | 3.61 | 101.71 | 3.64 | 3,446 | 0.0% / 0.0% |
+| Demucs 6스템 · ONNX · GPU | 14.70 | 2.36 | 11.39 | 1.53 | 7.49 | 0.51 | 1,137 | 62.1% / 73.2% |
+| Demucs 6스템 · GGUF · CPU | 50.09 | 0.08 | 49.50 | 6.93 | 185.05 | 3.69 | 698 | 0.0% / 0.0% |
+| Demucs 6스템 · GGUF · GPU | 19.56 | 0.29 | 18.79 | 2.61 | 7.03 | 0.36 | 457 | 45.0% / 46.1% |
+| SCNet-Roformer · ONNX · CPU | 43.23 | 2.38 | 40.04 | 5.45 | 149.28 | 3.45 | 3,482 | 0.0% / 0.1% |
+| SCNet-Roformer · ONNX · GPU | 15.65 | 2.59 | 12.16 | 1.61 | 10.08 | 0.64 | 728 | 36.6% / 41.9% |
+| BS-Roformer 6스템 · GGUF · GPU (단독) | 실패 (7.67초) | — | 7.31 (1구간 중단) | — | 7.66 | 1.00 | 544 | 59.5% / 60.1% |
+| BS-Roformer 6스템 · GGUF · GPU→CPU 폴백* | 375.73 | — | — | ~36.8 (구간) | 1,463.66 | 3.90 | 810 | 1.1% / 1.1% |
+
+> *BS-Roformer 참고: GPU 단독 테스트는 연속 실행 직후(9.01초, 추론 8.33초)와 냉각 후 재시도(7.67초, 추론 7.31초) 2회 모두 `Adreno-GSL` GPU 스냅샷 경고와 함께 `IllegalStateException: vk::Queue::submit: ErrorDeviceLost`로 중단됐다. `bsroformer-gguf-gpu-s1`은 동일 기기·동일 30초 입력에서 1구간 7.19초 시점에 GPU가 실패한 뒤 앱의 자동 폴백으로 CPU 4스레드 10구간(구간당 36.27~37.70초)을 완료한 실측값이다.
+
+### 30초 비교 배율 요약
+
+| 비교 항목 | wall 배율 | 구간 추론 중앙값 배율 | 피크 RSS 변화 |
+|---|---:|---:|---:|
+| **CPU → GPU**: Demucs 4스템 ONNX | 1.82배 빠름 | 2.35배 빠름 | 3,532 → 1,113 MiB (−68.5%) |
+| **CPU → GPU**: Demucs 6스템 ONNX | 1.90배 빠름 | 2.36배 빠름 | 3,446 → 1,137 MiB (−67.0%) |
+| **CPU → GPU**: Demucs 4스템 GGUF | 2.31배 빠름 | 2.37배 빠름 | 697 → 461 MiB (−33.9%) |
+| **CPU → GPU**: Demucs 6스템 GGUF | 2.56배 빠름 | 2.65배 빠름 | 698 → 457 MiB (−34.6%) |
+| **CPU → GPU**: SCNet-Roformer ONNX | 2.76배 빠름 | 3.38배 빠름 | 3,482 → 728 MiB (−79.1%) |
+| **ONNX → GGUF**: Demucs 4스템 CPU | 1.71배 느림 | 1.89배 느림 | 3,532 → 697 MiB (−80.3%) |
+| **ONNX → GGUF**: Demucs 6스템 CPU | 1.79배 느림 | 1.92배 느림 | 3,446 → 698 MiB (−79.7%) |
+| **ONNX → GGUF**: Demucs 4스템 GPU | 1.35배 느림 | 1.87배 느림 | 1,113 → 461 MiB (−58.6%) |
+| **ONNX → GGUF**: Demucs 6스템 GPU | 1.33배 느림 | 1.71배 느림 | 1,137 → 457 MiB (−59.8%) |
+
+### 30초 3회 연속 반복 시 열 쓰로틀링 편차 (2026-12-12, `f7ffab7`)
+
+동일 30초 입력으로 Demucs 8개 조합을 순서만 바꿔 쉬지 않고 3회 연속 실행(총 24회)했을 때의 wall time 범위는 다음과 같았다.
+
+| 설정 | 1회 (초) | 2회 (초) | 3회 (초) | 중앙값 (초) | 관찰 |
+|---|---:|---:|---:|---:|---|
+| Demucs 4스템 · ONNX · CPU | 22.99 | 30.78 | 28.99 | 28.99 | 발열 시 30초대 |
+| Demucs 4스템 · ONNX · GPU | 14.63 | 14.31 | 14.28 | 14.31 | 1,200 MHz 부근 일정 유지 |
+| Demucs 4스템 · GGUF · CPU | 53.14 | 59.66 | 64.05 | 59.66 | 발열 시 64초까지 증가 |
+| Demucs 4스템 · GGUF · GPU | 20.83 | 34.51 | 44.51 | 34.51 | 연속 부하 시 GPU 클럭 443~525 MHz 저하 |
+| Demucs 6스템 · ONNX · CPU | 26.05 | 29.28 | 30.81 | 29.28 | 4스템과 유사 |
+| Demucs 6스템 · ONNX · GPU | 14.40 | 14.10 | 15.37 | 14.40 | 14~15초대 일정 유지 |
+| Demucs 6스템 · GGUF · CPU | 51.82 | 46.91 | 57.92 | 51.82 | 4스템보다 소폭 빠름(27M vs 42M) |
+| Demucs 6스템 · GGUF · GPU | 20.11 | 32.10 | 28.20 | 28.20 | 연속 부하 시 28~32초대 |
+
+---
+
+## 3. 실기기 측정 결과 — 3분 15초 실제 곡 (44구간 지속 성능)
+
+실제 곡(`input-song.wav`, 195.2초, `8,608,256`프레임, 44구간) 전체를 끝까지 분리했을 때의 지속 성능·발열 반영 결과다.
+
+| 모델 / 런타임 / 백엔드 | wall (초) | 소요 시간 | 초기화 (초) | 구간 추론 중앙값 (초) | CPU 시간 (초) | 평균 CPU 코어 | 피크 RSS (MiB) | GPU 점유 평균 / 활성 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Demucs 4스템 · ONNX · CPU | 197.69 | 3분 18초 | 1.62 | 4.16 | 728.57 | 3.69 | 3,534 | 5.0% / 24.0%* |
+| Demucs 4스템 · ONNX · GPU | 113.90 | 1분 54초 | 1.89 | 2.54 | 19.35 | 0.17 | 1,107 | 91.5% / 96.4% |
+| Demucs 4스템 · GGUF · CPU | 416.77 | 6분 57초 | 0.15 | 9.71 | 1,586.54 | 3.81 | 700 | 0.1% / 0.7% |
+| Demucs 4스템 · GGUF · GPU | 172.65 | 2분 53초 | 0.38 | 4.14 | 33.09 | 0.19 | 468 | 75.7% / 77.4% |
+| Demucs 6스템 · ONNX · CPU | 174.89 | 2분 55초 | 1.51 | 4.02 | 673.06 | 3.85 | 3,439 | 0.0% / 0.0% |
+| Demucs 6스템 · ONNX · GPU | 109.68 | 1분 50초 | 1.64 | 2.46 | 19.23 | 0.18 | 1,138 | 89.6% / 95.0% |
+| Demucs 6스템 · GGUF · CPU | 340.70 | 5분 41초 | 0.12 | 7.64 | 1,264.34 | 3.71 | 707 | 0.0% / 0.0% |
+| Demucs 6스템 · GGUF · GPU | 172.70 | 2분 53초 | 0.30 | 3.76 | 40.73 | 0.24 | 474 | 71.6% / 72.6% |
+| SCNet-Roformer · ONNX · GPU | 120.57 | 2분 01초 | 1.94 | 2.54 | 32.18 | 0.27 | 734 | 76.3% / 79.2% |
+
+> *시스템 전체 `gpu_busy_percentage` 지표 특성상 CPU 실행 중 화면 컴포지터 등 타 프로세스 활동이 일부 포함될 수 있다.
+
+### 실제 곡(3분 15초)에서 드러난 특징
+- **지속 부하에서 ONNX GPU도 구간당 1.5초 → 2.5초로, GGUF GPU도 2.7초 → 3.8~4.1초로 함께 열 쓰로틀링 영향을 받는다.**
+- 그럼에도 ONNX GPU는 3분 15초 곡을 **1분 50초~2분 01초**(실시간 대비 1.6~1.8배), GGUF GPU는 **2분 53초**(실시간 대비 1.13배)에 마쳐, 둘 다 CPU 대비 뚜렷하게 빠르다.
+- **CPU 사용 시간과 배터리 부담** 차이가 극명하다. 3분 15초 곡 기준 ONNX GPU는 프로세스 CPU 시간을 **19.2~19.4초(0.17~0.18코어)**, GGUF GPU는 **33.1~40.7초(0.19~0.24코어)** 만 쓰지만, CPU 모드는 **673~1,587초(3.7~3.8코어)** 를 소모한다.
+- **GGUF에서 6스템이 4스템보다 CPU에서 더 빠른 이유**: `htdemucs_6s`는 27M 파라미터(하부 Transformer 384ch), `htdemucs` 4스템은 42M 파라미터(하부 Transformer 512ch)라 원본 연산량 자체가 4스템 쪽이 크다.
+- **GGUF Demucs가 ONNX보다 느린 이유 후보**:
+  1. ONNX Demucs는 STFT/iSTFT를 실수 conv·행렬곱으로 그래프에 통합해 ORT 커널·그래프 최적화를 한 번에 타지만, GGUF Demucs([htdemucs.cpp](../app/src/main/cpp/htdemucs/htdemucs.cpp))는 STFT/iSTFT와 청크 정규화를 매 구간 호스트 CPU에서 계산하고 텐서를 GPU와 왕복 전송한다(실제 곡에서 GPU 평균 점유가 ONNX 90~92% vs GGUF 72~76%로 낮게 나타남).
+  2. `htdemucs.cpp`는 Conv1d를 2D `im2col + matmul`, ConvTranspose를 행렬곱 + `pad`/`roll`/`add` overlap-add로 풀고, 백엔드 호환을 위한 `permute`·`cont` 복사가 많으며, Demucs 어텐션은 Flash Attention이 아닌 일반 softmax 경로다.
+  3. 가중치 저장은 FP16이지만 `ggml_prec_set_acc(..., GGML_PREC_F32)`로 FP32 누적을 요청한다.
+
+---
+
+## 4. 분리 결과 파일(WAV) 수치 비교
+
+모든 완료 출력은 입력과 프레임 수가 정확히 일치했고(`1,323,000` 또는 `8,608,256`프레임), NaN/Inf는 발생하지 않았다.
+- **SNR (dB)**: `10·log10(기준 신호 에너지 / 차이 에너지)`. 높을수록 일치도가 높다. (60 dB 이상이면 차이 에너지가 원신호의 100만분의 1 수준)
+- **RMS 차이 (dBFS)**: 차이 파형의 16비트 풀스케일 대비 레벨.
+- **피아노 스템 제외 이유**: 30초 입력(`refRmsDbfs = −82.4 dBFS`)과 3분 15초 입력(`−67.2 dBFS`) 모두 피아노 성분이 사실상 무음에 가까워 상대 SNR만 낮게 왜곡된다. 피아노 스템의 절대 차이 RMS는 30초 `−97.0~−122.1 dBFS`(최대 1~2 LSB), 3분 15초 `−94.3~−119.6 dBFS`(최대 1~6 LSB)로 극히 작다.
+
+### 4-1. 30초 입력 출력 비교 (`979ba72`, `1,323,000`프레임)
+
+| 기준 → 비교 | 범위 | SNR 범위 (dB) | 최소 상관계수 | 최악 RMS 차이 (dBFS) | 평균 절대 차이 (LSB) | 최대 샘플 차이 (LSB) |
+|---|---|---:|---:|---:|---:|---:|
+| **ONNX CPU → ONNX GPU** (Demucs 4스템) | 전체 | 73.2 ~ 82.9 | 0.99999998 | −103.4 | 0.01 ~ 0.05 | 1 |
+| **ONNX CPU → ONNX GPU** (Demucs 6스템) | 피아노 제외 | 68.9 ~ 84.7 | 0.99999994 | −103.2 | 0.01 ~ 0.05 | 3 |
+| **ONNX CPU → ONNX GPU** (SCNet-Roformer) | 전체 | 65.0 ~ 80.5 | 0.99999984 | −90.8 | 0.03 ~ 0.32 | 15 |
+| **GGUF CPU → GGUF GPU** (Demucs 4스템) | 전체 | 61.8 ~ 70.2 | 0.99999967 | −86.2 | 0.18 ~ 0.85 | 21 |
+| **GGUF CPU → GGUF GPU** (Demucs 6스템) | 피아노 제외 | 49.2 ~ 67.8 | 0.99999483 | −89.1 | 0.39 ~ 0.67 | 41 |
+| **ONNX CPU → GGUF CPU** (Demucs 4스템) | 전체 | 66.9 ~ 78.9 | 0.99999990 | −100.6 | 0.05 ~ 0.09 | 4 |
+| **ONNX CPU → GGUF CPU** (Demucs 6스템) | 피아노 제외 | 61.8 ~ 81.9 | 0.99999971 | −100.6 | 0.03 ~ 0.08 | 9 |
+| **ONNX GPU → GGUF GPU** (Demucs 4스템) | 전체 | 61.4 ~ 70.2 | 0.99999964 | −86.2 | 0.19 ~ 0.86 | 21 |
+| **ONNX GPU → GGUF GPU** (Demucs 6스템) | 피아노 제외 | 47.4 ~ 67.8 | 0.99999225 | −87.3 | 0.42 ~ 0.68 | 52 |
+
+### 4-2. 3분 15초 실제 곡 출력 비교 (`8,608,256`프레임, 44구간)
+
+| 기준 → 비교 | 범위 | SNR 범위 (dB) | 최소 상관계수 | 최악 RMS 차이 (dBFS) | 평균 절대 차이 (LSB) | 최대 샘플 차이 (LSB) |
+|---|---|---:|---:|---:|---:|---:|
+| **ONNX CPU → ONNX GPU** (Demucs 4스템) | 전체 | 76.1 ~ 85.6 | 0.99999999 | −99.1 | 0.05 ~ 0.13 | 8 |
+| **ONNX CPU → ONNX GPU** (Demucs 6스템) | 피아노 제외 | 72.0 ~ 85.2 | 0.99999997 | −101.6 | 0.03 ~ 0.08 | 4 |
+| **GGUF CPU → GGUF GPU** (Demucs 4스템) | 전체 | 57.1 ~ 70.2 | 0.99999902 | −80.4 | 0.41 ~ 1.96 | 33 |
+| **GGUF CPU → GGUF GPU** (Demucs 6스템) | 피아노 제외 | 58.2 ~ 68.4 | 0.99999924 | −83.8 | 0.65 ~ 1.57 | 51 |
+| **ONNX CPU → GGUF CPU** (Demucs 4스템) | 전체 | 74.0 ~ 78.3 | 0.99999998 | −95.3 | 0.13 ~ 0.25 | 17 |
+| **ONNX CPU → GGUF CPU** (Demucs 6스템) | 피아노 제외 | 64.3 ~ 78.9 | 0.99999982 | −93.4 | 0.05 ~ 0.30 | 23 |
+| **ONNX GPU → GGUF GPU** (Demucs 4스템) | 전체 | 57.1 ~ 69.8 | 0.99999902 | −80.4 | 0.42 ~ 1.97 | 33 |
+| **ONNX GPU → GGUF GPU** (Demucs 6스템) | 피아노 제외 | 57.7 ~ 67.8 | 0.99999915 | −83.7 | 0.65 ~ 1.59 | 50 |
+
+#### 결과물 비교 해석
+- **ONNX CPU ↔ GGUF CPU**는 FP32 대 FP16 가중치 차이에도 3분 15초 전 구간에서 평균 0.3 LSB 이하(SNR 64~79 dB)로 거의 동일하다.
+- **GGUF Vulkan(GPU)** 쪽에서 차이가 상대적으로 커지는 것(`GGUF CPU → GPU`와 `ONNX GPU → GGUF GPU`가 거의 같은 수치)은 Vulkan 셰이더의 부동소수점 연산 순서·정밀도 차이에 기인한다. 그래도 최악 스템(드럼)이 SNR 57.1 dB / RMS −80.4 dBFS / 상관계수 0.99999902라 실제 음악 재생에서 청감 차이를 구분하기 어렵다.
+- 단, 이 비교는 두 런타임 간 **수치 일치성** 검증이며, 정답 스템 기준 데이터셋 평가가 아니다. [이슈 #18](https://github.com/hyuunnn/band-mr/issues/18)에서 MUSDB18 발췌 3곡을 쟀을 때 4스템 GGUF는 SI-SDR 중앙값 차이가 최대 0.31 dB였으나 6스템 `other`가 한 곡에서 `−6.30 → −15.13 dB`로 떨어진 기록이 있었으므로, 6스템 GGUF 품질은 더 큰 정답 표본으로 재검증할 여지가 남아 있다.
+
+---
+
+## 5. 흩어져 있던 기존 기록 통합 정리
+
+| 출처 | 시기 / 환경 | 핵심 기록 | 이번 실측과의 관계 |
+|---|---|---|---|
+| [v0.1.13](https://github.com/hyuunnn/band-mr/releases/tag/v0.1.13) | SM-S931N, Android 16, CPU | SCNet-Roformer(152 MB, SDR 9.72) 추가. 3분 28초 곡 분리 시 SCNet XL 약 16분 → SCNet-Roformer CPU 약 4분, 40초 곡 46초. | 이번 30초 SCNet CPU 43.2초(GPU 15.7초), 3분 15초 GPU 2분 01초로 이어짐. |
+| [이슈 #1](https://github.com/hyuunnn/band-mr/issues/1) | SM-S931N, ORT 1.29.0 | SCNet Small·Tran Small(품질 열위), SubRoformer Base(415 MB·연산량 810배), BS PolarFormer ONNX(CPU 6초당 25초+, 2.7~4.0 GB, WebGPU/FP16 강제 종료) 모두 미채택. | 대형 Transformer를 ONNX WebGPU로 돌리기 어려워 ggml Flash Attention(GGUF) 경로를 검토하게 된 직접 배경. |
+| [v0.1.15](https://github.com/hyuunnn/band-mr/releases/tag/v0.1.15) | SM-S931N, Android 16, ORT 1.29.0 | WebGPU 가속 도입. 6초 구간(첫 구간 제외) CPU → WebGPU: Demucs 4s `2.37 → 1.43초`(1.66배), Demucs 6s `3.39 → 1.53초`(2.22배), SCNet `3.25 → 1.67초`(1.95배). 추론 후 VmRSS `3.5 GB → 482~667 MB`. CPU/GPU 상관계수 1.000000. | 이번 30초 구간 중앙값(ONNX GPU Demucs 4s 1.46초, 6s 1.53초, SCNet 1.61초)과 정확히 일치. 이번 피크 RSS(728~1,137 MiB)는 실행 중 최고값(`VmHWM`) 기준이라 사후 `VmRSS`보다 높게 찍힘. |
+| [v0.1.16](https://github.com/hyuunnn/band-mr/releases/tag/v0.1.16) | SM-S931N, Android 16 | GPU 가속 UX·안정화 검증. Demucs 6스템 GPU 20초 곡 약 15초, SCNet CPU 약 23초. | 단기 입력 실사용 시간과 부합. |
+| [이슈 #18](https://github.com/hyuunnn/band-mr/issues/18) | SM-S931N, Android 17 | ① BS-Roformer ggml Vulkan 프로파일(행렬곱 ~36%, Flash Attention ~22%), 실패 경로·NaN 검사 보강(`6988039`). ② 20초 WAV 예비 비교: 앱 ONNX WebGPU(`15.55s/1,075 MiB`, `19.74s/966 MiB`) vs standalone `stems.cpp` GGUF Vulkan(`7.22s/263 MiB`, `7.60s/320 MiB`). ③ SCNet FP16 연산은 WebGPU NaN·CPU GELU 미지원 실패, weight-only FP16은 용량만 26.3% 감소(`151.6 → 111.7 MB`). | ②는 `stems.cpp`와 앱의 청크·오버랩·정규화가 다른 예비 비교였다. 이번 **동일 조건 앱 통합 비교**에서는 Demucs GGUF가 메모리(~460 MiB)는 여전히 크게 앞서지만 속도는 ONNX GPU가 더 빨랐다. |
+| [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4) | SM-S942N (Vulkan) | BS-RoFormer SW 6스템 FP16 GGUF(350 MB, ggml Flash Attention) 4초 청크 중앙값 3.52초. Demucs 4·6스템 FP16 GGUF 배포. | 이번 SM-S931N(Adreno 830, `0800.64.8`)에서는 BS-Roformer Vulkan이 1구간 ~7.3초에 `ErrorDeviceLost`로 CPU 폴백됨 — 기기·드라이버별 편차 확인. |
+
+---
+
+## 6. ONNX가 있는데 GGUF를 추가한 이유와 결론
+
+1. **ONNX의 FP32 한계와 높은 메모리**: Demucs·SCNet ONNX는 FP16 연산·int8 양자화 시 NaN/왜곡/커널 미지원이 발생해 FP32로 유지해야 했고, CPU 실행 시 피크 3.4~3.5 GiB를 점유한다. GGUF FP16은 CPU ~700 MiB, GPU ~460 MiB로 줄여 저메모리·CPU 전용 환경에서 실용성이 높고 다운로드 용량도 절반 이하로 줄인다.
+2. **대형 Transformer(BS-Roformer) 온디바이스 실행 통로**: ONNX WebGPU에서는 긴 시간축 어텐션의 중간 텐서 병목과 메모리 한계로 실용화가 어려웠으나, ggml Flash Attention 기반으로 BS-Roformer 6스템을 앱에 통합할 수 있었다.
+3. **다만 "Demucs도 GGUF가 더 빠르다"는 가설은 이번 동일 조건 실측으로 기각됐다.** Demucs에서는 ONNX WebGPU가 단기(1.33~1.35배)·장기 실제 곡(1.52~1.57배) 모두 더 빠르고 열 안정성도 우수하다. 따라서 현재 앱에서는 기본값인 **Demucs ONNX + GPU**를 속도 우선 옵션으로 유지하고, **Demucs GGUF**는 저메모리·소용량 옵션으로, **BS-Roformer GGUF**는 고품질 6스템 옵션(지원 Vulkan 드라이버 또는 CPU 폴백)으로 병행 제공하는 구성이 합리적이다.
+
+---
+
+## 7. 재현 방법
+
+```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
+export PATH="/opt/homebrew/bin:$PATH"
+
+./gradlew -PbenchTestBuildType=release :app:assembleRelease :app:assembleReleaseAndroidTest
+adb install -r app/build/outputs/apk/release/app-release.apk
+adb install -r app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
+
+# 모델(/bench/models/)과 input.wav(/bench/input.wav)를 배치한 뒤 조합별 실행
+adb shell am instrument -w \
+  -e class com.bandmr.app.bench.SeparationBenchTest#run \
+  -e tier DEMUCS_4_GGUF -e gpu true \
+  -e tag v2-demucs4s-gguf-gpu-30s -e outTag v2-demucs4s-gguf-gpu-30s \
+  com.bandmr.app.test/androidx.test.runner.AndroidJUnitRunner
+
+# 출력 WAV 비교
+adb shell am instrument -w \
+  -e class com.bandmr.app.bench.SeparationBenchTest#compareOutputDirs \
+  -e tag cmp-v2-4s-onnx-gpu-vs-gguf-gpu \
+  -e a v2-demucs4s-onnx-gpu-30s -e b v2-demucs4s-gguf-gpu-30s \
+  com.bandmr.app.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+`tier`는 `DEMUCS_4`, `DEMUCS_6`, `DEMUCS_4_GGUF`, `DEMUCS_6_GGUF`, `SCNET_ROFORMER`, `BS_ROFORMER_6`을 지원한다.
