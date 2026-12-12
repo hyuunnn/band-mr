@@ -387,7 +387,8 @@ struct HTDemucs::Impl {
             xt = b.decoder("tdecoder." + d, xt, saved_t[kDepth - 1 - i], false, last,
                            lengths_t[kDepth - 1 - i]);
         }
-        if (x->ne[2] != S * 2 * C || xt->ne[2] != S * C || x->ne[1] != F || xt->ne[0] != L)
+        if (x->ne[0] != T || x->ne[1] != F || x->ne[2] != S * 2 * C ||
+            xt->ne[0] != L || xt->ne[1] != 1 || xt->ne[2] != S * C)
             throw std::runtime_error("htdemucs: unexpected output shape");
         g->out_x = x;
         g->out_xt = xt;
@@ -398,15 +399,17 @@ struct HTDemucs::Impl {
         ggml_build_forward_expand(g->gf, x);
         ggml_build_forward_expand(g->gf, xt);
 
+        g->alloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend));
+        if (!g->alloc || !ggml_gallocr_alloc_graph(g->alloc, g->gf))
+            throw std::runtime_error("htdemucs: failed to allocate the compute graph");
+
+        // Vulkan checks allocated tensor buffer offsets for ops like MUL_MAT.
         for (int i = 0; i < ggml_graph_n_nodes(g->gf); ++i) {
             const auto* node = ggml_graph_node(g->gf, i);
             if (!ggml_backend_supports_op(backend, node)) {
                 throw std::runtime_error(std::string("Unsupported Demucs backend operator: ") + ggml_op_name(node->op));
             }
         }
-        g->alloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend));
-        if (!g->alloc || !ggml_gallocr_alloc_graph(g->alloc, g->gf))
-            throw std::runtime_error("htdemucs: failed to allocate the compute graph");
 
         g->pos2d_data = sin_embedding_2d((int)D, (int)Fb, (int)Tb, 10000.0);
         g->pos1d_data = sin_embedding_1d((int)Lb, (int)D, 10000.0);

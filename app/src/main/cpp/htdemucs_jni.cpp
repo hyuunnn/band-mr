@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -28,7 +29,7 @@ struct Session {
     std::vector<float> input;
     std::vector<float> output;
 
-    Session(const char* path, int segment, bool useGpu, int threads)
+    Session(const std::string& path, int segment, bool useGpu, int threads)
         : backend(openBackend(useGpu, threads)),
           engine(path, backend.get(), segment),
           input(static_cast<size_t>(segment) * 2),
@@ -42,7 +43,10 @@ Session* sessionFrom(jlong handle) {
 void throwIllegalState(JNIEnv* env, const char* message) {
     if (env->ExceptionCheck()) return;
     auto type = env->FindClass("java/lang/IllegalStateException");
-    if (type) env->ThrowNew(type, message);
+    if (type) {
+        env->ThrowNew(type, message);
+        env->DeleteLocalRef(type);
+    }
 }
 
 } // namespace
@@ -50,12 +54,16 @@ void throwIllegalState(JNIEnv* env, const char* message) {
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_bandmr_app_separation_DemucsGgufNative_nativeOpen(
         JNIEnv* env, jclass, jstring path, jint segment, jboolean useGpu, jint threads) {
+    if (!path) {
+        throwIllegalState(env, "Model path is null");
+        return 0;
+    }
     const char* pathBytes = env->GetStringUTFChars(path, nullptr);
     if (!pathBytes) return 0;
-    auto releasePath = [env, path](const char* bytes) { env->ReleaseStringUTFChars(path, bytes); };
-    const std::unique_ptr<const char, decltype(releasePath)> modelPath(pathBytes, releasePath);
+    std::string modelPath(pathBytes);
+    env->ReleaseStringUTFChars(path, pathBytes);
     try {
-        return reinterpret_cast<jlong>(new Session(modelPath.get(), segment, useGpu == JNI_TRUE, threads));
+        return reinterpret_cast<jlong>(new Session(modelPath, segment, useGpu == JNI_TRUE, threads));
     } catch (const std::exception& e) {
         throwIllegalState(env, e.what());
     } catch (...) {
@@ -66,12 +74,14 @@ Java_com_bandmr_app_separation_DemucsGgufNative_nativeOpen(
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_bandmr_app_separation_DemucsGgufNative_nativeGetNumStems(JNIEnv*, jclass, jlong handle) {
-    return sessionFrom(handle)->engine.stem_count();
+    auto* session = sessionFrom(handle);
+    return session ? session->engine.stem_count() : 0;
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_bandmr_app_separation_DemucsGgufNative_nativeGetSampleRate(JNIEnv*, jclass, jlong handle) {
-    return sessionFrom(handle)->engine.sample_rate();
+    auto* session = sessionFrom(handle);
+    return session ? session->engine.sample_rate() : 0;
 }
 
 extern "C" JNIEXPORT jint JNICALL

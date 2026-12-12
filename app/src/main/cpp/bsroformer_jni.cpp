@@ -3,7 +3,6 @@
 #include <jni.h>
 #include <cstdint>
 #include <exception>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -43,10 +42,10 @@ Java_com_bandmr_app_separation_BsRoformerNative_nativeOpen(
         ThrowIllegalState(env, "Failed to read model path string");
         return 0;
     }
-    auto releasePath = [env, jModelPath](const char* path) { env->ReleaseStringUTFChars(jModelPath, path); };
-    const std::unique_ptr<const char, decltype(releasePath)> modelPath(pathChars, releasePath);
+    std::string modelPath(pathChars);
+    env->ReleaseStringUTFChars(jModelPath, pathChars);
     try {
-        auto* engine = new Inference(modelPath.get(), jUseGpu == JNI_TRUE, static_cast<int>(jNumThreads));
+        auto* engine = new Inference(modelPath, jUseGpu == JNI_TRUE, static_cast<int>(jNumThreads));
         __android_log_print(
             ANDROID_LOG_INFO, kTag,
             "Opened BS-Roformer GGUF: backend=%s stems=%d sr=%d",
