@@ -121,7 +121,7 @@ class DemucsSeparator {
         }.getOrDefault(false)
 
         /**
-         * GPU 실행이 가능하면 먼저 시도하고, 취소 외의 오류가 나면 GPU 리소스가 닫힌 뒤 CPU로 재실행한다.
+         * GPU 실행 실패 시 리소스를 닫고 CPU로 재시도한다. 사용자 취소와 입력 WAV 오류는 그대로 전파한다.
          * GPU·CPU 세션을 동시에 열지 않기 위해 [runOn]은 호출이 끝날 때 자체 세션을 닫아야 한다.
          * [gpuAttemptMarker]는 GPU 실행 동안만 존재한다. 성공·폴백·취소 어느 쪽이든 지운다.
          */
@@ -147,6 +147,7 @@ class DemucsSeparator {
             } catch (t: Throwable) {
                 if (t !is Exception && t !is UnsatisfiedLinkError) throw t
                 if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
+                if (t is InvalidInputWavException) throw t
                 onFallback(t)
                 runOn(ExecutionBackend.CPU)
             }

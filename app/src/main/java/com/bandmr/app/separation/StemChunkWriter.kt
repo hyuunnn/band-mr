@@ -14,6 +14,18 @@ import com.bandmr.app.separation.DemucsSeparator.ExecutionBackend
 import java.io.File
 import java.util.concurrent.CancellationException
 
+internal class InvalidInputWavException(message: String, cause: Throwable? = null) :
+    IllegalStateException(message, cause)
+
+// 입력을 열고 읽는 부분만 감싸서 추론 오류는 기존 CPU 재시도 경로로 보낸다.
+private inline fun <T> readInputWav(block: () -> T): T = try {
+    block()
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    throw InvalidInputWavException(e.message ?: "분리 입력 WAV를 읽을 수 없습니다", e)
+}
+
 /** Reads one shared WAV stream and writes overlap-added PCM stems from either model runtime. */
 internal fun separateStemChunks(
     backend: ExecutionBackend,
@@ -57,19 +69,23 @@ internal fun separateStemChunks(
         val shortBuf = ShortArray(seg * 2)
         var chunkIdx = 0
 
-        WavReader(inputWav).use { reader ->
-            require(reader.sampleRate == sr && reader.channels == 2) {
-                "분리 입력은 ${sr}Hz 스테레오 WAV여야 합니다 (got ${reader.sampleRate}Hz/${reader.channels}ch)"
+        readInputWav { WavReader(inputWav) }.use { reader ->
+            if (reader.sampleRate != sr || reader.channels != 2) {
+                throw InvalidInputWavException(
+                    "분리 입력은 ${sr}Hz 스테레오 WAV여야 합니다 (got ${reader.sampleRate}Hz/${reader.channels}ch)"
+                )
             }
             val totalFrames = reader.totalFrames
             var written = 0L
             for (chunk in chunkPlan(totalFrames, seg)) {
                 if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
-                val len = reader.read(chunk.pos, readShorts, chunk.len)
+                val len = readInputWav { reader.read(chunk.pos, readShorts, chunk.len) }
                 // 정상적인 마지막 구간의 길이도 chunkPlan이 이미 계산했다.
-                check(len == chunk.len) {
-                    if (written == 0L && len == 0) "분리할 오디오 데이터가 없습니다"
-                    else "분리 입력 WAV가 중간에 잘렸습니다"
+                if (len != chunk.len) {
+                    throw InvalidInputWavException(
+                        if (written == 0L && len == 0) "분리할 오디오 데이터가 없습니다"
+                        else "분리 입력 WAV가 중간에 잘렸습니다"
+                    )
                 }
                 if (planar) {
                     interleavedS16ToPlanar(readShorts, len, seg, input)
@@ -115,7 +131,7 @@ internal fun separateStemChunks(
                 onProgress((written.toFloat() / totalFrames).coerceIn(0f, 1f), "분리 중${backend.stageSuffix}… ${chunkIdx}구간")
             }
             if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
-            check(written > 0) { "분리할 오디오 데이터가 없습니다" }
+            if (written == 0L) throw InvalidInputWavException("분리할 오디오 데이터가 없습니다")
         }
         completed = true
     } finally {

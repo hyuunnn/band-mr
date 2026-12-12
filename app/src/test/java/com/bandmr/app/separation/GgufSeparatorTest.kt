@@ -244,21 +244,38 @@ class GgufSeparatorTest {
     }
 
     @Test
-    fun `WAV 본문이 두 번째 구간에서 잘리면 짧은 스템을 반환하지 않는다`() {
-        val input = writeStereoWav(130)
-        java.io.RandomAccessFile(input, "rw").use { it.setLength(44L + 70 * 4) }
-        var inferred = 0
-        assertThrows(IllegalStateException::class.java) {
-            separateStemChunks(
-                ExecutionBackend.CPU, ModelConfig(stemOrder = Tier.DEMUCS_4_GGUF.stemOrder),
-                input, tmp.newFolder(), seg = 64, onProgress = { _, _ -> },
-                isCancelled = { false }, planar = true,
-            ) { _, output ->
-                inferred++
-                output.size
+    fun `잘리거나 빈 WAV는 GPU 분리 중 실패해도 CPU로 다시 처리하지 않는다`() {
+        val truncated = writeStereoWav(130)
+        java.io.RandomAccessFile(truncated, "rw").use { it.setLength(44L + 70 * 4) }
+        val tier = Tier.DEMUCS_4_GGUF
+        val marker = File(tmp.root, "gpu-attempt")
+        for ((input, expectedChunks) in listOf(truncated to 1, writeStereoWav(0) to 0, tmp.newFile() to 0)) {
+            val attempts = mutableListOf<ExecutionBackend>()
+            var inferred = 0
+            val separator = GgufSeparator { _, backend ->
+                attempts += backend
+                object : GgufSeparator.ChunkEngine {
+                    override val numStems = tier.stemOrder.size
+                    override val sampleRate = PIPELINE_SAMPLE_RATE
+                    override val planar = true
+                    override fun processChunk(input: FloatArray, output: FloatArray): Int {
+                        inferred++
+                        return output.size
+                    }
+                    override fun close() = Unit
+                }
             }
+
+            assertThrows(InvalidInputWavException::class.java) {
+                separator.separate(
+                    tmp.newFile(), ModelConfig(stemOrder = tier.stemOrder), input, tmp.newFolder(),
+                    segmentSamples = 64, gpuAttemptMarker = marker,
+                )
+            }
+            assertEquals(listOf(ExecutionBackend.GPU), attempts)
+            assertEquals(expectedChunks, inferred)
+            assertFalse(marker.exists())
         }
-        assertEquals(1, inferred)
     }
 
     @Test
