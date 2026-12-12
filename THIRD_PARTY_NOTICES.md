@@ -8,8 +8,9 @@
 
 앱이 내려받는 분리 모델 가중치는 아래 항목별 조건을 따릅니다. 코드 라이선스(MIT)와 별개로
 Demucs 가중치는 연구 목적으로만 제공되고, 학습 데이터 MUSDB18HQ는 연구용, MoisesDB는
-비상업 연구용(CC BY-NC-SA 4.0)입니다. 따라서 이 앱이 내려받는 모델과 분리 결과를
-상업적으로 이용하거나 재배포하지 마세요.
+비상업 연구용(CC BY-NC-SA 4.0)이며, BS-Roformer SW 원본 가중치의 이용·재배포 조건은
+확인되지 않았습니다. 따라서 이 앱이 내려받는 모델과 분리 결과를 상업적으로 이용하거나
+재배포하지 마세요.
 
 ## Demucs 모델 가중치 (GGUF 및 ONNX 변환 포함)
 
@@ -21,7 +22,9 @@ Demucs 가중치는 연구 목적으로만 제공되고, 학습 데이터 MUSDB1
 학습 데이터는 MUSDB18HQ(연구용 라이선스)와 Meta 내부 추가 곡입니다.
 
 GGUF 버전은 [Band MR `model-v4`](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)의
-`htdemucs-42M-v1.0-F16.gguf`와 `htdemucs_6s-27M-v1.0-F16.gguf`를 내려받습니다. 두 파일은
+`htdemucs-42M-v1.0-F16.gguf`(SHA-256 `0531c009533f69d292f71263815d447ce23224062fbf6335db19d3577efb87c7`)와
+`htdemucs_6s-27M-v1.0-F16.gguf`(SHA-256 `37f766646feb272ab022d83f054f0d395f7326915b3edd72535adb7c432aba13`)를
+내려받습니다. 두 파일은
 [thepatch/htdemucs-GGUF](https://huggingface.co/thepatch/htdemucs-GGUF/tree/2108da44a1102a16b96046977fd4c079435a072c)의 변환본과 바이트 단위로 같습니다.
 원본 체크포인트는 `955717e8-8726e21a.th`와 `5c90dfd2-34c22ccb.th`입니다. 가중치에는 위 원저자 고지와 학습 데이터 조건을 적용합니다.
 
@@ -132,6 +135,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Vulkan-Headers / SPIRV-Headers
+
+ggml Vulkan 백엔드 빌드 시 [KhronosGroup/Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers)(Apache License 2.0)와
+[KhronosGroup/SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers)(MIT License) 헤더를 사용합니다.
+Copyright The Khronos Group Inc.
 
 ## ONNX Runtime
 
