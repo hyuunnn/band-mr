@@ -2,6 +2,7 @@
 #include <android/log.h>
 #include <jni.h>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <string>
 #include <vector>
@@ -24,6 +25,14 @@ Inference* FromHandle(jlong handle) {
 } // namespace
 
 extern "C" {
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) {
+    // ggml-vulkan defaults to 100 nodes per submit on the first chunk (before flops history exists),
+    // which packs >250 GFLOP of BS-Roformer layers into one Vulkan submit and triggers Adreno TDR
+    // (vk::Queue::submit: ErrorDeviceLost). Cap the batch before Vulkan initializes.
+    setenv("GGML_VK_MAX_NODES_PER_SUBMIT", "20", 0);
+    return JNI_VERSION_1_6;
+}
 
 JNIEXPORT jlong JNICALL
 Java_com_bandmr_app_separation_BsRoformerNative_nativeOpen(

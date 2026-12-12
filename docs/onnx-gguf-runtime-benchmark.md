@@ -18,9 +18,9 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
    - **ONNX CPU vs ONNX GPU**: 30초·3분 15초 모두 Demucs 4·6스템(피아노 제외) SNR **68.9~85.6 dB**, 상관계수 **≥ 0.99999994**, 평균 차이 **0.01~0.13 LSB**, 최대 **1~8 LSB**. SCNet-Roformer도 SNR **65.0~80.5 dB**, 상관계수 **≥ 0.99999984**.
    - **ONNX CPU vs GGUF CPU**: FP32 vs FP16 가중치인데도 3분 15초 실제 곡 기준 SNR **64.3~78.9 dB**, 상관계수 **≥ 0.99999982**, RMS 차이 **−93.4 dBFS 이하**, 평균 **0.05~0.30 LSB**.
    - **ONNX GPU vs GGUF GPU / GGUF CPU vs GGUF GPU**: Vulkan FP 연산·누적 차이로 CPU끼리보다는 크지만 3분 15초 실제 곡 기준 SNR **57.1~70.2 dB**, 상관계수 **≥ 0.99999902**, 최악 RMS 차이 **−80.4 dBFS**, 평균 **0.4~2.0 LSB** 수준이다.
-4. **BS-Roformer SW 6스템 GGUF는 기기·Vulkan 드라이버 의존성이 크다.**
-   - `model-v4` 기록의 SM-S942N에서는 Vulkan 4초 청크 중앙값 3.52초였지만, 이번 **SM-S931N(Adreno 830, Android 17, Vulkan 드라이버 `0800.64.8`)** 에서는 냉각 상태 포함 2회 모두 1구간 약 7.3~8.3초 시점에 `vk::Queue::submit: ErrorDeviceLost`가 발생했다.
-   - 앱의 자동 CPU 폴백 경로에서는 정상 복구되어 30초(10구간)를 **375.7초(구간당 ~36.8초, 피크 RSS 810 MiB)** 로 완료했다.
+4. **BS-Roformer SW 6스템 GGUF는 `ggml-vulkan` 기본 제출 크기(100노드) 조정으로 SM-S931N Vulkan 실행을 복구했다.**
+   - 수정 전에는 1구간 첫 추론(`last_total_flops == 0`)에서 100개 연산 묶음(`181 ops, 262.77 GFLOP`)이 단일 Vulkan 커맨드 버퍼로 제출되며 Adreno 830(`0800.64.8`) 워치독(TDR)에 걸려 약 7.3초 시점에 `vk::Queue::submit: ErrorDeviceLost`로 실패해 CPU 폴백(30초 **375.7초**, 구간당 ~36.8초)으로 떨어졌다.
+   - `JNI_OnLoad`에서 `GGML_VK_MAX_NODES_PER_SUBMIT=20`으로 제출 단위를 제한하자 30초 10구간이 **189.0초(1구간 14.2초, 전체 추론 중앙값 19.4초, GPU 점유 평균 94.0%, CPU 0.13코어, 피크 RSS 714 MiB)** 로 끝까지 통과했다(CPU 폴백 대비 약 **2.0배 빠르고 CPU 시간 61배 절감**). Demucs GGUF GPU 출력은 수정 전후 비트 단위로 완전히 동일했다(`max 0 LSB`).
 
 ### 현재 기준 모델·백엔드 선택 가이드
 
@@ -30,7 +30,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 | 4스템 최고 품질 + 빠른 속도 + 적당한 메모리 | **SCNet-Roformer ONNX + GPU(WebGPU)** (3분 15초 곡 약 2분 01초, 피크 734 MiB) |
 | GPU 미지원/비활성화 기기에서 메모리 부족 방지 | **Demucs GGUF + CPU** (피크 ~700 MiB vs ONNX ~3.5 GiB) |
 | 모델 다운로드 용량·저장 공간 절약 | **Demucs GGUF** (4스템 105 MB / 6스템 74 MB) |
-| BS-Roformer 6스템 사용 | **GGUF 전용** (SM-S931N Adreno 830 드라이버 `0800.64.8`에서는 Vulkan `ErrorDeviceLost`로 CPU 폴백됨) |
+| BS-Roformer 6스템 사용 | **GGUF + GPU(Vulkan)** (`GGML_VK_MAX_NODES_PER_SUBMIT=20` 적용 후 30초 189초, 피크 714 MiB; GPU 미지원 시 CPU 폴백) |
 
 ---
 
@@ -73,10 +73,11 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 | Demucs 6스템 · GGUF · GPU | 19.56 | 0.29 | 18.79 | 2.61 | 7.03 | 0.36 | 457 | 45.0% / 46.1% |
 | SCNet-Roformer · ONNX · CPU | 43.23 | 2.38 | 40.04 | 5.45 | 149.28 | 3.45 | 3,482 | 0.0% / 0.1% |
 | SCNet-Roformer · ONNX · GPU | 15.65 | 2.59 | 12.16 | 1.61 | 10.08 | 0.64 | 728 | 36.6% / 41.9% |
-| BS-Roformer 6스템 · GGUF · GPU (단독) | 실패 (7.67초) | — | 7.31 (1구간 중단) | — | 7.66 | 1.00 | 544 | 59.5% / 60.1% |
-| BS-Roformer 6스템 · GGUF · GPU→CPU 폴백* | 375.73 | — | — | ~36.8 (구간) | 1,463.66 | 3.90 | 810 | 1.1% / 1.1% |
+| BS-Roformer 6스템 · GGUF · GPU (수정 후, `max_nodes=20`) | 189.04 | 0.27 | 188.14 | 19.40 | 24.00 | 0.13 | 714 | 94.0% / 95.0% |
+| BS-Roformer 6스템 · GGUF · GPU (수정 전 기본값 100) | 실패 (7.67초) | — | 7.31 (1구간 중단) | — | 7.66 | 1.00 | 544 | 59.5% / 60.1% |
+| BS-Roformer 6스템 · GGUF · CPU (폴백 실측)* | 375.73 | — | — | ~36.8 (구간) | 1,463.66 | 3.90 | 810 | 1.1% / 1.1% |
 
-> *BS-Roformer 참고: GPU 단독 테스트는 연속 실행 직후(9.01초, 추론 8.33초)와 냉각 후 재시도(7.67초, 추론 7.31초) 2회 모두 `Adreno-GSL` GPU 스냅샷 경고와 함께 `IllegalStateException: vk::Queue::submit: ErrorDeviceLost`로 중단됐다. `bsroformer-gguf-gpu-s1`은 동일 기기·동일 30초 입력에서 1구간 7.19초 시점에 GPU가 실패한 뒤 앱의 자동 폴백으로 CPU 4스레드 10구간(구간당 36.27~37.70초)을 완료한 실측값이다.
+> *BS-Roformer 참고: 수정 전(`GGML_VK_MAX_NODES_PER_SUBMIT` 기본 100)에는 1구간 262.77 GFLOP 단일 제출이 Adreno 830 워치독에 걸려 `vk::Queue::submit: ErrorDeviceLost`로 중단됐고, `bsroformer-gguf-gpu-s1`에서는 1구간 7.19초에 실패한 뒤 CPU 4스레드 10구간(구간당 36.27~37.70초)으로 자동 폴백 완료했다. [bsroformer_jni.cpp](../app/src/main/cpp/bsroformer_jni.cpp) `JNI_OnLoad`에서 `GGML_VK_MAX_NODES_PER_SUBMIT=20`을 설정한 뒤에는 1구간 14.19초, 2~10구간 17.38~20.58초로 10구간 전량 Vulkan에서 완료됐다. 동일 설정으로 `Demucs 4스템 GGUF GPU`도 30초 추론 중앙값 `2.99초`·출력 `max 0 LSB`(비트 동일)로 무회귀를 확인했다.
 
 ### 30초 비교 배율 요약
 
@@ -87,6 +88,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 | **CPU → GPU**: Demucs 4스템 GGUF | 2.31배 빠름 | 2.37배 빠름 | 697 → 461 MiB (−33.9%) |
 | **CPU → GPU**: Demucs 6스템 GGUF | 2.56배 빠름 | 2.65배 빠름 | 698 → 457 MiB (−34.6%) |
 | **CPU → GPU**: SCNet-Roformer ONNX | 2.76배 빠름 | 3.38배 빠름 | 3,482 → 728 MiB (−79.1%) |
+| **CPU → GPU**: BS-Roformer 6스템 GGUF (`max_nodes=20`) | 1.99배 빠름 | ~1.90배 빠름 | 810 → 714 MiB (−11.9%) |
 | **ONNX → GGUF**: Demucs 4스템 CPU | 1.71배 느림 | 1.89배 느림 | 3,532 → 697 MiB (−80.3%) |
 | **ONNX → GGUF**: Demucs 6스템 CPU | 1.79배 느림 | 1.92배 느림 | 3,446 → 698 MiB (−79.7%) |
 | **ONNX → GGUF**: Demucs 4스템 GPU | 1.35배 느림 | 1.87배 느림 | 1,113 → 461 MiB (−58.6%) |
@@ -159,6 +161,9 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 | **ONNX CPU → GGUF CPU** (Demucs 6스템) | 피아노 제외 | 61.8 ~ 81.9 | 0.99999971 | −100.6 | 0.03 ~ 0.08 | 9 |
 | **ONNX GPU → GGUF GPU** (Demucs 4스템) | 전체 | 61.4 ~ 70.2 | 0.99999964 | −86.2 | 0.19 ~ 0.86 | 21 |
 | **ONNX GPU → GGUF GPU** (Demucs 6스템) | 피아노 제외 | 47.4 ~ 67.8 | 0.99999225 | −87.3 | 0.42 ~ 0.68 | 52 |
+| **GGUF CPU → GGUF GPU** (BS-Roformer 6스템, `max_nodes=20`) | 활성 스템* | 47.2 ~ 48.5 | 0.99999051 | −71.3 | 3.01 ~ 5.52 | 136 |
+
+> *BS-Roformer 30초 입력에서는 `guitar`(−123.0 dBFS, 최대 1 LSB)·`piano`(무음, 0 LSB)·`vocals`(무음, 0 LSB)가 사실상 무음이라 활성 스템(`bass`, `drums`, `other`) 기준으로 표기했다.
 
 ### 4-2. 3분 15초 실제 곡 출력 비교 (`8,608,256`프레임, 44구간)
 
@@ -189,7 +194,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 | [v0.1.15](https://github.com/hyuunnn/band-mr/releases/tag/v0.1.15) | SM-S931N, Android 16, ORT 1.29.0 | WebGPU 가속 도입. 6초 구간(첫 구간 제외) CPU → WebGPU: Demucs 4s `2.37 → 1.43초`(1.66배), Demucs 6s `3.39 → 1.53초`(2.22배), SCNet `3.25 → 1.67초`(1.95배). 추론 후 VmRSS `3.5 GB → 482~667 MB`. CPU/GPU 상관계수 1.000000. | 이번 30초 구간 중앙값(ONNX GPU Demucs 4s 1.46초, 6s 1.53초, SCNet 1.61초)과 정확히 일치. 이번 피크 RSS(728~1,137 MiB)는 실행 중 최고값(`VmHWM`) 기준이라 사후 `VmRSS`보다 높게 찍힘. |
 | [v0.1.16](https://github.com/hyuunnn/band-mr/releases/tag/v0.1.16) | SM-S931N, Android 16 | GPU 가속 UX·안정화 검증. Demucs 6스템 GPU 20초 곡 약 15초, SCNet CPU 약 23초. | 단기 입력 실사용 시간과 부합. |
 | [이슈 #18](https://github.com/hyuunnn/band-mr/issues/18) | SM-S931N, Android 17 | ① BS-Roformer ggml Vulkan 프로파일(행렬곱 ~36%, Flash Attention ~22%), 실패 경로·NaN 검사 보강(`6988039`). ② 20초 WAV 예비 비교: 앱 ONNX WebGPU(`15.55s/1,075 MiB`, `19.74s/966 MiB`) vs standalone `stems.cpp` GGUF Vulkan(`7.22s/263 MiB`, `7.60s/320 MiB`). ③ SCNet FP16 연산은 WebGPU NaN·CPU GELU 미지원 실패, weight-only FP16은 용량만 26.3% 감소(`151.6 → 111.7 MB`). | ②는 `stems.cpp`와 앱의 청크·오버랩·정규화가 다른 예비 비교였다. 이번 **동일 조건 앱 통합 비교**에서는 Demucs GGUF가 메모리(~460 MiB)는 여전히 크게 앞서지만 속도는 ONNX GPU가 더 빨랐다. |
-| [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4) | SM-S942N (Vulkan) | BS-RoFormer SW 6스템 FP16 GGUF(350 MB, ggml Flash Attention) 4초 청크 중앙값 3.52초. Demucs 4·6스템 FP16 GGUF 배포. | 이번 SM-S931N(Adreno 830, `0800.64.8`)에서는 BS-Roformer Vulkan이 1구간 ~7.3초에 `ErrorDeviceLost`로 CPU 폴백됨 — 기기·드라이버별 편차 확인. |
+| [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4) | SM-S942N (Vulkan) | BS-RoFormer SW 6스템 FP16 GGUF(350 MB, ggml Flash Attention) 4초 청크 중앙값 3.52초. Demucs 4·6스템 FP16 GGUF 배포. | 이번 SM-S931N(Adreno 830, `0800.64.8`)에서는 기본 100노드 제출 시 1구간 ~7.3초에 `ErrorDeviceLost`가 발생했으나, `GGML_VK_MAX_NODES_PER_SUBMIT=20`으로 10구간 전량 Vulkan 완주(1구간 14.2초, 중앙값 19.4초) 확인. |
 
 ---
 
