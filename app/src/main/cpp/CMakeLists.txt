@@ -14,8 +14,6 @@ set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 set(GGML_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GGML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(CMAKE_DISABLE_FIND_PACKAGE_OpenMP ON CACHE BOOL "" FORCE)
-set(CMAKE_DISABLE_FIND_PACKAGE_ggml ON CACHE BOOL "" FORCE)
 
 # Locate glslc: prefer modern host glslc (supports KHR_cooperative_matrix & integer_dot_product),
 # falling back to NDK bundled shader-tools.

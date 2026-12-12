@@ -6,8 +6,8 @@ import com.bandmr.app.data.Stem
 /**
  * 온디바이스 분리 모델의 스템 구성.
  *
- * 4스템은 공식 `htdemucs` 또는 SCNet-Roformer, 6스템은 `htdemucs_6s`.
- * 출력 순서는 export 로그의 `model.sources`(SCNet-Roformer는 export에서 바꾼 순서)와 일치해야 한다.
+ * [stemOrder]는 Demucs와 SCNet-Roformer의 기본 순서다.
+ * BS-Roformer는 베이스가 드럼보다 먼저 나오므로 모델 출력은 [Tier.stemOrder]로 읽는다.
  */
 enum class StemLayout(
     val label: String,

@@ -75,13 +75,9 @@ inline std::vector<cplx> htdemucs_spec(const FFT& fft, const float* x, int len, 
     const int nfft = fft.size(), hl = nfft / 4;
     const int le = (len + hl - 1) / hl;
     const int pad = hl / 2 * 3;
-    // pad1d(x, (pad, pad + le*hl - len), reflect) then torch.stft's own center pad of nfft/2.
-    std::vector<float> xf;
-    {
-        std::vector<double> p = reflect_pad(x, len, pad, pad + le * hl - len);
-        xf.assign(p.begin(), p.end());
-    }
-    std::vector<double> xp = reflect_pad(xf.data(), (int)xf.size(), nfft / 2, nfft / 2);
+    // Dropping two frames on each side skips exactly the STFT center padding
+    // (2 * hl == nfft / 2). Only Demucs's own reflection is read.
+    const auto xp = reflect_pad(x, len, pad, pad + le * hl - len);
     const std::vector<double> win = hann_periodic(nfft);
     const double norm = 1.0 / std::sqrt((double)nfft);
     const int F = nfft / 2;
@@ -89,7 +85,7 @@ inline std::vector<cplx> htdemucs_spec(const FFT& fft, const float* x, int len, 
     std::vector<cplx> out((size_t)F * le);
     std::vector<cplx> buf(nfft);
     for (int t = 0; t < le; t++) {
-        const size_t start = (size_t)(t + 2) * hl;       // skip the first two frames
+        const size_t start = (size_t)t * hl;
         for (int i = 0; i < nfft; i++) buf[i] = cplx(xp[start + i] * win[i], 0.0);
         fft.run(buf, false);
         for (int f = 0; f < F; f++) out[(size_t)f * le + t] = buf[f] * norm;

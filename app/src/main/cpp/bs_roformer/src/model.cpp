@@ -300,12 +300,6 @@ std::vector<int> BSRoformer::GetDimInputs() const {
 }
 
 int BSRoformer::GetTotalDimInput() const {
-    if (architecture_ == "bs") {
-        // BS: All frequencies * stereo * complex
-        int n_freq = n_fft_ / 2 + 1;
-        return n_freq * 2 * 2;  // freq * stereo * complex
-    }
-
     int total = 0;
     for (int i = 0; i < num_bands_; ++i) {
         total += num_freqs_per_band_[i] * 4;
@@ -762,10 +756,8 @@ ggml_tensor* BSRoformer::BuildMaskEstimatorGraph(
     const int NUM_BANDS = num_bands_;
     const int NUM_STEMS = num_stems_;
     
-    // Calculate band_out_dims from mask_est.0.freq.{b}.mlp.4.weight shape
     // Calculate band_out_dims from last MLP weight
     std::vector<int> band_out_dims(NUM_BANDS);
-    int total_out_dim = 0;
     
     // Last MLP layer index is (mlp_num_layers_ - 1) * 2
     int last_mlp_idx = (mlp_num_layers_ - 1) * 2;
@@ -779,7 +771,6 @@ ggml_tensor* BSRoformer::BuildMaskEstimatorGraph(
             return nullptr;
         }
         band_out_dims[b] = static_cast<int>(w_last->ne[1]) / 2;  // GLU halves the dimension
-        total_out_dim += band_out_dims[b];
     }
     
     ggml_tensor* x = input;  // [D, F, T, B]
