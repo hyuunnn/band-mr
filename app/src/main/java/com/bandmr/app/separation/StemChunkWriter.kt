@@ -66,9 +66,11 @@ internal fun separateStemChunks(
             for (chunk in chunkPlan(totalFrames, seg)) {
                 if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
                 val len = reader.read(chunk.pos, readShorts, chunk.len)
-                if (len == 0) break
-                val truncated = len < chunk.len
-                val isLast = chunk.isLast || truncated
+                // 정상적인 마지막 구간의 길이도 chunkPlan이 이미 계산했다.
+                check(len == chunk.len) {
+                    if (written == 0L && len == 0) "분리할 오디오 데이터가 없습니다"
+                    else "분리 입력 WAV가 중간에 잘렸습니다"
+                }
                 if (planar) {
                     interleavedS16ToPlanar(readShorts, len, seg, input)
                 } else {
@@ -82,13 +84,13 @@ internal fun separateStemChunks(
                     throw IllegalStateException("${backend.name} 추론 출력이 비정상입니다 (count=$outCount/${outArr.size})")
                 }
 
-                val writable = if (isLast) len else chunk.writable
+                val writable = chunk.writable
                 for ((stem, writer) in writers) {
                     val si = stemIndex.getValue(stem)
                     val base = si * 2 * seg
                     val co = si * 2 * fade
                     for (j in 0 until writable) {
-                        val w = weightAt(j, len, chunkIdx == 0, isLast, fade)
+                        val w = weightAt(j, len, chunkIdx == 0, chunk.isLast, fade)
                         var vl = outArr[base + j * stride] * w
                         var vr = outArr[base + j * stride + rightOffset] * w
                         if (chunkIdx > 0 && j < fade) {
@@ -98,7 +100,7 @@ internal fun separateStemChunks(
                         shortBuf[j * 2] = DspChain.clampShort(vl)
                         shortBuf[j * 2 + 1] = DspChain.clampShort(vr)
                     }
-                    if (!isLast && len > hop) {
+                    if (!chunk.isLast) {
                         for (j in hop until len) {
                             val w = weightAt(j, len, chunkIdx == 0, false, fade)
                             carry[co + (j - hop)] = outArr[base + j * stride] * w
@@ -111,7 +113,6 @@ internal fun separateStemChunks(
                 written += writable
                 chunkIdx++
                 onProgress((written.toFloat() / totalFrames).coerceIn(0f, 1f), "분리 중${backend.stageSuffix}… ${chunkIdx}구간")
-                if (truncated) break
             }
             if (isCancelled()) throw CancellationException("사용자가 취소했습니다")
             check(written > 0) { "분리할 오디오 데이터가 없습니다" }

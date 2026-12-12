@@ -55,8 +55,9 @@ if(NOT Vulkan_INCLUDE_DIR)
     endif()
 endif()
 
-# Locate SPIRV-Headers CMake package required by ggml-vulkan
-if(NOT SPIRV-Headers_DIR)
+# CMake clears FetchContent's package redirects on every configure, even if
+# find_package cached the redirect directory on the previous run.
+if(NOT SPIRV-Headers_DIR OR SPIRV-Headers_DIR STREQUAL CMAKE_FIND_PACKAGE_REDIRECTS_DIR)
     if(EXISTS "/opt/homebrew/share/cmake/SPIRV-Headers/SPIRV-HeadersConfig.cmake")
         set(SPIRV-Headers_DIR "/opt/homebrew/share/cmake/SPIRV-Headers" CACHE PATH "" FORCE)
         set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH)

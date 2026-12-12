@@ -164,6 +164,20 @@ class DemucsGpuFallbackTest {
     }
 
     @Test
+    fun `GPU 시도 표시를 만들 수 없으면 GPU를 열지 않고 CPU로 전환한다`() {
+        val tried = mutableListOf<ExecutionBackend>()
+        DemucsSeparator.runWithGpuFallback(
+            preferGpu = true,
+            gpuAvailable = true,
+            isCancelled = { false },
+            onFallback = { assertTrue(it is java.io.IOException) },
+            gpuAttemptMarker = File(tmp.root, "missing/gpu"),
+            runOn = { tried += it },
+        )
+        assertEquals(listOf(ExecutionBackend.CPU), tried)
+    }
+
+    @Test
     fun `GPU 시도 표시는 GPU 실행 동안만 있고 성공하면 지운다`() {
         val marker = File(tmp.root, "gpu")
         var seenDuringGpu = false

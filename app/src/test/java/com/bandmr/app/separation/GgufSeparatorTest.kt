@@ -244,6 +244,24 @@ class GgufSeparatorTest {
     }
 
     @Test
+    fun `WAV 본문이 두 번째 구간에서 잘리면 짧은 스템을 반환하지 않는다`() {
+        val input = writeStereoWav(130)
+        java.io.RandomAccessFile(input, "rw").use { it.setLength(44L + 70 * 4) }
+        var inferred = 0
+        assertThrows(IllegalStateException::class.java) {
+            separateStemChunks(
+                ExecutionBackend.CPU, ModelConfig(stemOrder = Tier.DEMUCS_4_GGUF.stemOrder),
+                input, tmp.newFolder(), seg = 64, onProgress = { _, _ -> },
+                isCancelled = { false }, planar = true,
+            ) { _, output ->
+                inferred++
+                output.size
+            }
+        }
+        assertEquals(1, inferred)
+    }
+
+    @Test
     fun `CPU 두 번째 청크의 출력이 부족하거나 비유한 값이 있으면 실패한다`() {
         val inputWav = writeStereoWav(130)
         val modelFile = tmp.newFile("dummy.gguf")

@@ -135,7 +135,8 @@ class DemucsSeparator {
         ): T {
             if (!preferGpu || !gpuAvailable) return runOn(ExecutionBackend.CPU)
             return try {
-                runCatching { gpuAttemptMarker?.createNewFile() }
+                // 표시를 남기지 못하면 드라이버 충돌을 감지할 수 없으므로 CPU로 전환한다.
+                gpuAttemptMarker?.createNewFile()
                 try {
                     runOn(ExecutionBackend.GPU)
                 } finally {
