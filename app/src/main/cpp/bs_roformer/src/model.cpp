@@ -80,7 +80,13 @@ BSRoformer::BSRoformer() {
 
 BSRoformer::~BSRoformer() {
     if (buffer_weights_) ggml_backend_buffer_free(buffer_weights_);
-    if (backend_) ggml_backend_free(backend_);
+    if (backend_) {
+        // Vulkan DeviceLostError 뒤 정리에서도 동기화 예외가 날 수 있어 소멸자에서 삼켜 CPU 폴백을 보존한다.
+        try {
+            ggml_backend_free(backend_);
+        } catch (...) {
+        }
+    }
     if (ctx_weights_) ggml_free(ctx_weights_);
 }
 

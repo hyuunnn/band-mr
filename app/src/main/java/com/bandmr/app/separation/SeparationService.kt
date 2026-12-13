@@ -42,6 +42,7 @@ class SeparationService : Service() {
     // stopSelf(startId)는 "가장 최근 시작 요청"과 일치할 때만 서비스를 멈춘다
     @Volatile
     private var lastStartId = 0
+    @Volatile
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?) = null
@@ -57,15 +58,19 @@ class SeparationService : Service() {
             }
             else -> {
                 val songId = intent?.getLongExtra(EXTRA_SONG_ID, -1L) ?: -1L
-                // startForegroundService로 들어오므로 아무 일도 하지 않을 때도 반드시 stopSelf
+                val measureOnly = intent?.action == ACTION_MEASURE_TEMPO
+                // startForegroundService로 들어오므로 바로 종료할 때도 먼저 startForeground를 호출한다.
                 if (songId <= 0) {
-                    stopSelf(startId)
+                    if (job?.isActive != true) {
+                        createChannel()
+                        startInForeground(if (measureOnly) TEMPO_TITLE else SEPARATION_TITLE, "준비 중…")
+                        stopSelf(startId)
+                    }
                     return START_NOT_STICKY
                 }
                 // 이미 돌고 있으면 무시한다(그 작업이 끝날 때 서비스를 멈춘다)
                 if (job?.isActive == true) return START_NOT_STICKY
 
-                val measureOnly = intent?.action == ACTION_MEASURE_TEMPO
                 createChannel()
                 startInForeground(if (measureOnly) TEMPO_TITLE else SEPARATION_TITLE, "준비 중…")
                 // 취소된 이전 작업이 아직 ONNX 추론 중일 수 있다. 세션이 수 GB를 쓰므로
@@ -89,6 +94,7 @@ class SeparationService : Service() {
     override fun onDestroy() {
         job?.cancel()
         scope.cancel()
+        releaseWakeLock()
         super.onDestroy()
     }
 

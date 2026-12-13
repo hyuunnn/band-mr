@@ -1,9 +1,13 @@
 package com.bandmr.app.audio
 
+import com.bandmr.app.rhythm.BeatAnalyzer
 import com.bandmr.app.rhythm.findBeats
 import com.bandmr.app.rhythm.snapToBeats
+import com.bandmr.app.separation.InvalidInputWavException
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class BeatGridTest {
     @Test
@@ -303,5 +307,129 @@ class BeatGridTest {
             snapToBeats(longArrayOf(-20, 10, 150, 151, 290, 1_000), beats),
         )
         assertEquals(0, snapToBeats(longArrayOf(10), LongArray(0)).size)
+    }
+
+    @Test
+    fun `중간 청크가 2배속으로 쪼개져도 대표 BPM과 4박 마디와 카운트인 속도를 유지한다`() {
+        val period = 37_800L // 70 BPM (0.857s)
+        val rawBeats = mutableListOf<Long>()
+        val downbeats = mutableListOf<Long>()
+        // 0..15박: 정상 1x, 16..31박: 2배속 반박 쪼개짐(다운비트는 4박마다 유지), 32..47박: 정상 1x
+        for (b in 0 until 48) {
+            val frame = b * period
+            rawBeats += frame
+            if (b % 4 == 0) downbeats += frame
+            if (b in 16..30) rawBeats += frame + period / 2
+        }
+        val grid = BeatGrid.fromPositions(
+            BeatGrid.encodePositions(rawBeats.toLongArray()),
+            BeatGrid.encodePositions(downbeats.toLongArray()),
+        )!!
+        assertEquals(70.0, grid.bpm, 0.0001)
+        assertEquals(4, grid.barBeats)
+        // 쪼개졌던 구간 안에서도 마디 4박 진행과 정박 위상이 깨지지 않는다.
+        for (b in 16..30) {
+            val onBeat = grid.phase(b * period)
+            assertEquals(b % 4, onBeat.beatInBar)
+            assertEquals(0f, onBeat.beatProgress, 0.001f)
+            // 반박 위치는 새 박의 시작(0f)이 아니라 진행률 약 0.5여야 한다.
+            val halfBeat = grid.phase(b * period + period / 2)
+            assertEquals(0.5f, halfBeat.beatProgress, 0.02f)
+        }
+        // 쪼개졌던 구간의 카운트인도 140 BPM이 아니라 70 BPM 간격으로 센다.
+        val countIn = grid.countIn(20 * period, 4)
+        assertEquals(16 * period, countIn.firstFrame)
+    }
+
+    @Test
+    fun `2배속 청크가 박 개수의 과반을 차지해도 음악 시간 과반인 원 템포를 대표 BPM으로 쓴다`() {
+        val period = 37_800L // 70 BPM
+        val beats = mutableListOf<Long>()
+        // 60초 정상(70박 = 70간격) + 40초 2배속(93박 = 93간격): 개수로는 2배속이 과반이지만 시간으로는 1배속이 60%
+        var t = 0L
+        repeat(70) {
+            beats += t
+            t += period
+        }
+        repeat(93) {
+            beats += t
+            t += period / 2
+        }
+        val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(beats.toLongArray()))!!
+        assertEquals(70.0, grid.bpm, 0.0001)
+    }
+
+    @Test
+    fun `누락 박 뒤 2배속 쪼개짐에서도 엇박에 고정되지 않고 정박 위상을 고른다`() {
+        val period = 22_050L // 120 BPM
+        // 정상 0..2박 뒤 3박이 빠지고 3.5~6.0이 2배속으로 들어와도 정박(0, 1, 2, 4, 5, 6, 7, 8)을 고른다.
+        val raw = longArrayOf(
+            0L,
+            period,
+            period * 2,
+            period * 7 / 2,
+            period * 4,
+            period * 9 / 2,
+            period * 5,
+            period * 11 / 2,
+            period * 6,
+            period * 7,
+            period * 8,
+        )
+        val cleaned = BeatGrid.cleanDetectedBeats(raw)
+        assertArrayEquals(
+            longArrayOf(0L, period, period * 2, period * 4, period * 5, period * 6, period * 7, period * 8),
+            cleaned,
+        )
+
+        // 맨 앞 0.4박 노이즈 피크가 있어도 첫 정박(0.4) 이후 열을 유지한다.
+        val leadingNoise = longArrayOf(
+            0L,
+            (period * 0.4).toLong(),
+            (period * 1.4).toLong(),
+            (period * 2.4).toLong(),
+            (period * 3.4).toLong(),
+        )
+        assertArrayEquals(
+            longArrayOf(
+                (period * 0.4).toLong(),
+                (period * 1.4).toLong(),
+                (period * 2.4).toLong(),
+                (period * 3.4).toLong(),
+            ),
+            BeatGrid.cleanDetectedBeats(leadingNoise),
+        )
+    }
+
+    @Test
+    fun `카운트인 간격은 주변 정상 간격을 평균하고 2배속이나 누락 간격을 제외한다`() {
+        val period = 22_050L // 120 BPM
+        // 1..2 사이가 2*period(누락 박)여도 카운트인은 절반 속도(2*period)로 느려지지 않는다.
+        val beats = longArrayOf(0L, period, period * 3, period * 4, period * 5)
+        val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(beats))!!
+        val plan = grid.countIn(period, 4)
+        assertEquals(period - 4 * period, plan.firstFrame)
+    }
+
+    @Test
+    fun `손상되거나 0프레임인 입력 WAV는 BeatAnalyzer가 InvalidInputWavException으로 알린다`() {
+        val dir = Files.createTempDirectory("beat-analyzer-test").toFile()
+        try {
+            val dummyModel = File(dir, "dummy.onnx").apply { writeBytes(ByteArray(4)) }
+            val analyzer = BeatAnalyzer(dummyModel, dummyModel)
+
+            val corrupt = File(dir, "corrupt.wav").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+            assertThrows(InvalidInputWavException::class.java) {
+                analyzer.analyze(corrupt) {}
+            }
+
+            val zeroFrames = File(dir, "zero.wav")
+            WavWriter.create(zeroFrames, sampleRate = PIPELINE_SAMPLE_RATE, channels = 2).close()
+            assertThrows(InvalidInputWavException::class.java) {
+                analyzer.analyze(zeroFrames) {}
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

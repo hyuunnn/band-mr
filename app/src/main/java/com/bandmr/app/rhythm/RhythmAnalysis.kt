@@ -7,6 +7,7 @@ import com.bandmr.app.audio.MixCache
 import com.bandmr.app.data.AppDatabase
 import com.bandmr.app.data.SettingsStore
 import com.bandmr.app.data.Song
+import com.bandmr.app.separation.InvalidInputWavException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -64,6 +65,11 @@ internal class RhythmAnalysis(
             throw cancelled
         } catch (missing: BeatModelUnavailable) {
             failure = RhythmStatus.ModelUnavailable(missing.model)
+        } catch (invalid: InvalidInputWavException) {
+            // 손상·0프레임 캐시는 버려 다음 측정에서 원본을 다시 디코딩하게 한다.
+            MixCache.delete(context, songId)
+            failure = RhythmStatus.Failed("오디오 캐시가 손상되어 정리했어요. 다시 측정해 주세요.")
+            Log.w("RhythmAnalysis", "손상된 입력 WAV 정리", invalid)
         } catch (error: Exception) {
             failure = RhythmStatus.Failed("BPM 측정에 실패했어요. 다시 측정하거나 직접 설정할 수 있어요.")
             Log.w("RhythmAnalysis", "자동 BPM 측정 실패", error)

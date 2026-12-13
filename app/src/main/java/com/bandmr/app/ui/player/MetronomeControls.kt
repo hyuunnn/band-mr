@@ -64,6 +64,7 @@ import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.ui.components.MetronomeVisualCanvas
 import com.bandmr.app.ui.components.StatusBadge
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -101,16 +102,24 @@ internal class RhythmControlState(
     val sepRunning: Boolean get() = runningSepTask != null
 }
 
+private sealed interface RhythmLoadState {
+    data object Loading : RhythmLoadState
+    data class Loaded(val rhythm: SongRhythm?) : RhythmLoadState
+}
+
 @Composable
 internal fun rememberRhythmControlState(songId: Long, player: PlayerController): RhythmControlState {
     val dao = remember { Locator.database.songRhythmDao() }
-    val rhythm by remember(songId) { dao.observe(songId) }.collectAsState(initial = null)
+    val rhythmLoad by remember(songId) {
+        dao.observe(songId).map<SongRhythm?, RhythmLoadState> { RhythmLoadState.Loaded(it) }
+    }.collectAsState(initial = RhythmLoadState.Loading)
+    val rhythmLoaded = rhythmLoad is RhythmLoadState.Loaded
+    val saved = (rhythmLoad as? RhythmLoadState.Loaded)?.rhythm
     val status by Locator.rhythmAnalysis.status.collectAsState()
     val selectedBeatModel by Locator.settings.beatModel.collectAsState(initial = BeatModel.SMALL)
     val metronomeStyle by Locator.settings.metronomeStyle.collectAsState(initial = MetronomeStyle.PENDULUM)
     val beatStates by Locator.beatModels.states.collectAsState()
     val sepState by SepBus.state.collectAsState()
-    val saved = rhythm
     val detected = remember(saved?.beatPositions, saved?.downbeatPositions) {
         saved?.beatPositions?.let { BeatGrid.fromPositions(it, saved.downbeatPositions) }
     }
@@ -175,7 +184,8 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         }
     }
 
-    LaunchedEffect(songId, grid, enabled, count, volume) {
+    LaunchedEffect(songId, rhythmLoaded, grid, enabled, count, volume) {
+        if (!rhythmLoaded) return@LaunchedEffect
         player.setMetronome(songId, MetronomeSettings(grid, enabled, count, volume))
     }
 

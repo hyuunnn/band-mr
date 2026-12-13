@@ -10,7 +10,16 @@
 
 namespace {
 
-using Backend = std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)>;
+void freeBackend(ggml_backend_t backend) noexcept {
+    if (!backend) return;
+    // Vulkan DeviceLostError 뒤 정리 시 동기화 예외가 소멸자를 뚫고 프로세스를 종료하지 않게 막는다.
+    try {
+        ggml_backend_free(backend);
+    } catch (...) {
+    }
+}
+
+using Backend = std::unique_ptr<ggml_backend, decltype(&freeBackend)>;
 
 Backend openBackend(bool useGpu, int threads) {
     auto handle = useGpu ? ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_GPU, nullptr)
@@ -20,7 +29,7 @@ Backend openBackend(bool useGpu, int threads) {
     }
     if (!handle) throw std::runtime_error("Failed to open the Demucs backend");
     if (!useGpu && threads > 0) ggml_backend_cpu_set_n_threads(handle, threads);
-    return Backend(handle, ggml_backend_free);
+    return Backend(handle, freeBackend);
 }
 
 struct Session {
