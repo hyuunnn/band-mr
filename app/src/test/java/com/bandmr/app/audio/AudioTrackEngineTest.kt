@@ -306,6 +306,40 @@ class AudioTrackEngineTest {
     }
 
     @Test(timeout = 5000)
+    fun `카운트인 클릭과 본곡 클릭은 박 중간에서 시작해도 한 간격으로 이어진다`() {
+        val period = PIPELINE_SAMPLE_RATE / 5 // 300 BPM
+        val target = 3_000 // 박에서 3,000프레임 지난 곳. 다음 박(8,820)에 맞춰 센다.
+        val leadFrames = 3 * period - (period - target)
+        for (semitones in intArrayOf(0, 2)) {
+            // 쓰기가 청크보다 작게 끊겨도 결과가 같아야 한다.
+            val output = Output(capacityFrames = 40_000, chunkFrames = 777)
+            val engine = Engine(frames = 100_000, output = output)
+            try {
+                engine.semitones = semitones
+                engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 0), true, 3, 100)
+                engine.seekToFrame(target.toLong())
+                engine.play()
+                await { output.frames().size == 40_000 }
+
+                val frames = output.frames()
+                // 키를 바꿔도 카운트인 길이는 같고, 끝나면 바로 목표 위치부터 본곡을 쓴다.
+                assertEquals("semitones=$semitones", leadFrames, frames.indexOfFirst { it == target })
+                // 가짜 엔진은 프레임 번호를 샘플로 쓰므로, 본곡에서는 차이가 곧 섞인 클릭이다.
+                val click = frames.mapIndexed { i, sample -> if (i < leadFrames) sample else sample - (target + i - leadFrames) }
+                val onsets = click.indices.filter { i ->
+                    click[i] != 0 && click.subList(maxOf(0, i - 2_000), i).all { it == 0 }
+                }
+                // 카운트인 3번, 들어오는 박, 그다음 박.
+                assertEquals("semitones=$semitones", 5, onsets.size)
+                assertEquals("semitones=$semitones", List(4) { period }, onsets.zipWithNext { a, b -> b - a })
+                assertEquals("semitones=$semitones", PitchShifter.latencyFrames(semitones) + 1, onsets.first())
+            } finally {
+                engine.release()
+            }
+        }
+    }
+
+    @Test(timeout = 5000)
     fun `끝을 재생하는 동안 반복을 걸면 종료하지 않고 A부터 이어 쓴다`() {
         val output = Output(capacityFrames = 10)
         val engine = Engine(frames = 5, output = output)

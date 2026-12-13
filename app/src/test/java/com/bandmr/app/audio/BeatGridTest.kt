@@ -153,6 +153,50 @@ class BeatGridTest {
     }
 
     @Test
+    fun `첫 박보다 한참 앞에서 시작한 카운트인 표시가 본곡 표시로 그대로 이어진다`() {
+        val period = 22_050L // 120 BPM
+        val slow = 22_500L // 곡 시작은 대표 템포보다 조금 느리다.
+        val first = 400_000L // 박이 잡히지 않은 약 9초 인트로
+        val beats = LongArray(40) { i -> first + minOf(i, 4) * slow + maxOf(i - 4, 0) * period }
+        val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(beats))!!
+        assertEquals(120.0, grid.bpm, 0.0001)
+
+        // 카운트인은 첫 박 주변 간격으로 센다.
+        val plan = grid.countIn(0, 4)
+        assertEquals(0L, Math.floorMod(first - plan.firstFrame, slow))
+
+        // 카운트인이 끝나는 곳과 본곡이 시작하는 곳의 박 위치·진행률이 같아야 시각화가 튀지 않는다.
+        val lead = plan.phase(plan.endFrame - 1)
+        val song = grid.phase(plan.endFrame)
+        assertEquals(lead.beatInBar, song.beatInBar)
+        assertEquals(lead.oddBeat, song.oddBeat)
+        assertEquals(lead.beatProgress, song.beatProgress, 0.001f)
+
+        // 인트로의 표시는 첫 박에 진행률 0으로 닿는다.
+        assertEquals(1f, grid.phase(first - 1).beatProgress, 0.001f)
+        assertEquals(3, grid.phase(first - 1).beatInBar)
+        assertEquals(0, grid.phase(first).beatInBar)
+    }
+
+    @Test
+    fun `카운트인의 진자 방향은 곡의 박 번호에서 이어 세어 본곡으로 넘어갈 때 튀지 않는다`() {
+        val period = 22_050L // 120 BPM
+        val manual = BeatGrid.manual(120.0, 0L)
+        val detected = BeatGrid.fromPositions(BeatGrid.encodePositions(LongArray(20) { it * period }))!!
+        for (grid in listOf(manual, detected)) for (beats in 1..5) for (songBeat in 3..6) {
+            val label = "beats=$beats songBeat=$songBeat"
+            // 박 중간에서 시작하면 넘어가는 앞뒤가 같은 박이라 방향이 같아야 한다.
+            val midBeat = grid.countIn(songBeat * period + 5_000, beats)
+            assertEquals(label, grid.phase(midBeat.endFrame).oddBeat, midBeat.phase(midBeat.endFrame - 1).oddBeat)
+            // 박 위에서 시작하면 넘어가는 순간 박이 바뀌므로 방향도 바뀌어야 한다.
+            val onBeat = grid.countIn(songBeat * period, beats)
+            assertEquals(label, !grid.phase(onBeat.endFrame).oddBeat, onBeat.phase(onBeat.endFrame - 1).oddBeat)
+            // 카운트인 안에서도 박마다 방향을 바꾼다.
+            assertEquals(label, !onBeat.phase(onBeat.firstFrame).oddBeat, onBeat.phase(onBeat.firstFrame + period).oddBeat)
+        }
+    }
+
+    @Test
     fun `박 바로 뒤에서 시작하는 카운트인은 그 박에 들어온 것으로 보고 한 박 앞에서 센다`() {
         val period = 22_050L // 120 BPM
         val anchor = 100_000L

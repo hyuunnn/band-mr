@@ -18,6 +18,9 @@ internal class BeatGrid private constructor(
 ) {
     private val period = (60 * PIPELINE_SAMPLE_RATE / bpm).roundToLong()
 
+    /** 첫 분석 박 앞을 이어 셀 간격. 카운트인과 같은 값을 써야 카운트인이 끝날 때 표시가 튀지 않는다. */
+    private val leadInPeriod = detected?.let { localPeriod(it, 0) } ?: period
+
     private fun barPosition(index: Int): Int = barPositions?.get(index) ?: index % barBeats
 
     fun countIn(target: Long, beats: Int): CountIn {
@@ -32,9 +35,12 @@ internal class BeatGrid private constructor(
         // 마지막 클릭이 곡 시작에 걸려 잘리고, 키를 바꿔 클릭을 늦춘 때에는 통째로 빠진다.
         if (step - gap <= countInSnapFrames) gap -= step
         // 카운트인이 끝나고 처음 닿는 박의 마디 위치에서 거꾸로 세어, 표시가 본곡으로 그대로 이어지게 한다.
-        val landing = barPosition(referenceIndex) + (target + gap - reference) / step
+        val landingOffset = (target + gap - reference) / step
+        val landing = barPosition(referenceIndex) + landingOffset
         val firstInBar = Math.floorMod(landing - beats, barBeats.toLong()).toInt()
-        return CountIn(target + gap - beats * step, target, step, beats, barBeats, firstInBar)
+        // 진자 방향도 곡의 박 번호에서 거꾸로 센다. 카운트인 첫 클릭부터 따로 세면 본곡으로 넘어갈 때 진자가 반대편으로 튄다.
+        val firstOdd = Math.floorMod(referenceIndex + landingOffset - beats, 2L) != 0L
+        return CountIn(target + gap - beats * step, target, step, beats, barBeats, firstInBar, firstOdd)
     }
 
     /** target 주변 정상 박 간격 최대 4개를 평균해 50fps 양자화 오차 누적을 줄이고 이상치 간격을 걸러낸다. */
@@ -95,7 +101,7 @@ internal class BeatGrid private constructor(
         val match = ticks.binarySearch(frame)
         // 타격 프레임이 현재 박의 시작이 되도록 그다음 박을 찾는다.
         val next = if (match >= 0) match + 1 else -match - 1
-        if (next == 0) return steadyPhase(frame, ticks.first(), 0)
+        if (next == 0) return steadyPhase(frame, ticks.first(), 0, leadInPeriod)
         if (next == ticks.size) return steadyPhase(frame, ticks.last(), ticks.lastIndex)
         val left = next - 1
         val span = (ticks[next] - ticks[left]).coerceAtLeast(1L)
@@ -106,12 +112,12 @@ internal class BeatGrid private constructor(
         )
     }
 
-    private fun steadyPhase(frame: Long, anchor: Long, anchorIndex: Int): BeatPhase {
+    private fun steadyPhase(frame: Long, anchor: Long, anchorIndex: Int, step: Long = period): BeatPhase {
         val rel = frame - anchor
-        val beats = Math.floorDiv(rel, period)
+        val beats = Math.floorDiv(rel, step)
         return BeatPhase(
             beatInBar = Math.floorMod(barPosition(anchorIndex) + beats, barBeats.toLong()).toInt(),
-            beatProgress = (Math.floorMod(rel, period).toDouble() / period).toFloat().coerceIn(0f, 1f),
+            beatProgress = (Math.floorMod(rel, step).toDouble() / step).toFloat().coerceIn(0f, 1f),
             oddBeat = Math.floorMod(anchorIndex + beats, 2L) != 0L,
         )
     }
@@ -352,6 +358,7 @@ internal data class CountIn(
     private val beats: Int,
     private val barBeats: Int,
     private val firstInBar: Int,
+    private val firstOdd: Boolean,
 ) {
     fun render(pcm: ShortArray, start: Long, frames: Int, volume: Int) {
         pcm.fill(0, toIndex = frames * 2)
@@ -372,7 +379,7 @@ internal data class CountIn(
         return BeatPhase(
             beatInBar = ((firstInBar + beatNum) % barBeats).toInt(),
             beatProgress = (offset.toDouble() / period).toFloat().coerceIn(0f, 1f),
-            oddBeat = beatNum % 2 != 0L,
+            oddBeat = (beatNum % 2 != 0L) != firstOdd,
         )
     }
 

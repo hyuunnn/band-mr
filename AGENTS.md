@@ -94,11 +94,11 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 박 바로 뒤(`countInSnapFrames` 안)에서 시작하는 카운트인은 그 박을 곡이 들어오는 박으로 보고 한 박 앞에서 센다. 그 박까지 세면 마지막 클릭이 곡 시작에 걸려 잘리거나 빠진다. 이 여유는 피치 지연과 클릭 길이를 합친 값보다 작게 줄이지 않는다.
 - 카운트인 동안 `framePos`는 목표 위치에 머문다. 카운트인이 들리는 중의 일시정지는 목표 위치로 되돌린다.
 - 화면 표시와 들리는 위치(`audibleFrame`)는 `QueuedBeatClock`이 `playbackHead`를 곡 프레임으로 되돌려 구한다. 큐를 버리거나 트랙을 멈추는 곳에서 함께 비운다. `framePos`는 큐에 쓴 위치라 재생 중에는 그만큼 앞서므로, 귀로 맞춘 기준 박은 `audibleFrame`으로 기록한다.
-- 분석된 박 바깥(첫 박 앞·마지막 박 뒤)의 위상과 카운트인은 같은 분석 박에서 대표 BPM 간격으로 이어 센다.
+- 분석된 박 바깥의 위상과 카운트인은 같은 분석 박에서 같은 간격으로 이어 센다. 첫 박 앞은 첫 박 주변의 정상 간격 평균(`leadInPeriod`), 마지막 박 뒤는 대표 BPM 간격이다. 둘이 다른 간격을 쓰면 긴 인트로에서 카운트인이 끝나는 순간 시각화가 튄다.
 - 마디 첫 박은 모델의 `downbeat_logits`로 정한다. 다운비트는 가장 가까운 박으로 옮겨 저장하고, 마디 길이는 가장 흔한 다운비트 간격으로 두며, 다운비트마다 마디 위치를 다시 맞춘다. 다운비트가 없는 분석(v6 이전 저장분)과 수동 BPM은 첫 박부터 4박씩 센다.
 - 자동 분석의 대표 BPM은 구간 길이 가중 중앙값으로 구하고, 30초 청크 2배속 옥타브 플립·중복 피크(대표 간격의 0.65배 미만)는 `BeatAnalyzer`와 `BeatGrid.fromPositions`에서 위상·다운비트 기반 DP로 정리한다. 정리 대상은 이웃 간격과 합쳐 한 박(±15%)이 되거나 홀로 떨어진 짧은 간격뿐이며, 셋잇단·실제로 빨라진 구간처럼 짧은 간격이 이어지는 곳은 솎지 않는다. 카운트인 간격은 주변 정상 간격 평균을 쓰며 2배속·누락 간격은 제외한다.
 - 분석 때의 박 정리는 한 번만 돌아, 2배속 구간 안의 중복 피크가 저장분에 남을 수 있다. `fromPositions`의 재정리가 이를 걸러 내므로 저장분이 이미 정리됐다는 이유로 제거하지 않는다. 로짓 가중과 이 경로는 `BeatGridTest`가 고정한다.
-- 시각화는 마디 박 수를 `BeatGrid.barBeats`로 받아 그린다. 4박을 가정하지 않으며, 멈춰 있을 때도 같은 칸 수를 그린다. 진자 방향은 마디 위치가 아니라 `oddBeat`로 정한다(홀수 박 마디에서 튀지 않게).
+- 시각화는 마디 박 수를 `BeatGrid.barBeats`로 받아 그린다. 4박을 가정하지 않으며, 멈춰 있을 때도 같은 칸 수를 그린다. 진자 방향은 마디 위치가 아니라 `oddBeat`로 정한다(홀수 박 마디에서 튀지 않게). 카운트인의 `oddBeat`도 곡의 박 번호에서 거꾸로 세어 본곡과 이어지게 한다(카운트인 첫 클릭부터 따로 세면 본곡으로 넘어갈 때 진자가 반대편으로 튄다).
 - 메트로놈 설정은 `PlayerController.lastMetronome`에 두고 새 엔진마다 `configureMetronome`으로 적용한다. `release()`에서 지우지 않는다. Room 응답 전 로딩 상태(`RhythmLoadState.Loading`)에서는 기본값을 엔진에 덮어쓰지 않는다.
 - 메트로놈 페이지의 카운트인 숫자는 BPM 표시 자리(`TempoLabel`)에 보여 준다. 시각화 위에 겹치거나 시각화 너비를 줄여 자리를 만들지 않는다. BPM 글자는 숨기기만 하고 자리를 지켜 높이가 바뀌지 않게 한다.
 - 플레이어 하단의 구간 반복·메트로놈·카운트인은 `HorizontalPager`로 전환한다. 메트로놈·카운트인 상태 관찰과 `setMetronome` 반영, 다이얼로그·권한 요청은 페이저 바깥(`TransportToolDeck` 안 `rememberRhythmControlState`)에 두어 다른 페이지에서도 설정 반영이 끊기지 않고 200ms 위치 갱신과 분리되게 한다.
@@ -146,8 +146,8 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 ## 데이터·내보내기·모델
 
 - Song 저장은 컬럼별 UPDATE만 사용한다. `get → copy → update`는 금지한다.
-- 볼륨 기준은 `stemGainsPacked`. AI ON 게인과 AI OFF 체크·muteMask는 `Stem` 변환 함수로 파생한다. DB의 muteMask 컬럼은 v4 스키마 유지용이며 읽거나 쓰지 않는다.
 - 곡 이름 변경은 `renameSong`으로 한다. 로드된 곡이면 `PlayerController.renameCurrent`로 알림·잠금화면 제목도 바꾼다(엔진을 다시 열지 않는 `ensureLoaded`는 제목을 갱신하지 않는다).
+- 볼륨 기준은 `stemGainsPacked`. AI ON 게인과 AI OFF 체크·muteMask는 `Stem` 변환 함수로 파생한다. DB의 muteMask 컬럼은 v4 스키마 유지용이며 읽거나 쓰지 않는다.
 - 배포된 릴리스의 DB는 v4(v0.1.20 이하)와 v7(v0.1.21 이상)이며, 현재 스키마는 v7이다(4→5 `song_rhythm`, 5→6 `analyzedModel`, 6→7 `downbeatPositions`). 스키마를 바꾸면 7→8부터 마이그레이션을 추가하고 기존 단계는 지우거나 합치지 않는다. `fallbackToDestructiveMigration`이 걸려 있어 누락하면 사용자 라이브러리가 지워진다.
 - 믹스 내보내기는 전체 곡·원곡 템포. 볼륨·키만 적용하고 배속·A-B는 제외한다. 피치는 `PitchShifter.renderTo`를 공유한다. 스템 개별 내보내기는 분리 WAV를 그대로 복사한다.
 - 저장 문서 MIME은 `Exporter.WAV_MIME`(`audio/x-wav`)을 쓴다. `audio/wav`는 `.wav`와 연결되지 않아 같은 이름 저장 시 `….wav (1)`이 되고 오디오로 인식되지 않는다.
