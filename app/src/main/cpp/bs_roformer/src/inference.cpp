@@ -50,7 +50,8 @@ struct Inference::GraphState {
     }
 };
 
-Inference::Inference(const std::string& model_path, bool use_gpu, int num_threads) {
+Inference::Inference(const std::string& model_path, bool use_gpu, int num_threads)
+    : scratch_(std::make_unique<CpuScratch>()) {
     model_ = std::make_unique<BSRoformer>();
     model_->Initialize(model_path, use_gpu, num_threads);
 }
@@ -291,7 +292,7 @@ void Inference::PostProcessAndISTFT(const std::vector<float>& mask_output,
 std::vector<std::vector<float>> Inference::ProcessChunk(const std::vector<float>& chunk_audio) {
     if (chunk_audio.empty()) return {};
 
-    CpuScratch scratch;
+    CpuScratch& scratch = *scratch_;
     std::vector<std::vector<float>> stft_outputs;
     int n_frames = 0;
     ComputeSTFT(chunk_audio, stft_outputs, n_frames, scratch);

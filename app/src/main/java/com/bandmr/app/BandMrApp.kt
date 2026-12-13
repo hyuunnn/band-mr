@@ -1,6 +1,7 @@
 package com.bandmr.app
 
 import android.app.Application
+import android.system.Os
 import android.util.Log
 import androidx.core.net.toUri
 import com.bandmr.app.audio.MixCache
@@ -36,6 +37,8 @@ class BandMrApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // ggml-vulkan 첫 구간 배치 크기를 단일 스레드 시작 시점에 제한해 Adreno TDR과 setenv 경합을 막는다.
+        runCatching { Os.setenv("GGML_VK_MAX_NODES_PER_SUBMIT", "20", false) }
         Locator.init(this)
         BackgroundTransfers.onTaskStarted = { TransferService.start(this) }
         cleanUpStaleFiles()

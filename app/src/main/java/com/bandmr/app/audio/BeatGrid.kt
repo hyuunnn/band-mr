@@ -206,7 +206,7 @@ internal class BeatGrid private constructor(
             var acc = 0L
             for (dt in sorted) {
                 acc += dt
-                if (acc >= half) return dt
+                if (acc > half) return dt
             }
             return sorted.last()
         }

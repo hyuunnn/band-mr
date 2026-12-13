@@ -24,6 +24,7 @@ private:
 
     std::unique_ptr<BSRoformer> model_;
     std::unique_ptr<GraphState> graph_;
+    std::unique_ptr<CpuScratch> scratch_;
 
     GraphState& EnsureGraph(int n_frames);
     void ComputeSTFT(const std::vector<float>& input_audio,

@@ -2,7 +2,6 @@
 #include <android/log.h>
 #include <jni.h>
 #include <cstdint>
-#include <cstdlib>
 #include <exception>
 #include <string>
 #include <vector>
@@ -25,14 +24,6 @@ Inference* FromHandle(jlong handle) {
 } // namespace
 
 extern "C" {
-
-JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) {
-    // ggml-vulkan defaults to 100 nodes per submit on the first chunk (before flops history exists),
-    // which packs >250 GFLOP of BS-Roformer layers into one Vulkan submit and triggers Adreno TDR
-    // (vk::Queue::submit: ErrorDeviceLost). Cap the batch before Vulkan initializes.
-    setenv("GGML_VK_MAX_NODES_PER_SUBMIT", "20", 0);
-    return JNI_VERSION_1_6;
-}
 
 JNIEXPORT jlong JNICALL
 Java_com_bandmr_app_separation_BsRoformerNative_nativeOpen(
@@ -117,11 +108,11 @@ Java_com_bandmr_app_separation_BsRoformerNative_nativeProcessChunk(
         std::vector<std::vector<float>> stems = engine->ProcessChunk(input);
         jsize offset = 0;
         for (const auto& stem : stems) {
-            const jsize stemLen = static_cast<jsize>(stem.size());
-            if (offset + stemLen > outCapacity) {
+            if (stem.size() > static_cast<size_t>(outCapacity - offset)) {
                 ThrowIllegalState(env, "Output buffer too small for separated stems");
                 return 0;
             }
+            const jsize stemLen = static_cast<jsize>(stem.size());
             if (stemLen > 0) {
                 env->SetFloatArrayRegion(jOutputStems, offset, stemLen, stem.data());
                 if (env->ExceptionCheck()) return 0;

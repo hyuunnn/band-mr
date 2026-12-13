@@ -357,6 +357,21 @@ class BeatGridTest {
         }
         val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(beats.toLongArray()))!!
         assertEquals(70.0, grid.bpm, 0.0001)
+
+        // 정확히 50:50 시간 동률이나 홀수 총합(49.9% vs 50.1%)에서는 1배속이 우선된다.
+        val tieBeats = mutableListOf<Long>()
+        var tt = 0L
+        repeat(20) {
+            tieBeats += tt
+            tt += period
+        }
+        repeat(40) {
+            tieBeats += tt
+            tt += period / 2
+        }
+        tieBeats += tt
+        val tieGrid = BeatGrid.fromPositions(BeatGrid.encodePositions(tieBeats.toLongArray()))!!
+        assertEquals(70.0, tieGrid.bpm, 0.0001)
     }
 
     @Test

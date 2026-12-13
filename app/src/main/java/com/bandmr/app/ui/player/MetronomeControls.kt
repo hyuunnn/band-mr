@@ -29,9 +29,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,6 +69,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.roundToInt
 
 /**
@@ -74,7 +78,8 @@ import kotlin.math.roundToInt
  * 슬라이드 페이지가 화면 밖에 있어도 엔진의 메트로놈 설정과 다이얼로그·권한 요청이 끊기지 않게
  * 페이저 바깥([rememberRhythmControlState])에서 관찰하고 반영한다.
  */
-internal class RhythmControlState(
+@Stable
+internal data class RhythmControlState(
     val grid: BeatGrid,
     val detected: BeatGrid?,
     val analyzedModel: BeatModel?,
@@ -107,9 +112,20 @@ private sealed interface RhythmLoadState {
     data class Loaded(val rhythm: SongRhythm?) : RhythmLoadState
 }
 
+/** Room이 방출할 때마다 새 ByteArray 인스턴스가 생기므로 내용 기반 동등성으로 키를 안정화한다. */
+private class AnalysisBytesKey(val beats: ByteArray?, val downbeats: ByteArray?) {
+    override fun equals(other: Any?): Boolean = other is AnalysisBytesKey &&
+        beats.contentEquals(other.beats) && downbeats.contentEquals(other.downbeats)
+
+    override fun hashCode(): Int =
+        31 * (beats?.contentHashCode() ?: 0) + (downbeats?.contentHashCode() ?: 0)
+}
+
 @Composable
 internal fun rememberRhythmControlState(songId: Long, player: PlayerController): RhythmControlState {
     val dao = remember { Locator.database.songRhythmDao() }
+    val saveMutex = remember(songId) { Mutex() }
+    var inFlightTempoSaves by remember(songId) { mutableIntStateOf(0) }
     val rhythmLoad by remember(songId) {
         dao.observe(songId).map<SongRhythm?, RhythmLoadState> { RhythmLoadState.Loaded(it) }
     }.collectAsState(initial = RhythmLoadState.Loading)
@@ -120,19 +136,24 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
     val metronomeStyle by Locator.settings.metronomeStyle.collectAsState(initial = MetronomeStyle.PENDULUM)
     val beatStates by Locator.beatModels.states.collectAsState()
     val sepState by SepBus.state.collectAsState()
-    val detected = remember(saved?.beatPositions, saved?.downbeatPositions) {
-        saved?.beatPositions?.let { BeatGrid.fromPositions(it, saved.downbeatPositions) }
+    val analysisKey = AnalysisBytesKey(saved?.beatPositions, saved?.downbeatPositions)
+    val detected = remember(analysisKey) {
+        analysisKey.beats?.let { BeatGrid.fromPositions(it, analysisKey.downbeats) }
     }
     val analyzedModel = remember(saved?.analyzedModel, detected) {
         if (detected == null) null else BeatModel.findById(saved?.analyzedModel)
     }
     // 빠른 ±1 BPM 연타 중 이전 Room 값이 되돌리지 않게 확정 전 수동 BPM을 유지한다.
     var pendingManualBpm by remember(songId) { mutableStateOf<Double?>(null) }
-    LaunchedEffect(saved?.manualBpm) {
-        if (saved?.manualBpm == pendingManualBpm) pendingManualBpm = null
+    LaunchedEffect(saved?.manualBpm, inFlightTempoSaves) {
+        if (inFlightTempoSaves == 0 && saved?.manualBpm == pendingManualBpm) {
+            pendingManualBpm = null
+        }
     }
-    LaunchedEffect(saved?.beatPositions) {
-        if (saved?.manualBpm == null) pendingManualBpm = null
+    LaunchedEffect(analysisKey, inFlightTempoSaves) {
+        if (inFlightTempoSaves == 0 && saved?.manualBpm == null) {
+            pendingManualBpm = null
+        }
     }
     val manualBpm = pendingManualBpm ?: saved?.manualBpm
     val grid = remember(detected, manualBpm, saved?.anchorFrame) {
@@ -179,8 +200,24 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
 
     fun save(edit: suspend SongRhythmDao.() -> Unit) {
         Locator.appScope.launch {
-            dao.ensureSong(songId)
-            dao.edit()
+            saveMutex.withLock {
+                dao.ensureSong(songId)
+                dao.edit()
+            }
+        }
+    }
+
+    fun saveTempo(edit: suspend SongRhythmDao.() -> Unit) {
+        inFlightTempoSaves++
+        Locator.appScope.launch {
+            try {
+                saveMutex.withLock {
+                    dao.ensureSong(songId)
+                    dao.edit()
+                }
+            } finally {
+                inFlightTempoSaves--
+            }
         }
     }
 
@@ -197,12 +234,12 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
             onSave = { bpm, align ->
                 val anchor = if (align) player.audibleFrame() else grid.anchorFrame
                 pendingManualBpm = bpm
-                save { setManualTempo(songId, bpm, anchor) }
+                saveTempo { setManualTempo(songId, bpm, anchor) }
                 editingTempo = false
             },
             onRestore = {
                 pendingManualBpm = null
-                save { setManualTempo(songId, null, null) }
+                saveTempo { setManualTempo(songId, null, null) }
                 editingTempo = false
             },
         )
@@ -238,7 +275,7 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
             if (next != grid.bpm) {
                 pendingManualBpm = next
                 val anchor = grid.anchorFrame
-                save { setManualTempo(songId, next, anchor) }
+                saveTempo { setManualTempo(songId, next, anchor) }
             }
         },
         onSetCountIn = { beats ->

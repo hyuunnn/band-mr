@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -139,8 +140,6 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
     var dragPosMs by remember { mutableFloatStateOf(0f) }
     var lastScrubSeekAt by remember { mutableLongStateOf(0L) }
     var posMs by remember { mutableLongStateOf(0L) }
-    var loopStartMs by parameters::loopStartMs
-    var loopEndMs by parameters::loopEndMs
     var waveformPeaks by remember(songId) { mutableStateOf<FloatArray?>(null) }
     val exportStates by Locator.exportTasks.states.collectAsState()
     val exportStatus = exportStates[songId]
@@ -331,6 +330,39 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
             )
         }
 
+        // TransportToolDeck이 200ms posMs 갱신에서 스킵될 수 있도록 콜백 참조를 안정화한다.
+        val currentSongDurationMs by rememberUpdatedState(s.durationMs)
+        val onSetLoopPoint: (Boolean) -> Unit = remember(songId, parameters, ctrl, scope) {
+            { isStart ->
+                val mark = if (dragging) dragPosMs.toLong() else ctrl.positionMs()
+                val loaded = ctrl.durationMs.value
+                val duration = if (loaded > 0) loaded else currentSongDurationMs
+                val (start, end) = PlaybackLoop.applyPoint(
+                    parameters.loopStartMs,
+                    parameters.loopEndMs,
+                    PlaybackSkip.clamp(mark, duration),
+                    isStart,
+                )
+                parameters.loopStartMs = start
+                parameters.loopEndMs = end
+                ctrl.setLoop(start, end)
+                posMs = ctrl.positionMs()
+                scope.launch {
+                    Locator.songDao.updateLoop(songId, start, end)
+                }
+            }
+        }
+        val onClearLoop: () -> Unit = remember(songId, parameters, ctrl, scope) {
+            {
+                parameters.loopStartMs = null
+                parameters.loopEndMs = null
+                ctrl.setLoop(null, null)
+                scope.launch {
+                    Locator.songDao.updateLoop(songId, null, null)
+                }
+            }
+        }
+
         TransportCard(
             songId = songId,
             ctrl = ctrl,
@@ -358,34 +390,11 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                 ctrl.skipBy(delta)
                 posMs = ctrl.positionMs()
             },
-            loopStartMs = loopStartMs,
-            loopEndMs = loopEndMs,
+            loopStartMs = parameters.loopStartMs,
+            loopEndMs = parameters.loopEndMs,
             waveformPeaks = waveformPeaks,
-            onSetLoopPoint = { isStart ->
-                val mark = if (dragging) dragPosMs.toLong() else posMs
-                val duration = if (loadedDurationMs > 0) loadedDurationMs else s.durationMs
-                val (start, end) = PlaybackLoop.applyPoint(
-                    loopStartMs,
-                    loopEndMs,
-                    PlaybackSkip.clamp(mark, duration),
-                    isStart,
-                )
-                loopStartMs = start
-                loopEndMs = end
-                ctrl.setLoop(start, end)
-                posMs = ctrl.positionMs()
-                scope.launch {
-                    Locator.songDao.updateLoop(songId, start, end)
-                }
-            },
-            onClearLoop = {
-                loopStartMs = null
-                loopEndMs = null
-                ctrl.setLoop(null, null)
-                scope.launch {
-                    Locator.songDao.updateLoop(songId, null, null)
-                }
-            },
+            onSetLoopPoint = onSetLoopPoint,
+            onClearLoop = onClearLoop,
         )
 
         PlayerTabs(selected = selectedTab, exporting = exporting, onSelect = { selectedTab = it })

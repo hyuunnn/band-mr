@@ -42,7 +42,8 @@ class SeparationService : Service() {
     // stopSelf(startId)는 "가장 최근 시작 요청"과 일치할 때만 서비스를 멈춘다
     @Volatile
     private var lastStartId = 0
-    @Volatile
+    private val wakeLockLock = Any()
+    private var destroyed = false
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?) = null
@@ -94,7 +95,11 @@ class SeparationService : Service() {
     override fun onDestroy() {
         job?.cancel()
         scope.cancel()
-        releaseWakeLock()
+        synchronized(wakeLockLock) {
+            destroyed = true
+            runCatching { wakeLock?.release() }
+            wakeLock = null
+        }
         super.onDestroy()
     }
 
@@ -260,16 +265,22 @@ class SeparationService : Service() {
     // ---------- WakeLock ----------
 
     private fun acquireWakeLock() {
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BandMR:separation").apply {
-            setReferenceCounted(false)
-            acquire(WAKELOCK_MS)
+        synchronized(wakeLockLock) {
+            if (destroyed) return
+            runCatching { wakeLock?.release() }
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BandMR:separation").apply {
+                setReferenceCounted(false)
+                acquire(WAKELOCK_MS)
+            }
         }
     }
 
     private fun releaseWakeLock() {
-        runCatching { wakeLock?.release() }
-        wakeLock = null
+        synchronized(wakeLockLock) {
+            runCatching { wakeLock?.release() }
+            wakeLock = null
+        }
     }
 
     companion object {
