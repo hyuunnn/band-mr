@@ -134,10 +134,11 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 - 그럼에도 ONNX GPU는 3분 15초 곡을 **1분 50초~2분 01초**(실시간 대비 1.6~1.8배), GGUF GPU는 **2분 53초**(실시간 대비 1.13배)에 마쳐, 둘 다 CPU 대비 뚜렷하게 빠르다.
 - **CPU 사용 시간과 배터리 부담** 차이가 극명하다. 3분 15초 곡 기준 ONNX GPU는 프로세스 CPU 시간을 **19.2~19.4초(0.17~0.18코어)**, GGUF GPU는 **33.1~40.7초(0.19~0.24코어)** 만 쓰지만, CPU 모드는 **673~1,587초(3.7~3.8코어)** 를 소모한다.
 - **GGUF에서 6스템이 4스템보다 CPU에서 더 빠른 이유**: `htdemucs_6s`는 27M 파라미터(하부 Transformer 384ch), `htdemucs` 4스템은 42M 파라미터(하부 Transformer 512ch)라 원본 연산량 자체가 4스템 쪽이 크다.
-- **GGUF Demucs가 ONNX보다 느린 이유 후보**:
-  1. ONNX Demucs는 STFT/iSTFT를 실수 conv·행렬곱으로 그래프에 통합해 ORT 커널·그래프 최적화를 한 번에 타지만, GGUF Demucs([htdemucs.cpp](../app/src/main/cpp/htdemucs/htdemucs.cpp))는 STFT/iSTFT와 청크 정규화를 매 구간 호스트 CPU에서 계산하고 텐서를 GPU와 왕복 전송한다(실제 곡에서 GPU 평균 점유가 ONNX 90~92% vs GGUF 72~76%로 낮게 나타남).
-  2. `htdemucs.cpp`는 Conv1d를 2D `im2col + matmul`, ConvTranspose를 행렬곱 + `pad`/`roll`/`add` overlap-add로 풀고, 백엔드 호환을 위한 `permute`·`cont` 복사가 많으며, Demucs 어텐션은 Flash Attention이 아닌 일반 softmax 경로다.
-  3. 가중치 저장은 FP16이지만 `ggml_prec_set_acc(..., GGML_PREC_F32)`로 FP32 누적을 요청한다.
+- **GGUF Demucs가 ONNX보다 느린 이유**:
+  1. `ggml`은 LLM(행렬곱) 중심 엔진이라 Conv 전용 커널·퓨전이 강한 ONNX Runtime 대비 CNN 비중이 큰 Demucs에 불리하다. [htdemucs.cpp](../app/src/main/cpp/htdemucs/htdemucs.cpp)는 Conv1d를 `im2col + matmul`, ConvTranspose를 행렬곱 + `pad`/`roll`/`add` 수동 overlap-add로 풀고, 중간 `permute`·`cont` 복사가 많으며, 어텐션도 Flash Attention이 아닌 일반 softmax 경로다.
+  2. ONNX Demucs는 STFT/iSTFT까지 GPU 그래프에 통합하지만, GGUF Demucs는 매 구간 CPU에서 `double` FFT로 STFT/iSTFT와 정규화를 처리해 GPU와 왕복 전송한다(실제 곡 GPU 평균 점유 ONNX 90~92% vs GGUF 72~76%).
+  3. 가중치만 FP16이고 연산 누적은 FP32(`GGML_PREC_F32`)다. GPU에서는 Adreno 830 드라이버가 `VK_KHR_cooperative_matrix`를 노출하지 않아(`matrix cores: none`) FP16 텐서 코어 가속을 받지 못하고, CPU에서는 `arm64-v8a` 호환성을 위해 기본 ISA로 빌드하므로 런타임 SIMD 분기가 강한 ONNX Runtime 대비 FP16 가중치 해제·연산 속도가 크게 떨어진다.
+- **BS-Roformer Vulkan의 최적화 한계**: Adreno 830에서 `matrix cores: none` 상태로 GPU 점유율이 이미 평균 94.0%(활성 95.0%)에 포화되어 있고 파이프라인 오버헤드도 0.3%(`0.63초`)뿐이다. 같은 품질·현재 Vulkan 백엔드 안에서는 추가 단축 여지가 크지 않으며(오버랩을 25%→12.5%로 줄여도 ~14% 수준), 큰 폭의 가속은 Q8 양자화(품질 검증 필요)나 NPU(QNN) 등 다른 백엔드 전환이 필요하다.
 
 ---
 
