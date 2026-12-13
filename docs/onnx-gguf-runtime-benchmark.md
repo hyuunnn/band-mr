@@ -20,7 +20,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
    - **ONNX GPU vs GGUF GPU / GGUF CPU vs GGUF GPU**: Vulkan FP 연산·누적 차이로 CPU끼리보다는 크지만 3분 15초 실제 곡 기준 SNR **57.1~70.2 dB**, 상관계수 **≥ 0.99999902**, 최악 RMS 차이 **−80.4 dBFS**, 평균 **0.4~2.0 LSB** 수준이다.
 4. **BS-Roformer SW 6스템 GGUF는 `ggml-vulkan` 기본 제출 크기(100노드) 조정으로 SM-S931N Vulkan 실행을 복구했다.**
    - 수정 전에는 1구간 첫 추론(`last_total_flops == 0`)에서 100개 연산 묶음(`181 ops, 262.77 GFLOP`)이 단일 Vulkan 커맨드 버퍼로 제출되며 Adreno 830(`0800.64.8`) 워치독(TDR)에 걸려 약 7.3초 시점에 `vk::Queue::submit: ErrorDeviceLost`로 실패해 CPU 폴백(30초 **375.7초**, 구간당 ~36.8초)으로 떨어졌다.
-   - `JNI_OnLoad`에서 `GGML_VK_MAX_NODES_PER_SUBMIT=20`으로 제출 단위를 제한하자 30초 10구간이 **189.0초(1구간 14.2초, 전체 추론 중앙값 19.4초, GPU 점유 평균 94.0%, CPU 0.13코어, 피크 RSS 714 MiB)** 로 끝까지 통과했다(CPU 폴백 대비 약 **2.0배 빠르고 CPU 시간 61배 절감**). Demucs GGUF GPU 출력은 수정 전후 비트 단위로 완전히 동일했다(`max 0 LSB`).
+   - [BandMrApp.kt](../app/src/main/java/com/bandmr/app/BandMrApp.kt) `onCreate`에서 `Os.setenv("GGML_VK_MAX_NODES_PER_SUBMIT", "20", false)`로 제출 단위를 제한하자 30초 10구간이 **189.0초(1구간 14.2초, 전체 추론 중앙값 19.4초, GPU 점유 평균 94.0%, CPU 0.13코어, 피크 RSS 714 MiB)** 로 끝까지 통과했다(CPU 폴백 대비 약 **2.0배 빠르고 CPU 시간 61배 절감**). Demucs GGUF GPU 출력은 수정 전후 비트 단위로 완전히 동일했다(`max 0 LSB`).
 
 ### 현재 기준 모델·백엔드 선택 가이드
 
@@ -77,7 +77,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 | BS-Roformer 6스템 · GGUF · GPU (수정 전 기본값 100) | 실패 (7.67초) | — | 7.31 (1구간 중단) | — | 7.66 | 1.00 | 544 | 59.5% / 60.1% |
 | BS-Roformer 6스템 · GGUF · CPU (폴백 실측)* | 375.73 | — | — | ~36.8 (구간) | 1,463.66 | 3.90 | 810 | 1.1% / 1.1% |
 
-> *BS-Roformer 참고: 수정 전(`GGML_VK_MAX_NODES_PER_SUBMIT` 기본 100)에는 1구간 262.77 GFLOP 단일 제출이 Adreno 830 워치독에 걸려 `vk::Queue::submit: ErrorDeviceLost`로 중단됐고, `bsroformer-gguf-gpu-s1`에서는 1구간 7.19초에 실패한 뒤 CPU 4스레드 10구간(구간당 36.27~37.70초)으로 자동 폴백 완료했다. [bsroformer_jni.cpp](../app/src/main/cpp/bsroformer_jni.cpp) `JNI_OnLoad`에서 `GGML_VK_MAX_NODES_PER_SUBMIT=20`을 설정한 뒤에는 1구간 14.19초, 2~10구간 17.38~20.58초로 10구간 전량 Vulkan에서 완료됐다. 동일 설정으로 `Demucs 4스템 GGUF GPU`도 30초 추론 중앙값 `2.99초`·출력 `max 0 LSB`(비트 동일)로 무회귀를 확인했다.
+> *BS-Roformer 참고: 수정 전(`GGML_VK_MAX_NODES_PER_SUBMIT` 기본 100)에는 1구간 262.77 GFLOP 단일 제출이 Adreno 830 워치독에 걸려 `vk::Queue::submit: ErrorDeviceLost`로 중단됐고, `bsroformer-gguf-gpu-s1`에서는 1구간 7.19초에 실패한 뒤 CPU 4스레드 10구간(구간당 36.27~37.70초)으로 자동 폴백 완료했다. [BandMrApp.kt](../app/src/main/java/com/bandmr/app/BandMrApp.kt) `onCreate`에서 `GGML_VK_MAX_NODES_PER_SUBMIT=20`을 설정한 뒤에는 1구간 14.19초, 2~10구간 17.38~20.58초로 10구간 전량 Vulkan에서 완료됐다. 동일 설정으로 `Demucs 4스템 GGUF GPU`도 30초 추론 중앙값 `2.99초`·출력 `max 0 LSB`(비트 동일)로 무회귀를 확인했다.
 
 ### 30초 비교 배율 요약
 

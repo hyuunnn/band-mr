@@ -145,7 +145,7 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
     }
     // 빠른 ±1 BPM 연타 중 이전 Room 값이 되돌리지 않게 확정 전 수동 BPM을 유지한다.
     var pendingManualBpm by remember(songId) { mutableStateOf<Double?>(null) }
-    LaunchedEffect(saved?.manualBpm, inFlightTempoSaves) {
+    LaunchedEffect(saved?.manualBpm, pendingManualBpm, inFlightTempoSaves) {
         if (inFlightTempoSaves == 0 && saved?.manualBpm == pendingManualBpm) {
             pendingManualBpm = null
         }
