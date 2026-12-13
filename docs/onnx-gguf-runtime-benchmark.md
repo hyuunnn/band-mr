@@ -48,12 +48,12 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 | 입력 B (실제 곡 지속 성능) | 3분 15.2초(195.2초), 44.1 kHz 스테레오 PCM16 WAV, `8,608,256`프레임, SHA-256 `2e5ab8bb5381eca8df2fdd7d0c8a9fd2611afbe5ff7303c4e64a76755adb8c22` |
 | 청크 규격 | Demucs·SCNet: 262,144프레임(약 5.94초), 25% 크로스페이드 (30초=7구간, 3분 15초=44구간) / BS-Roformer: 176,400프레임(4.0초), 25% 크로스페이드 (30초=10구간) |
 
-측정은 [SeparationBenchTest.kt](../app/src/androidTest/java/com/bandmr/app/bench/SeparationBenchTest.kt)로 조합마다 별도 `am instrument` 프로세스를 띄워 수행했다.
+측정은 조합마다 별도 instrumentation 프로세스(`am instrument`)를 띄워 앱과 동일한 `separateStemChunks` 파이프라인으로 수행했다(측정용 임시 하네스는 측정 완료 후 제거함).
 - **wall time**: 모델 열기 + 세션/엔진 초기화(`setupSec`) + 추론(`inferTotalSec`) + 오버랩-애드·WAV 기록(`pipelineOtherSec`) 전체. (MixCache 디코딩 제외)
 - **CPU**: `/proc/self/stat`의 `utime + stime`(총 CPU 초)과 `평균 CPU 코어 = procCpuSec / wallSec`.
 - **RAM(피크 RSS)**: `/proc/self/status`의 `VmRSS` 50ms 폴링 최고값과 `VmHWM` 중 큰 값. (프로세스 기준이며 Vulkan/WebGPU의 dma-buf 커널 할당 일부는 빠질 수 있음)
 - **GPU 점유**: `/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage` 50ms 폴링의 시스템 전체 평균 및 활성(5% 이상) 비율.
-- **출력 비교**: `SeparationBenchTest#compareOutputDirs`가 두 출력 디렉터리의 스템 WAV 전체 샘플을 스트리밍 비교해 프레임 수 일치, 기준 RMS(dBFS), 차이 RMS(dBFS), SNR(dB), Pearson 상관계수, 평균/최대 절대 차이(LSB)를 산출했다.
+- **출력 비교**: 두 출력 디렉터리의 스템 WAV 전체 샘플을 스트리밍 비교해 프레임 수 일치, 기준 RMS(dBFS), 차이 RMS(dBFS), SNR(dB), Pearson 상관계수, 평균/최대 절대 차이(LSB)를 산출했다.
 
 ---
 
@@ -203,33 +203,3 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 1. **ONNX의 FP32 한계와 높은 메모리**: Demucs·SCNet ONNX는 FP16 연산·int8 양자화 시 NaN/왜곡/커널 미지원이 발생해 FP32로 유지해야 했고, CPU 실행 시 피크 3.4~3.5 GiB를 점유한다. GGUF FP16은 CPU ~700 MiB, GPU ~460 MiB로 줄여 저메모리·CPU 전용 환경에서 실용성이 높고 다운로드 용량도 절반 이하로 줄인다.
 2. **대형 Transformer(BS-Roformer) 온디바이스 실행 통로**: ONNX WebGPU에서는 긴 시간축 어텐션의 중간 텐서 병목과 메모리 한계로 실용화가 어려웠으나, ggml Flash Attention 기반으로 BS-Roformer 6스템을 앱에 통합할 수 있었다.
 3. **다만 "Demucs도 GGUF가 더 빠르다"는 가설은 이번 동일 조건 실측으로 기각됐다.** Demucs에서는 ONNX WebGPU가 단기(1.33~1.35배)·장기 실제 곡(1.52~1.57배) 모두 더 빠르고 열 안정성도 우수하다. 따라서 현재 앱에서는 기본값인 **Demucs ONNX + GPU**를 속도 우선 옵션으로 유지하고, **Demucs GGUF**는 저메모리·소용량 옵션으로, **BS-Roformer GGUF**는 고품질 6스템 옵션(지원 Vulkan 드라이버 또는 CPU 폴백)으로 병행 제공하는 구성이 합리적이다.
-
----
-
-## 7. 재현 방법
-
-```bash
-export JAVA_HOME=$(/usr/libexec/java_home -v 17)
-export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
-export PATH="/opt/homebrew/bin:$PATH"
-
-./gradlew -PbenchTestBuildType=release :app:assembleRelease :app:assembleReleaseAndroidTest
-adb install -r app/build/outputs/apk/release/app-release.apk
-adb install -r app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
-
-# 모델(/bench/models/)과 input.wav(/bench/input.wav)를 배치한 뒤 조합별 실행
-adb shell am instrument -w \
-  -e class com.bandmr.app.bench.SeparationBenchTest#run \
-  -e tier DEMUCS_4_GGUF -e gpu true \
-  -e tag v2-demucs4s-gguf-gpu-30s -e outTag v2-demucs4s-gguf-gpu-30s \
-  com.bandmr.app.test/androidx.test.runner.AndroidJUnitRunner
-
-# 출력 WAV 비교
-adb shell am instrument -w \
-  -e class com.bandmr.app.bench.SeparationBenchTest#compareOutputDirs \
-  -e tag cmp-v2-4s-onnx-gpu-vs-gguf-gpu \
-  -e a v2-demucs4s-onnx-gpu-30s -e b v2-demucs4s-gguf-gpu-30s \
-  com.bandmr.app.test/androidx.test.runner.AndroidJUnitRunner
-```
-
-`tier`는 `DEMUCS_4`, `DEMUCS_6`, `DEMUCS_4_GGUF`, `DEMUCS_6_GGUF`, `SCNET_ROFORMER`, `BS_ROFORMER_6`을 지원한다.
