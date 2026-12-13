@@ -327,12 +327,10 @@ inline void compute_istft(
         std::memcpy(window_padded.data(), window, n_fft * sizeof(float));
     }
     
-    // Prepare thread buffers
     std::shared_ptr<const TableFFT> fft = TableFFT::GetInstance(n_fft);
     STFTBuffer buffer;
     buffer.Resize(n_fft);
 
-    // Step 1: Compute all IFFTs in parallel
     std::vector<float> frames_time_domain(n_frames * n_fft);
     
     for (int f = 0; f < n_frames; ++f) {
