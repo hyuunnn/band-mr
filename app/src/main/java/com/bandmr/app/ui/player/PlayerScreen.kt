@@ -331,7 +331,6 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
             )
         }
 
-        val rhythm = rememberRhythmControlState(songId, ctrl)
         TransportCard(
             songId = songId,
             ctrl = ctrl,
@@ -387,7 +386,6 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                     Locator.songDao.updateLoop(songId, null, null)
                 }
             },
-            rhythm = rhythm,
         )
 
         PlayerTabs(selected = selectedTab, exporting = exporting, onSelect = { selectedTab = it })
@@ -548,7 +546,6 @@ private fun TransportCard(
     waveformPeaks: FloatArray?,
     onSetLoopPoint: (isStart: Boolean) -> Unit,
     onClearLoop: () -> Unit,
-    rhythm: RhythmControlState,
 ) {
     val isPlaying by ctrl.isPlaying.collectAsState()
     val design = LocalAppDesign.current
@@ -651,7 +648,6 @@ private fun TransportCard(
             loopEndMs = loopEndMs,
             onSetLoopPoint = onSetLoopPoint,
             onClearLoop = onClearLoop,
-            rhythm = rhythm,
         )
     }
 }
@@ -981,7 +977,7 @@ private fun SpeedCard(speed: Float, onChange: (Float) -> Unit) {
 }
 
 @Composable
-private fun AdjustButton(label: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+internal fun AdjustButton(label: String, description: String, enabled: Boolean, onClick: () -> Unit) {
     Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.semantics { contentDescription = description }) {
             Text(label, style = MaterialTheme.typography.titleLarge)

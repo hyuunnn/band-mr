@@ -29,8 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bandmr.app.audio.PlaybackLoop
@@ -41,7 +41,7 @@ import com.bandmr.app.ui.theme.LocalAppDesign
 import kotlinx.coroutines.launch
 
 /** 플레이어 카드 하단 슬라이드 영역의 페이지 순서 */
-internal enum class TransportToolPage(val label: String) {
+private enum class TransportToolPage(val label: String) {
     LOOP("구간 반복"),
     METRONOME("메트로놈"),
     COUNT_IN("카운트인"),
@@ -63,8 +63,8 @@ internal fun TransportToolDeck(
     loopEndMs: Long?,
     onSetLoopPoint: (isStart: Boolean) -> Unit,
     onClearLoop: () -> Unit,
-    rhythm: RhythmControlState,
 ) {
+    val rhythm = rememberRhythmControlState(songId, ctrl)
     val pages = TransportToolPage.entries
     val pagerState = rememberPagerState(pageCount = { pages.size })
     val scope = rememberCoroutineScope()
@@ -82,7 +82,7 @@ internal fun TransportToolDeck(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ToolPageTabs(
             pages = pages,
-            selectedIndex = pagerState.currentPage,
+            selectedIndex = pagerState.targetPage,
             isActive = ::activeOf,
             onSelect = { index ->
                 scope.launch { pagerState.animateScrollToPage(index) }
@@ -122,7 +122,7 @@ internal fun TransportToolDeck(
 
         ToolPageIndicator(
             pages = pages,
-            selectedIndex = pagerState.currentPage,
+            selectedIndex = pagerState.targetPage,
             isActive = ::activeOf,
         )
     }
@@ -162,9 +162,9 @@ private fun ToolPageTabs(
                         onClick = { onSelect(index) },
                     )
                     .semantics {
-                        if (active) stateDescription = "켜짐"
+                        if (active) contentDescription = "${page.label}, 켜짐"
                     }
-                    .heightIn(min = 38.dp),
+                    .heightIn(min = 44.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {

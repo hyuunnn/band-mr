@@ -18,7 +18,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -39,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -62,6 +62,7 @@ import com.bandmr.app.separation.SepTask
 import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.ui.components.MetronomeVisualCanvas
 import com.bandmr.app.ui.components.StatusBadge
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -82,7 +83,6 @@ internal class RhythmControlState(
     val volume: Int,
     val analyzingModel: BeatModel?,
     val beatModelChecking: Boolean,
-    val sepRunning: Boolean,
     val runningSepTask: SepTask?,
     val songStatus: RhythmStatus?,
     val beatModelReady: Boolean,
@@ -96,6 +96,7 @@ internal class RhythmControlState(
     val onCancelMeasure: () -> Unit,
 ) {
     val analyzing: Boolean get() = analyzingModel != null
+    val sepRunning: Boolean get() = runningSepTask != null
 }
 
 @Composable
@@ -124,8 +125,9 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         }
     }
     val enabled = saved?.clickEnabled ?: false
-    val count = clampCountInBeats(saved?.countInBeats ?: 0)
-    // 이 화면만 볼륨을 바꾸므로 한 번 조절한 뒤에는 화면의 값을 쓴다. 늦게 도착한 저장값이 드래그를 되돌리지 않는다.
+    // 이 화면만 카운트인·볼륨을 바꾸므로 한 번 조절한 뒤에는 화면의 값을 쓴다. 늦게 도착한 저장값이 빠른 탭·드래그를 되돌리지 않는다.
+    var editedCount by remember(songId) { mutableStateOf<Int?>(null) }
+    val count = clampCountInBeats(editedCount ?: saved?.countInBeats ?: 0)
     var editedVolume by remember(songId) { mutableStateOf<Int?>(null) }
     val volume = editedVolume ?: saved?.clickVolume ?: SongRhythm.DEFAULT_CLICK_VOLUME
     var editingTempo by remember(songId) { mutableStateOf(false) }
@@ -205,14 +207,16 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         volume = volume,
         analyzingModel = analyzingModel,
         beatModelChecking = beatModelChecking,
-        sepRunning = sepRunning,
         runningSepTask = runningSep?.task,
         songStatus = songStatus,
         beatModelReady = beatStates[selectedBeatModel] == ModelState.Ready,
         onToggleClick = { value -> save { setClickEnabled(songId, value) } },
         onSetCountIn = { beats ->
             val clamped = clampCountInBeats(beats)
-            if (clamped != count) save { setCountIn(songId, clamped) }
+            if (clamped != count) {
+                editedCount = clamped
+                save { setCountIn(songId, clamped) }
+            }
         },
         onVolumeChange = { editedVolume = it.coerceIn(0, 100) },
         onVolumeCommit = { editedVolume?.let { value -> save { setClickVolume(songId, value) } } },
@@ -331,15 +335,21 @@ internal fun CountInToolPage(
     playing: Boolean,
     state: RhythmControlState,
 ) {
-    var activeCountdown by remember(songId) { mutableStateOf<Int?>(null) }
-    val observeCountdown = playing && state.count > 0
-    LaunchedEffect(songId, observeCountdown) {
-        if (!observeCountdown) {
-            activeCountdown = null
+    var activeCountBeat by remember(songId) { mutableStateOf<Int?>(null) }
+    val observeCountIn = playing && state.count > 0
+    LaunchedEffect(songId, observeCountIn) {
+        if (!observeCountIn) {
+            activeCountBeat = null
             return@LaunchedEffect
         }
         while (isActive) {
-            withFrameNanos { activeCountdown = player.metronomeVisual(songId, includeScrollBeats = false)?.count }
+            val beat = player.countInBeat(songId)
+            if (beat == null) {
+                activeCountBeat = null
+                break
+            }
+            activeCountBeat = beat.takeIf { it > 0 }
+            delay(COUNT_IN_POLL_MS)
         }
     }
 
@@ -356,7 +366,8 @@ internal fun CountInToolPage(
                     contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 42.dp)
+                        .heightIn(min = 48.dp)
+                        .clip(MaterialTheme.shapes.small)
                         .selectable(
                             selected = selected,
                             role = Role.RadioButton,
@@ -375,7 +386,7 @@ internal fun CountInToolPage(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CountInStepButton("−", "한 박 줄이기", enabled = state.count > 0) {
+            AdjustButton("−", "한 박 줄이기", enabled = state.count > 0) {
                 state.onSetCountIn(state.count - 1)
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -388,8 +399,8 @@ internal fun CountInToolPage(
                         style = MaterialTheme.typography.titleMedium,
                         color = if (state.count > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    activeCountdown?.let { remaining ->
-                        StatusBadge("카운트 $remaining", active = true)
+                    activeCountBeat?.let { beat ->
+                        StatusBadge("카운트 $beat", active = true)
                     }
                 }
                 Text(
@@ -398,7 +409,7 @@ internal fun CountInToolPage(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            CountInStepButton("+", "한 박 늘리기", enabled = state.count < MetronomeSettings.MAX_COUNT_IN_BEATS) {
+            AdjustButton("+", "한 박 늘리기", enabled = state.count < MetronomeSettings.MAX_COUNT_IN_BEATS) {
                 state.onSetCountIn(state.count + 1)
             }
         }
@@ -420,19 +431,6 @@ internal fun CountInToolPage(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-@Composable
-private fun CountInStepButton(label: String, description: String, enabled: Boolean, onClick: () -> Unit) {
-    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        IconButton(
-            onClick = onClick,
-            enabled = enabled,
-            modifier = Modifier.semantics { contentDescription = description },
-        ) {
-            Text(label, style = MaterialTheme.typography.titleLarge)
-        }
     }
 }
 
@@ -461,13 +459,14 @@ private fun ClickVolumeControl(
     }
 }
 
-internal val COUNT_IN_PRESETS = listOf(0, 2, 4, 8)
+private val COUNT_IN_PRESETS = listOf(0, 2, 4, 8)
+private const val COUNT_IN_POLL_MS = 33L
 
 internal fun clampCountInBeats(beats: Int): Int = beats.coerceIn(0, MetronomeSettings.MAX_COUNT_IN_BEATS)
 
 internal fun countInLabel(beats: Int): String = if (beats <= 0) "끄기" else "${beats}박"
 
-internal fun formatBpm(bpm: Double): String = bpm.roundToInt().toString()
+private fun formatBpm(bpm: Double): String = bpm.roundToInt().toString()
 
 @Composable
 private fun TempoDialog(

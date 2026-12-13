@@ -95,6 +95,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 마디 첫 박은 모델의 `downbeat_logits`로 정한다. 다운비트는 가장 가까운 박으로 옮겨 저장하고, 마디 길이는 가장 흔한 다운비트 간격으로 두며, 다운비트마다 마디 위치를 다시 맞춘다. 다운비트가 없는 분석(v6 이전 저장분)과 수동 BPM은 첫 박부터 4박씩 센다.
 - 시각화는 마디 박 수를 `BeatGrid.barBeats`로 받아 그린다. 4박을 가정하지 않으며, 멈춰 있을 때도 같은 칸 수를 그린다. 진자 방향은 마디 위치가 아니라 `oddBeat`로 정한다(홀수 박 마디에서 튀지 않게).
 - 메트로놈 설정은 `PlayerController.lastMetronome`에 두고 새 엔진마다 `configureMetronome`으로 적용한다. `release()`에서 지우지 않는다.
+- 플레이어 하단의 구간 반복·메트로놈·카운트인은 `HorizontalPager`로 전환한다. 메트로놈·카운트인 상태 관찰과 `setMetronome` 반영, 다이얼로그·권한 요청은 페이저 바깥(`TransportToolDeck` 안 `rememberRhythmControlState`)에 두어 다른 페이지에서도 설정 반영이 끊기지 않고 200ms 위치 갱신과 분리되게 한다.
 - BPM 측정은 `SeparationService.measureTempo`에서 분리와 같은 Job 슬롯으로 직렬화한다(`SepTask.TEMPO`). 분리 경로(`run`)에 측정 분기를 넣지 않고, 실패는 `SepState.Error`가 아닌 `RhythmAnalysis.status`로 알린다. 측정이 끝나면 직전 분리의 `SepState.Error`를 되돌려 놓는다.
 - 측정 성공은 수동 BPM을 지운다. 실패·취소는 이전 분석 결과와 수동 BPM을 보존한다.
 

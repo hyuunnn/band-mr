@@ -339,6 +339,21 @@ abstract class AudioTrackEngine(
         } else null
     }
 
+    /**
+     * 카운트인 진행 상태를 반환한다.
+     * 들리는 박 번호(1..N), 첫 출력 대기 중이면 0, 카운트인이 끝났거나 없으면 null.
+     */
+    internal fun countInBeat(): Int? = synchronized(stateLock) {
+        if (!isPlaying) return@synchronized null
+        val beat = output?.let { beatClock.at(it.playbackHead) }
+        val lead = beat?.countIn
+        when {
+            lead != null -> lead.beatNumber(beat.frame)
+            countIn != null -> 0
+            else -> null
+        }
+    }
+
     private fun BeatPhase.visual(count: Int?, scrollBeats: List<ScrollBeat>? = null) =
         MetronomeVisual(beatInBar, beatProgress, count, scrollBeats, oddBeat)
 
