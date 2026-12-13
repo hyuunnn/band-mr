@@ -40,6 +40,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 ## 패키징·화면
 
 - ABI는 `arm64-v8a`만. `material-icons-extended`는 추가하지 않고 필요한 아이콘은 벡터 리소스로 둔다.
+- Android 네이티브 빌드는 `arm64-v8a` 기본 명령어 집합을 사용한다. 선택적 ARM 명령어를 전역 컴파일 옵션으로 강제하면 지원 기기에서도 분리 중 앱이 종료될 수 있다.
 - R8을 켜면 NewPipeExtractor/rhino keep 규칙이 필요하다.
 - 첫 프레임 전에 테마는 `startupDesign()`, 곡 목록은 `librarySongs()`로 읽는다.
 - 라이브러리 목록은 `librarySongState`를 구독한다. Room 관찰은 `appScope`에서 계속해 화면 밖의 추가·삭제·분리 상태 변경도 반영한다.
@@ -92,9 +93,11 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 화면 표시와 들리는 위치(`audibleFrame`)는 `QueuedBeatClock`이 `playbackHead`를 곡 프레임으로 되돌려 구한다. 큐를 버리거나 트랙을 멈추는 곳에서 함께 비운다. `framePos`는 큐에 쓴 위치라 재생 중에는 그만큼 앞서므로, 귀로 맞춘 기준 박은 `audibleFrame`으로 기록한다.
 - 분석된 박 바깥(첫 박 앞·마지막 박 뒤)의 위상과 카운트인은 같은 분석 박에서 대표 BPM 간격으로 이어 센다.
 - 마디 첫 박은 모델의 `downbeat_logits`로 정한다. 다운비트는 가장 가까운 박으로 옮겨 저장하고, 마디 길이는 가장 흔한 다운비트 간격으로 두며, 다운비트마다 마디 위치를 다시 맞춘다. 다운비트가 없는 분석(v6 이전 저장분)과 수동 BPM은 첫 박부터 4박씩 센다.
+- 자동 분석의 대표 BPM은 구간 길이 가중 중앙값으로 구하고, 30초 청크 2배속 옥타브 플립·중복 피크(대표 간격의 0.65배 미만)는 `BeatAnalyzer`와 `BeatGrid.fromPositions`에서 위상·다운비트 기반 DP로 정리한다. 카운트인 간격은 주변 정상 간격 평균을 쓰며 2배속·누락 간격은 제외한다.
 - 시각화는 마디 박 수를 `BeatGrid.barBeats`로 받아 그린다. 4박을 가정하지 않으며, 멈춰 있을 때도 같은 칸 수를 그린다. 진자 방향은 마디 위치가 아니라 `oddBeat`로 정한다(홀수 박 마디에서 튀지 않게).
-- 메트로놈 설정은 `PlayerController.lastMetronome`에 두고 새 엔진마다 `configureMetronome`으로 적용한다. `release()`에서 지우지 않는다.
-- BPM 측정은 `SeparationService.measureTempo`에서 분리와 같은 Job 슬롯으로 직렬화한다(`SepTask.TEMPO`). 분리 경로(`run`)에 측정 분기를 넣지 않고, 실패는 `SepState.Error`가 아닌 `RhythmAnalysis.status`로 알린다. 측정이 끝나면 직전 분리의 `SepState.Error`를 되돌려 놓는다.
+- 메트로놈 설정은 `PlayerController.lastMetronome`에 두고 새 엔진마다 `configureMetronome`으로 적용한다. `release()`에서 지우지 않는다. Room 응답 전 로딩 상태(`RhythmLoadState.Loading`)에서는 기본값을 엔진에 덮어쓰지 않는다.
+- 플레이어 하단의 구간 반복·메트로놈·카운트인은 `HorizontalPager`로 전환한다. 메트로놈·카운트인 상태 관찰과 `setMetronome` 반영, 다이얼로그·권한 요청은 페이저 바깥(`TransportToolDeck` 안 `rememberRhythmControlState`)에 두어 다른 페이지에서도 설정 반영이 끊기지 않고 200ms 위치 갱신과 분리되게 한다.
+- BPM 측정은 `SeparationService.measureTempo`에서 분리와 같은 Job 슬롯으로 직렬화한다(`SepTask.TEMPO`). 분리 경로(`run`)에 측정 분기를 넣지 않고, 실패는 `SepState.Error`가 아닌 `RhythmAnalysis.status`로 알린다. 손상·0프레임 입력 WAV는 `InvalidInputWavException`으로 감지해 `MixCache.delete`로 정리하며, 측정이 끝나면 직전 분리의 `SepState.Error`를 되돌려 놓는다.
 - 측정 성공은 수동 BPM을 지운다. 실패·취소는 이전 분석 결과와 수동 BPM을 보존한다.
 
 ## 파일·캐시
@@ -116,9 +119,11 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 ## 분리·유튜브
 
 - 분리·내보내기 입력은 MixCache WAV. 별도 raw 디코딩을 만들지 않는다.
-- `OrtSession`은 분리마다 열고 닫는다. 세션 캐시는 금지한다.
-- AI 분리는 설정(`gpuAcceleration`, 기본 켜짐)에 따라 WebGPU를 우선 시도하고, 세션·추론 오류나 비유한 출력(NaN/Inf) 시 GPU 세션을 닫고 부분 파일을 지운 뒤 CPU로 폴백한다. 사용자 취소(`CancellationException`)는 폴백하지 않는다.
+- ONNX의 `OrtSession`과 GGUF 모델의 ggml 엔진은 분리 시도마다 열고 닫는다. 세션·엔진을 캐시하지 않는다.
+- AI 분리는 설정(`gpuAcceleration`, 기본 켜짐)에 따라 ONNX 모델은 WebGPU, GGUF 모델은 Vulkan을 우선 시도한다. 초기화·추론 오류나 비유한 출력(NaN/Inf) 시 GPU 세션이나 엔진을 닫고 부분 파일을 지운 뒤 CPU로 폴백한다. 사용자 취소(`CancellationException`)는 폴백하지 않는다.
+- GGUF는 GPU 시도 마커를 기록한 뒤 Vulkan을 초기화한다. CPU 모드에서는 ggml CPU 백엔드를 직접 연다.
 - 추론은 `Tier.segmentSamples` 고정 shape, 마지막 청크는 0 패딩. 동적 축은 사용하지 않는다.
+- ONNX와 GGUF의 PCM 변환·오버랩·WAV 기록은 `separateStemChunks`를 사용한다. 읽은 프레임이 없거나 추론 출력의 샘플 수가 다르거나 비유한 값이 있으면 결과를 확정하지 않는다.
 - 취소는 `currentCoroutineContext()[Job]`으로 판정한다. 새 분리는 이전 Job을 join한 뒤 시작한다.
 - 입력 디코딩은 출력 유무와 무관하게 반복마다 취소를 확인하고, 캐시 승격 전에도 다시 확인한다. `MixCache.prepare`의 취소 확인은 `checkCancelled`로 전달한다.
 - 마지막 추론 후·결과 반환 전에도 취소를 확인한다. 승격·DB 갱신은 `commitSeparation`의 짧은 `NonCancellable` 구간에서 확정한다. 추론 전체를 감싸지 않는다.
@@ -136,7 +141,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 
 - Song 저장은 컬럼별 UPDATE만 사용한다. `get → copy → update`는 금지한다.
 - 볼륨 기준은 `stemGainsPacked`. AI ON 게인과 AI OFF 체크·muteMask는 `Stem` 변환 함수로 파생한다. DB의 muteMask 컬럼은 v4 스키마 유지용이며 읽거나 쓰지 않는다.
-- 배포된 모든 릴리스의 DB는 v4, 현재 스키마는 v7이다(4→5 `song_rhythm`, 5→6 `analyzedModel`, 6→7 `downbeatPositions`). 스키마를 바꾸면 7→8부터 마이그레이션을 추가하고 기존 단계는 지우거나 합치지 않는다. `fallbackToDestructiveMigration`이 걸려 있어 누락하면 사용자 라이브러리가 지워진다.
+- 배포된 릴리스의 DB는 v4(v0.1.20 이하)와 v7(v0.1.21)이며, 현재 스키마는 v7이다(4→5 `song_rhythm`, 5→6 `analyzedModel`, 6→7 `downbeatPositions`). 스키마를 바꾸면 7→8부터 마이그레이션을 추가하고 기존 단계는 지우거나 합치지 않는다. `fallbackToDestructiveMigration`이 걸려 있어 누락하면 사용자 라이브러리가 지워진다.
 - 믹스 내보내기는 전체 곡·원곡 템포. 볼륨·키만 적용하고 배속·A-B는 제외한다. 피치는 `PitchShifter.renderTo`를 공유한다. 스템 개별 내보내기는 분리 WAV를 그대로 복사한다.
 - 저장 문서 MIME은 `Exporter.WAV_MIME`(`audio/x-wav`)을 쓴다. `audio/wav`는 `.wav`와 연결되지 않아 같은 이름 저장 시 `….wav (1)`이 되고 오디오로 인식되지 않는다.
 - `writeMixWav`는 저장마다 고유 임시 WAV를 쓰며, close·취소 확인 후 목적지로 복사한다.
@@ -148,6 +153,6 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 기존 모델의 핀 검증은 IO에서 수행하고, 검증 전에는 분리에 공개하지 않는다. 다운로드 완료는 그동안의 수동 모델 선택을 덮지 않는다.
 - 다른 모델의 다운로드 버튼 잠금은 `ModelState.Downloading`도 확인해 설정 화면 재진입 후에도 유지한다.
 - 플레이어는 모델 `Checking`을 미다운로드 오류로 처리하지 않는다. 확인 중에는 재생을 해제하지 않고 분리 버튼을 비활성화하며, 검증 완료를 관찰해 갱신한다.
-- 등록되지 않은 모델 ID의 기본값은 Demucs 6스템이다. 모델별 저장 경로와 곡의 분리 기록은 `Tier.id`를 쓴다.
+- 등록되지 않은 모델 ID의 기본값은 Demucs 6스템 ONNX다. 모델별 저장 경로와 곡의 분리 기록은 `Tier.id`를 쓴다.
 - IO 시작 검증에서 미등록 모델 디렉터리·임시 파일을 정리한다. SHA 마커가 현재 핀과 같은 모델은 `FilePromote`로 옮기고 `model_tier`가 그 ID면 함께 갱신하며, 이전 실패 시 구 디렉터리는 보존한다.
 - 곡의 미등록 `separatedTier` 표시는 `Tier.findById`로 구분해 `이전 모델`을 쓰고, 믹서 4/6스템 구성은 `StemFiles.detectLayout`으로 실제 WAV에서 판별한다.

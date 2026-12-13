@@ -8,10 +8,11 @@
 
 앱이 내려받는 분리 모델 가중치는 아래 항목별 조건을 따릅니다. 코드 라이선스(MIT)와 별개로
 Demucs 가중치는 연구 목적으로만 제공되고, 학습 데이터 MUSDB18HQ는 연구용, MoisesDB는
-비상업 연구용(CC BY-NC-SA 4.0)입니다. 따라서 이 앱이 내려받는 모델과 분리 결과를
-상업적으로 이용하거나 재배포하지 마세요.
+비상업 연구용(CC BY-NC-SA 4.0)이며, BS-Roformer SW 원본 가중치의 이용·재배포 조건은
+확인되지 않았습니다. 따라서 이 앱이 내려받는 모델과 분리 결과를 상업적으로 이용하거나
+재배포하지 마세요.
 
-## Demucs 모델 가중치 (ONNX 변환 포함)
+## Demucs 모델 가중치 (GGUF 및 ONNX 변환 포함)
 
 `htdemucs`(4스템)·`htdemucs_6s`(6스템) 사전학습 가중치를 ONNX로 변환한 모델 파일
 (이 저장소 GitHub Releases `model-v4`의 `htdemucs4s-fp32.onnx`·`htdemucs6s-fp32.onnx`)은
@@ -19,6 +20,13 @@ Demucs 가중치는 연구 목적으로만 제공되고, 학습 데이터 MUSDB1
 파생되었습니다. 아래 MIT 라이선스는 Demucs 코드에 적용됩니다. 가중치는 MIT 대상이 아니며
 연구 목적으로만 제공된다고 저자가 밝혔습니다([facebookresearch/demucs#327](https://github.com/facebookresearch/demucs/issues/327)).
 학습 데이터는 MUSDB18HQ(연구용 라이선스)와 Meta 내부 추가 곡입니다.
+
+GGUF 버전은 [Band MR `model-v4`](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)의
+`htdemucs-42M-v1.0-F16.gguf`(SHA-256 `0531c009533f69d292f71263815d447ce23224062fbf6335db19d3577efb87c7`)와
+`htdemucs_6s-27M-v1.0-F16.gguf`(SHA-256 `37f766646feb272ab022d83f054f0d395f7326915b3edd72535adb7c432aba13`)를
+내려받습니다. 두 파일은
+[thepatch/htdemucs-GGUF](https://huggingface.co/thepatch/htdemucs-GGUF/tree/2108da44a1102a16b96046977fd4c079435a072c)의 변환본과 바이트 단위로 같습니다.
+원본 체크포인트는 `955717e8-8726e21a.th`와 `5c90dfd2-34c22ccb.th`입니다. 가중치에는 위 원저자 고지와 학습 데이터 조건을 적용합니다.
 
 ```
 MIT License
@@ -75,6 +83,64 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## BS-Roformer SW 6스템 가중치 (GGUF 변환 포함)
+
+`bs-roformer-6s` 모델은 [Band MR `model-v4`](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)의
+`BS-RoFormer-SW-6stem-fp16.gguf`를 내려받아 사용합니다. 이 파일은
+[studio409/BSRoformer-SW-6Stem-GGUF](https://huggingface.co/studio409/BSRoformer-SW-6Stem-GGUF/blob/e34d663/bs_roformer_sw_6stem-F16.gguf)의
+`bs_roformer_sw_6stem-F16.gguf`와 내용이 같습니다.
+SHA-256은 `f4bb0d024db4cbb1d38c043652f7277d830e25babafcf013403ee7344641a82a`입니다.
+
+studio409는 [elicwhite의 ONNX 변환본](https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx)을
+관련 배포본으로 소개합니다. ONNX 모델 카드는 `jarredou`가 재게시한 `BS-ROFO-SW-Fixed` 가중치를 사용했다고 밝힙니다.
+현재 [체크포인트 미러](https://huggingface.co/enerjazzer/BS-ROFO-SW-Fixed)의 라이선스 표기는 `unknown`입니다.
+학습 주체, 학습 데이터 및 원본 가중치의 이용·재배포 조건은 확인되지 않았습니다.
+studio409 모델 카드의 MIT 표기와 별개로, ONNX 모델 카드는 MIT가 적용되는 구현·추론·변환 코드와
+라이선스가 명시되지 않은 사전학습 가중치를 구분합니다.
+모델 아키텍처 구현은 [lucidrains/BS-RoFormer](https://github.com/lucidrains/BS-RoFormer)의 MIT 코드를 기반으로 합니다.
+
+## BSRoformer.cpp / stems.cpp / ggml
+
+BS-Roformer 6스템의 온디바이스 Vulkan/CPU 추론에
+[chenmozhijin/BSRoformer.cpp](https://github.com/chenmozhijin/BSRoformer.cpp)와
+[ggml-org/ggml](https://github.com/ggml-org/ggml)을 사용합니다. Demucs 4·6스템 GGUF의 그래프, STFT와 가중치 로더는
+[stems.cpp `ea608c2`](https://github.com/betweentwomidnights/stems.cpp/tree/ea608c2a1f2db45a6aac5d4c23bf9446ff9a1548)에서 가져와
+262,144프레임 입력으로 실행하도록 수정했습니다.
+
+```
+MIT License
+
+Copyright (c) 2026 沉默の金 <cmzj@cmzj.org>
+Copyright (c) 2023-2026 The ggml authors
+Copyright (c) 2026 ath (tinycrops)
+Portions (src/gguf_model.h, src/wav.h, src/serve/http.h, CMakeLists.txt, build.sh, build.cmd)
+Copyright (c) 2026 betweentwomidnights
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Vulkan-Headers / SPIRV-Headers
+
+ggml Vulkan 백엔드 빌드 시 [KhronosGroup/Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers)(Apache License 2.0)와
+[KhronosGroup/SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers)(MIT License) 헤더를 사용합니다.
+Copyright The Khronos Group Inc.
 
 ## ONNX Runtime
 

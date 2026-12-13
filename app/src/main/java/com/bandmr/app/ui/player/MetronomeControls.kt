@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -22,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,18 +32,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bandmr.app.Locator
 import com.bandmr.app.audio.BeatGrid
@@ -59,27 +62,79 @@ import com.bandmr.app.separation.SepState
 import com.bandmr.app.separation.SepTask
 import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.ui.components.MetronomeVisualCanvas
+import com.bandmr.app.ui.components.StatusBadge
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+/**
+ * 메트로놈·카운트인 설정과 BPM 측정 상태를 한 곳에 모아 둔다.
+ * 슬라이드 페이지가 화면 밖에 있어도 엔진의 메트로놈 설정과 다이얼로그·권한 요청이 끊기지 않게
+ * 페이저 바깥([rememberRhythmControlState])에서 관찰하고 반영한다.
+ */
+internal class RhythmControlState(
+    val grid: BeatGrid,
+    val detected: BeatGrid?,
+    val analyzedModel: BeatModel?,
+    val selectedBeatModel: BeatModel,
+    val metronomeStyle: MetronomeStyle,
+    val enabled: Boolean,
+    val count: Int,
+    val volume: Int,
+    val analyzingModel: BeatModel?,
+    val beatModelChecking: Boolean,
+    val runningSepTask: SepTask?,
+    val songStatus: RhythmStatus?,
+    val beatModelReady: Boolean,
+    val onToggleClick: (Boolean) -> Unit,
+    val onStepBpm: (Int) -> Unit,
+    val onSetCountIn: (Int) -> Unit,
+    val onVolumeChange: (Int) -> Unit,
+    val onVolumeCommit: () -> Unit,
+    val onEditTempo: () -> Unit,
+    val onEditStyle: () -> Unit,
+    val onStartMeasure: () -> Unit,
+    val onCancelMeasure: () -> Unit,
+) {
+    val analyzing: Boolean get() = analyzingModel != null
+    val sepRunning: Boolean get() = runningSepTask != null
+}
+
+private sealed interface RhythmLoadState {
+    data object Loading : RhythmLoadState
+    data class Loaded(val rhythm: SongRhythm?) : RhythmLoadState
+}
+
 @Composable
-internal fun MetronomeControls(songId: Long, player: PlayerController, playing: Boolean) {
+internal fun rememberRhythmControlState(songId: Long, player: PlayerController): RhythmControlState {
     val dao = remember { Locator.database.songRhythmDao() }
-    val rhythm by remember(songId) { dao.observe(songId) }.collectAsState(initial = null)
+    val rhythmLoad by remember(songId) {
+        dao.observe(songId).map<SongRhythm?, RhythmLoadState> { RhythmLoadState.Loaded(it) }
+    }.collectAsState(initial = RhythmLoadState.Loading)
+    val rhythmLoaded = rhythmLoad is RhythmLoadState.Loaded
+    val saved = (rhythmLoad as? RhythmLoadState.Loaded)?.rhythm
     val status by Locator.rhythmAnalysis.status.collectAsState()
     val selectedBeatModel by Locator.settings.beatModel.collectAsState(initial = BeatModel.SMALL)
     val metronomeStyle by Locator.settings.metronomeStyle.collectAsState(initial = MetronomeStyle.PENDULUM)
     val beatStates by Locator.beatModels.states.collectAsState()
     val sepState by SepBus.state.collectAsState()
-    val saved = rhythm
     val detected = remember(saved?.beatPositions, saved?.downbeatPositions) {
         saved?.beatPositions?.let { BeatGrid.fromPositions(it, saved.downbeatPositions) }
     }
     val analyzedModel = remember(saved?.analyzedModel, detected) {
         if (detected == null) null else BeatModel.findById(saved?.analyzedModel)
     }
-    val manualBpm = saved?.manualBpm
+    // 빠른 ±1 BPM 연타 중 이전 Room 값이 되돌리지 않게 확정 전 수동 BPM을 유지한다.
+    var pendingManualBpm by remember(songId) { mutableStateOf<Double?>(null) }
+    LaunchedEffect(saved?.manualBpm) {
+        if (saved?.manualBpm == pendingManualBpm) pendingManualBpm = null
+    }
+    LaunchedEffect(saved?.beatPositions) {
+        if (saved?.manualBpm == null) pendingManualBpm = null
+    }
+    val manualBpm = pendingManualBpm ?: saved?.manualBpm
     val grid = remember(detected, manualBpm, saved?.anchorFrame) {
         if (manualBpm == null && detected != null) detected else {
             BeatGrid.manual(
@@ -89,12 +144,12 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
         }
     }
     val enabled = saved?.clickEnabled ?: false
-    val count = saved?.countInBeats ?: 0
-    // 이 화면만 볼륨을 바꾸므로 한 번 조절한 뒤에는 화면의 값을 쓴다. 늦게 도착한 저장값이 드래그를 되돌리지 않는다.
+    // 이 화면만 카운트인·볼륨을 바꾸므로 한 번 조절한 뒤에는 화면의 값을 쓴다. 늦게 도착한 저장값이 빠른 탭·드래그를 되돌리지 않는다.
+    var editedCount by remember(songId) { mutableStateOf<Int?>(null) }
+    val count = clampCountInBeats(editedCount ?: saved?.countInBeats ?: 0)
     var editedVolume by remember(songId) { mutableStateOf<Int?>(null) }
     val volume = editedVolume ?: saved?.clickVolume ?: SongRhythm.DEFAULT_CLICK_VOLUME
     var editingTempo by remember(songId) { mutableStateOf(false) }
-    var editingCountIn by remember(songId) { mutableStateOf(false) }
     var editingStyle by remember(songId) { mutableStateOf(false) }
 
     val measureNotifPermission = rememberLauncherForActivityResult(
@@ -129,111 +184,9 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
         }
     }
 
-    LaunchedEffect(songId, grid, enabled, count, volume) {
+    LaunchedEffect(songId, rhythmLoaded, grid, enabled, count, volume) {
+        if (!rhythmLoaded) return@LaunchedEffect
         player.setMetronome(songId, MetronomeSettings(grid, enabled, count, volume))
-    }
-
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("메트로놈", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = { editingTempo = true }) { Text(formatBpm(grid.bpm) + " BPM") }
-            Switch(
-                checked = enabled,
-                onCheckedChange = { value -> save { setClickEnabled(songId, value) } },
-                modifier = Modifier.semantics { contentDescription = "재생 중 클릭" },
-            )
-        }
-
-        RhythmVisual(
-            songId = songId,
-            player = player,
-            style = metronomeStyle,
-            barBeats = grid.barBeats,
-            animate = playing && (enabled || count > 0),
-            onClick = { editingStyle = true },
-        )
-
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("카운트인", Modifier.weight(1f))
-            TextButton(onClick = { editingCountIn = true }) { Text(countInLabel(count)) }
-        }
-        if (enabled || count > 0) {
-            Text("클릭 볼륨", style = MaterialTheme.typography.labelMedium)
-            Slider(
-                value = volume.toFloat(),
-                onValueChange = { editedVolume = it.roundToInt() },
-                onValueChangeFinished = { editedVolume?.let { value -> save { setClickVolume(songId, value) } } },
-                valueRange = 0f..100f,
-                modifier = Modifier.semantics { contentDescription = "클릭 볼륨" },
-            )
-        }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("BPM 측정", style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    when {
-                        analyzingModel != null -> "${analyzingModel.label}로 원곡의 박자를 분석하고 있어요."
-                        beatModelChecking -> "BPM 모델 파일을 확인하고 있어요…"
-                        runningSep != null && runningSep.task == SepTask.SEPARATION ->
-                            "AI 분리가 끝나면 측정할 수 있어요"
-                        runningSep != null ->
-                            "다른 곡의 BPM을 측정하고 있어요"
-                        detected != null && analyzedModel != null && analyzedModel != selectedBeatModel ->
-                            "${analyzedModel.label} 측정 · ${selectedBeatModel.label}로 다시 측정할 수 있어요"
-                        detected != null && analyzedModel != null ->
-                            "${analyzedModel.label} 측정 · ${formatBpm(detected.bpm)} BPM"
-                        detected != null ->
-                            "자동 측정됨 · ${formatBpm(detected.bpm)} BPM"
-                        else ->
-                            "${selectedBeatModel.label}로 원곡의 박자를 측정해요"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (analyzing) {
-                TextButton(onClick = { SeparationService.cancel(Locator.context) }) { Text("취소") }
-            } else {
-                TextButton(
-                    onClick = { startMeasure() },
-                    enabled = !sepRunning && !beatModelChecking,
-                ) {
-                    Text(if (detected != null) "다시 측정" else "측정")
-                }
-            }
-        }
-        if (analyzing || beatModelChecking) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
-        when (songStatus) {
-            is RhythmStatus.ModelUnavailable -> {
-                if (songStatus.model == selectedBeatModel && beatStates[selectedBeatModel] != ModelState.Ready) {
-                    Text(
-                        "설정에서 '${songStatus.model.label}' 모델을 다운로드해 주세요.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-            is RhythmStatus.Failed -> Text(
-                songStatus.message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-            is RhythmStatus.Analyzing, null -> Unit
-        }
     }
 
     if (editingTempo) {
@@ -243,23 +196,15 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
             onDismiss = { editingTempo = false },
             onSave = { bpm, align ->
                 val anchor = if (align) player.audibleFrame() else grid.anchorFrame
+                pendingManualBpm = bpm
                 save { setManualTempo(songId, bpm, anchor) }
                 editingTempo = false
             },
             onRestore = {
+                pendingManualBpm = null
                 save { setManualTempo(songId, null, null) }
                 editingTempo = false
             },
-        )
-    }
-    if (editingCountIn) {
-        CountInDialog(
-            current = count,
-            onSave = { beats ->
-                save { setCountIn(songId, beats) }
-                editingCountIn = false
-            },
-            onDismiss = { editingCountIn = false },
         )
     }
     if (editingStyle) {
@@ -272,49 +217,322 @@ internal fun MetronomeControls(songId: Long, player: PlayerController, playing: 
             onDismiss = { editingStyle = false },
         )
     }
-}
 
-@Composable
-private fun CountInDialog(current: Int, onSave: (Int) -> Unit, onDismiss: () -> Unit) {
-    val maxBeats = MetronomeSettings.MAX_COUNT_IN_BEATS
-    var beats by remember { mutableIntStateOf(current.coerceIn(0, maxBeats)) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("카운트인") },
-        text = {
-            Column {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        onClick = { beats-- },
-                        enabled = beats > 0,
-                        modifier = Modifier.semantics { contentDescription = "한 박 줄이기" },
-                    ) { Text("−") }
-                    Text(countInLabel(beats), style = MaterialTheme.typography.headlineSmall)
-                    TextButton(
-                        onClick = { beats++ },
-                        enabled = beats < maxBeats,
-                        modifier = Modifier.semantics { contentDescription = "한 박 늘리기" },
-                    ) { Text("+") }
-                }
-                Slider(
-                    value = beats.toFloat(),
-                    onValueChange = { beats = it.roundToInt() },
-                    valueRange = 0f..maxBeats.toFloat(),
-                    steps = maxBeats - 1,
-                    modifier = Modifier.semantics { contentDescription = "카운트인 박 수" },
-                )
+    return RhythmControlState(
+        grid = grid,
+        detected = detected,
+        analyzedModel = analyzedModel,
+        selectedBeatModel = selectedBeatModel,
+        metronomeStyle = metronomeStyle,
+        enabled = enabled,
+        count = count,
+        volume = volume,
+        analyzingModel = analyzingModel,
+        beatModelChecking = beatModelChecking,
+        runningSepTask = runningSep?.task,
+        songStatus = songStatus,
+        beatModelReady = beatStates[selectedBeatModel] == ModelState.Ready,
+        onToggleClick = { value -> save { setClickEnabled(songId, value) } },
+        onStepBpm = { delta ->
+            val next = stepBpm(grid.bpm, delta)
+            if (next != grid.bpm) {
+                pendingManualBpm = next
+                val anchor = grid.anchorFrame
+                save { setManualTempo(songId, next, anchor) }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(beats) }) { Text("저장") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+        onSetCountIn = { beats ->
+            val clamped = clampCountInBeats(beats)
+            if (clamped != count) {
+                editedCount = clamped
+                save { setCountIn(songId, clamped) }
+            }
+        },
+        onVolumeChange = { editedVolume = it.coerceIn(0, 100) },
+        onVolumeCommit = { editedVolume?.let { value -> save { setClickVolume(songId, value) } } },
+        onEditTempo = { editingTempo = true },
+        onEditStyle = { editingStyle = true },
+        onStartMeasure = ::startMeasure,
+        onCancelMeasure = { SeparationService.cancel(Locator.context) },
     )
 }
 
-private fun countInLabel(beats: Int): String = if (beats == 0) "끄기" else beats.toString() + "박"
+@Composable
+internal fun MetronomeToolPage(
+    songId: Long,
+    player: PlayerController,
+    playing: Boolean,
+    state: RhythmControlState,
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val bpmInt = state.grid.bpm.roundToInt()
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AdjustButton("−", "BPM 1 낮추기", enabled = bpmInt > BeatGrid.bpmRange.start.toInt()) {
+                    state.onStepBpm(-1)
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable(onClickLabel = "BPM 직접 입력", role = Role.Button, onClick = state.onEditTempo)
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        "$bpmInt BPM",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "눌러서 설정",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                AdjustButton("+", "BPM 1 높이기", enabled = bpmInt < BeatGrid.bpmRange.endInclusive.toInt()) {
+                    state.onStepBpm(1)
+                }
+            }
+            Switch(
+                checked = state.enabled,
+                onCheckedChange = state.onToggleClick,
+                modifier = Modifier.semantics { contentDescription = "메트로놈 켜기" },
+            )
+        }
+
+        RhythmVisual(
+            songId = songId,
+            player = player,
+            style = state.metronomeStyle,
+            barBeats = state.grid.barBeats,
+            animate = playing && (state.enabled || state.count > 0),
+            onClick = state.onEditStyle,
+        )
+
+        if (state.enabled) {
+            ClickVolumeControl(
+                volume = state.volume,
+                onVolumeChange = state.onVolumeChange,
+                onVolumeCommit = state.onVolumeCommit,
+            )
+        }
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("BPM 측정", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    when {
+                        state.analyzingModel != null -> "${state.analyzingModel.label}로 원곡의 박자를 분석하고 있어요."
+                        state.beatModelChecking -> "BPM 모델 파일을 확인하고 있어요…"
+                        state.runningSepTask == SepTask.SEPARATION ->
+                            "AI 분리가 끝나면 측정할 수 있어요"
+                        state.sepRunning ->
+                            "다른 곡의 BPM을 측정하고 있어요"
+                        state.detected != null && state.analyzedModel != null && state.analyzedModel != state.selectedBeatModel ->
+                            "${state.analyzedModel.label} 측정 · ${state.selectedBeatModel.label}로 다시 측정할 수 있어요"
+                        state.detected != null && state.analyzedModel != null ->
+                            "${state.analyzedModel.label} 측정 · ${formatBpm(state.detected.bpm)} BPM"
+                        state.detected != null ->
+                            "자동 측정됨 · ${formatBpm(state.detected.bpm)} BPM"
+                        else ->
+                            "${state.selectedBeatModel.label}로 원곡의 박자를 측정해요"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (state.analyzing) {
+                TextButton(onClick = state.onCancelMeasure) { Text("취소") }
+            } else {
+                TextButton(
+                    onClick = state.onStartMeasure,
+                    enabled = !state.sepRunning && !state.beatModelChecking,
+                ) {
+                    Text(if (state.detected != null) "다시 측정" else "측정")
+                }
+            }
+        }
+        if (state.analyzing || state.beatModelChecking) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        when (val status = state.songStatus) {
+            is RhythmStatus.ModelUnavailable -> {
+                if (status.model == state.selectedBeatModel && !state.beatModelReady) {
+                    Text(
+                        "설정에서 '${status.model.label}' 모델을 다운로드해 주세요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+            is RhythmStatus.Failed -> Text(
+                status.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            is RhythmStatus.Analyzing, null -> Unit
+        }
+    }
+}
+
+@Composable
+internal fun CountInToolPage(
+    songId: Long,
+    player: PlayerController,
+    playing: Boolean,
+    state: RhythmControlState,
+) {
+    var activeCountBeat by remember(songId) { mutableStateOf<Int?>(null) }
+    val observeCountIn = playing && state.count > 0
+    LaunchedEffect(songId, observeCountIn) {
+        if (!observeCountIn) {
+            activeCountBeat = null
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            val beat = player.countInBeat(songId)
+            if (beat == null) {
+                activeCountBeat = null
+                break
+            }
+            activeCountBeat = beat.takeIf { it > 0 }
+            delay(COUNT_IN_POLL_MS)
+        }
+    }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            COUNT_IN_PRESETS.forEach { preset ->
+                val selected = state.count == preset
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .selectable(
+                            selected = selected,
+                            role = Role.RadioButton,
+                            onClick = { state.onSetCountIn(preset) },
+                        ),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)) {
+                        Text(countInLabel(preset), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AdjustButton("−", "한 박 줄이기", enabled = state.count > 0) {
+                state.onSetCountIn(state.count - 1)
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        countInLabel(state.count),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (state.count > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    activeCountBeat?.let { beat ->
+                        StatusBadge("카운트 $beat", active = true)
+                    }
+                }
+                Text(
+                    "${formatBpm(state.grid.bpm)} BPM 기준",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AdjustButton("+", "한 박 늘리기", enabled = state.count < MetronomeSettings.MAX_COUNT_IN_BEATS) {
+                state.onSetCountIn(state.count + 1)
+            }
+        }
+
+        if (state.count > 0) {
+            ClickVolumeControl(
+                volume = state.volume,
+                onVolumeChange = state.onVolumeChange,
+                onVolumeCommit = state.onVolumeCommit,
+            )
+        }
+
+        Text(
+            if (state.count > 0) {
+                "재생을 시작하면 ${formatBpm(state.grid.bpm)} BPM으로 ${state.count}박을 먼저 세어요"
+            } else {
+                "재생 시작 전에 박자를 미리 세고 들어갈 수 있어요"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ClickVolumeControl(
+    volume: Int,
+    onVolumeChange: (Int) -> Unit,
+    onVolumeCommit: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("클릭 볼륨", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+            Text(
+                "$volume%",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Slider(
+            value = volume.toFloat(),
+            onValueChange = { onVolumeChange(it.roundToInt()) },
+            onValueChangeFinished = onVolumeCommit,
+            valueRange = 0f..100f,
+            modifier = Modifier.semantics { contentDescription = "클릭 볼륨" },
+        )
+    }
+}
+
+private val COUNT_IN_PRESETS = listOf(0, 2, 4, 8)
+private const val COUNT_IN_POLL_MS = 33L
+
+internal fun clampCountInBeats(beats: Int): Int = beats.coerceIn(0, MetronomeSettings.MAX_COUNT_IN_BEATS)
+
+internal fun stepBpm(currentBpm: Double, delta: Int): Double =
+    (currentBpm.roundToInt() + delta).toDouble().coerceIn(BeatGrid.bpmRange)
+
+internal fun countInLabel(beats: Int): String = if (beats <= 0) "끄기" else "${beats}박"
+
+private fun formatBpm(bpm: Double): String = bpm.roundToInt().toString()
 
 @Composable
 private fun TempoDialog(
@@ -431,7 +649,7 @@ private fun RhythmVisual(
     Box(
         Modifier
             .fillMaxWidth()
-            .height(94.dp)
+            .height(78.dp)
             .clickable(onClickLabel = "메트로놈 스타일 변경", role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = "메트로놈 스타일"
@@ -445,5 +663,3 @@ private fun RhythmVisual(
         }
     }
 }
-
-private fun formatBpm(bpm: Double): String = bpm.roundToInt().toString()

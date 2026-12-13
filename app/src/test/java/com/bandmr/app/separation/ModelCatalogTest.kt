@@ -23,22 +23,61 @@ class ModelCatalogTest {
         assertEquals(Tier.DEMUCS_6, Tier.findById("demucs-6s"))
         assertEquals(Tier.DEMUCS_4, Tier.findById("demucs-4s"))
         assertEquals(Tier.SCNET_ROFORMER, Tier.findById("scnet-roformer"))
+        assertEquals(Tier.BS_ROFORMER_6, Tier.findById("bs-roformer-6s"))
         assertEquals(Tier.DEMUCS_6, Tier.fromId("demucs-6s"))
         assertEquals(Tier.DEMUCS_4, Tier.fromId("demucs-4s"))
         assertEquals(Tier.SCNET_ROFORMER, Tier.fromId("scnet-roformer"))
+        assertEquals(Tier.BS_ROFORMER_6, Tier.fromId("bs-roformer-6s"))
     }
 
     @Test
-    fun `모델 세 개는 262144프레임 구간으로 분리한다`() {
-        assertEquals(listOf(Tier.DEMUCS_4, Tier.DEMUCS_6, Tier.SCNET_ROFORMER), Tier.entries)
+    fun `모델별 레이아웃과 세그먼트 길이와 런타임이 일치한다`() {
+        assertEquals(
+            listOf(
+                Tier.DEMUCS_4, Tier.DEMUCS_6, Tier.DEMUCS_4_GGUF, Tier.DEMUCS_6_GGUF,
+                Tier.SCNET_ROFORMER, Tier.BS_ROFORMER_6,
+            ),
+            Tier.entries,
+        )
         assertEquals(StemLayout.FOUR, Tier.DEMUCS_4.layout)
         assertEquals(StemLayout.SIX, Tier.DEMUCS_6.layout)
         assertEquals(StemLayout.FOUR, Tier.SCNET_ROFORMER.layout)
-        assertTrue(Tier.entries.all { it.segmentSamples == 262_144 })
+        assertEquals(StemLayout.SIX, Tier.BS_ROFORMER_6.layout)
+
+        assertEquals(262_144, Tier.DEMUCS_4.segmentSamples)
+        assertEquals(262_144, Tier.DEMUCS_6.segmentSamples)
+        assertEquals(262_144, Tier.SCNET_ROFORMER.segmentSamples)
+        assertEquals(176_400, Tier.BS_ROFORMER_6.segmentSamples)
+
+        assertEquals(ModelRuntime.ONNX, Tier.DEMUCS_4.runtime)
+        assertEquals(ModelRuntime.ONNX, Tier.DEMUCS_6.runtime)
+        assertEquals(ModelRuntime.ONNX, Tier.SCNET_ROFORMER.runtime)
+        assertEquals(ModelRuntime.GGML_BS_ROFORMER, Tier.BS_ROFORMER_6.runtime)
     }
 
     @Test
-    fun `스템 순서는 export 로그와 같다`() {
+    fun `Demucs GGUF는 별도 파일과 동일한 스템 순서로 등록된다`() {
+        for ((onnx, gguf) in listOf(Tier.DEMUCS_4 to Tier.DEMUCS_4_GGUF, Tier.DEMUCS_6 to Tier.DEMUCS_6_GGUF)) {
+            assertEquals(onnx.id + "-gguf", gguf.id)
+            assertEquals(Tier.findById(gguf.id), gguf)
+            assertEquals(ModelRuntime.GGML_DEMUCS, gguf.runtime)
+            assertEquals(onnx.layout, gguf.layout)
+            assertEquals(onnx.stemOrder, gguf.stemOrder)
+            assertEquals(onnx.segmentSamples, gguf.segmentSamples)
+            assertEquals(onnx.fileName.replace(".onnx", ".gguf"), gguf.fileName)
+        }
+        assertEquals(
+            "https://github.com/hyuunnn/band-mr/releases/download/model-v4/htdemucs-42M-v1.0-F16.gguf",
+            Tier.DEMUCS_4_GGUF.url,
+        )
+        assertEquals(
+            "https://github.com/hyuunnn/band-mr/releases/download/model-v4/htdemucs_6s-27M-v1.0-F16.gguf",
+            Tier.DEMUCS_6_GGUF.url,
+        )
+    }
+
+    @Test
+    fun `스템 순서는 모델 출력과 같다`() {
         assertEquals(listOf("drums", "bass", "other", "vocals"), StemLayout.FOUR.stemOrder)
         assertEquals(
             listOf("drums", "bass", "other", "vocals", "guitar", "piano"),
@@ -55,6 +94,14 @@ class ModelCatalogTest {
         assertEquals(StemLayout.FOUR.stemOrder, Tier.DEMUCS_4.stemOrder)
         assertEquals(StemLayout.SIX.stemOrder, Tier.DEMUCS_6.stemOrder)
         assertEquals(StemLayout.FOUR.stemOrder, Tier.SCNET_ROFORMER.stemOrder)
+        assertEquals(
+            listOf("bass", "drums", "other", "vocals", "guitar", "piano"),
+            Tier.BS_ROFORMER_6.stemOrder,
+        )
+        assertEquals(
+            StemLayout.SIX.stemOrder.toSet(),
+            Tier.BS_ROFORMER_6.stemOrder.toSet(),
+        )
     }
 
     @Test
@@ -84,15 +131,24 @@ class ModelCatalogTest {
         assertEquals("demucs-6s", Tier.DEMUCS_6.id)
         assertEquals("demucs-4s", Tier.DEMUCS_4.id)
         assertEquals("scnet-roformer", Tier.SCNET_ROFORMER.id)
+        assertEquals("bs-roformer-6s", Tier.BS_ROFORMER_6.id)
         assertEquals("model-6s.onnx", Tier.DEMUCS_6.fileName)
         assertEquals("model-4s.onnx", Tier.DEMUCS_4.fileName)
         assertEquals("model-scnet-roformer.onnx", Tier.SCNET_ROFORMER.fileName)
+        assertEquals("model-bs-roformer-6s.gguf", Tier.BS_ROFORMER_6.fileName)
+        assertEquals("SCNet-Roformer 4스템 · ONNX", Tier.SCNET_ROFORMER.label)
+        assertEquals("BS-Roformer 6스템 · GGUF", Tier.BS_ROFORMER_6.label)
         assertEquals("SCNet-Roformer", Tier.SCNET_ROFORMER.chipLabel)
+        assertEquals("BS-Roformer", Tier.BS_ROFORMER_6.chipLabel)
         assertEquals("4스템", Tier.DEMUCS_4.chipLabel)
         assertEquals("6스템", Tier.DEMUCS_6.chipLabel)
         assertEquals(
             listOf("htdemucs4s-fp32.onnx", "htdemucs6s-fp32.onnx", "scnet-roformer-fp32.onnx"),
-            Tier.entries.map { it.url.substringAfter("/model-v4/") },
+            Tier.entries.filter { it.runtime == ModelRuntime.ONNX }.map { it.url.substringAfter("/model-v4/") },
+        )
+        assertEquals(
+            "https://github.com/hyuunnn/band-mr/releases/download/model-v4/BS-RoFormer-SW-6stem-fp16.gguf",
+            Tier.BS_ROFORMER_6.url,
         )
     }
 

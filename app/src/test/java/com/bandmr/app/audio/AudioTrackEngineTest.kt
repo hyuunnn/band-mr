@@ -408,6 +408,32 @@ class AudioTrackEngineTest {
         }
     }
 
+    @Test(timeout = 5000)
+    fun `countInBeat은 카운트인 동안 박 번호를 돌려주고 본곡으로 넘어가면 null이 된다`() {
+        val grid = BeatGrid.manual(300.0, anchorFrame = 0) // 1박 = 8,820프레임
+        val output = Output(capacityFrames = 25_000, chunkFrames = 4_096)
+        val engine = Engine(frames = 20_000, output = output)
+        try {
+            engine.metronome = MetronomeSettings(grid, clickEnabled = false, countInBeats = 2, volume = 80)
+            assertNull(engine.countInBeat())
+
+            engine.play()
+            await { output.frames().size >= 20_000 }
+            assertEquals(1, engine.countInBeat())
+
+            output.head = 9_000u
+            assertEquals(2, engine.countInBeat())
+
+            output.head = 18_000u
+            assertNull(engine.countInBeat())
+
+            engine.pause()
+            assertNull(engine.countInBeat())
+        } finally {
+            engine.release()
+        }
+    }
+
     private fun await(condition: () -> Boolean) {
         val deadline = System.nanoTime() + 1_000_000_000L
         while (!condition() && System.nanoTime() < deadline) Thread.sleep(1)
@@ -420,7 +446,10 @@ class AudioTrackEngineTest {
         assertEquals(state, thread.state)
     }
 
-    private class Output(private val capacityFrames: Int) : PlaybackOutput {
+    private class Output(
+        private val capacityFrames: Int,
+        private val chunkFrames: Int = 1,
+    ) : PlaybackOutput {
         private val written = mutableListOf<Int>()
 
         @Volatile var head = 0u
@@ -432,7 +461,7 @@ class AudioTrackEngineTest {
 
         @Synchronized
         override fun write(pcm: ShortArray, offset: Int, samples: Int): Int {
-            val frames = minOf(1, samples / 2, capacityFrames - written.size)
+            val frames = minOf(chunkFrames, samples / 2, capacityFrames - written.size)
             repeat(frames) { written += pcm[offset + it * 2].toInt() }
             return frames * 2
         }

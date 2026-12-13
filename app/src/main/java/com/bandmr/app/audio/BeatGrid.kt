@@ -24,12 +24,7 @@ internal class BeatGrid private constructor(
         val ticks = detected
         val nextIndex = ticks?.lowerBound(target) ?: 0
         val next = ticks?.getOrNull(nextIndex)
-        val periodNearTarget = if (ticks != null && next != null) {
-            val i = nextIndex.coerceAtMost(ticks.lastIndex - 1)
-            ticks[i + 1] - ticks[i]
-        } else period
-        // 튀는 추정값 하나가 도입부 전체를 늦추지 않도록 곡 템포 근처의 간격만 사용한다.
-        val step = periodNearTarget.takeIf { it in period / 2..period * 2 } ?: period
+        val step = if (ticks != null && next != null) localPeriod(ticks, nextIndex) else period
         val reference = next ?: ticks?.last() ?: anchorFrame
         val referenceIndex = if (next != null) nextIndex else ticks?.lastIndex ?: 0
         var gap = Math.floorMod(reference - target, step)
@@ -40,6 +35,25 @@ internal class BeatGrid private constructor(
         val landing = barPosition(referenceIndex) + (target + gap - reference) / step
         val firstInBar = Math.floorMod(landing - beats, barBeats.toLong()).toInt()
         return CountIn(target + gap - beats * step, target, step, beats, barBeats, firstInBar)
+    }
+
+    /** target 주변 정상 박 간격 최대 4개를 평균해 50fps 양자화 오차 누적을 줄이고 이상치 간격을 걸러낸다. */
+    private fun localPeriod(ticks: LongArray, around: Int): Long {
+        val lo = (period * LOCAL_PERIOD_MIN_RATIO).toLong()
+        val hi = (period * LOCAL_PERIOD_MAX_RATIO).toLong()
+        val center = around.coerceIn(0, ticks.lastIndex - 1)
+        val from = (center - 1).coerceAtLeast(0)
+        val to = (from + 3).coerceAtMost(ticks.lastIndex - 1)
+        var sum = 0L
+        var count = 0
+        for (i in from..to) {
+            val dt = ticks[i + 1] - ticks[i]
+            if (dt in lo..hi) {
+                sum += dt
+                count++
+            }
+        }
+        return if (count > 0) (sum.toDouble() / count).roundToLong() else period
     }
 
     fun mixClicks(pcm: ShortArray, start: Long, frames: Int, volume: Int) {
@@ -110,35 +124,42 @@ internal class BeatGrid private constructor(
         val bpmRange = 30.0..300.0
         private val barBeatRange = 2..12
         private val countInSnapFrames = PitchShifter.LATENCY_FRAMES + clickSamples.size
+        private const val SUB_BEAT_MIN_RATIO = 0.65
+        private const val LOCAL_PERIOD_MIN_RATIO = 0.65
+        private const val LOCAL_PERIOD_MAX_RATIO = 1.45
+        private const val DP_SMOOTH_MAX_RATIO = 1.35
+        private const val DP_PHASE_MAX_RATIO = 3.5
 
         fun manual(bpm: Double, anchorFrame: Long): BeatGrid {
             val safeBpm = if (bpm.isFinite()) bpm.coerceIn(bpmRange) else DEFAULT_BPM
             return BeatGrid(null, null, BAR_BEATS, anchorFrame, safeBpm)
         }
 
+        /**
+         * 분석 직후 피크 로짓·다운비트를 함께 써서 30초 청크 2배속 옥타브 플립이나 중복 피크를 정리한다.
+         * 입력이 유효하지 않으면 그대로 돌려준다(유효성 거부는 [fromPositions]가 담당).
+         */
+        fun cleanDetectedBeats(
+            rawBeats: LongArray,
+            downbeats: LongArray? = null,
+            logits: FloatArray? = null,
+        ): LongArray {
+            val representative = representativeInterval(rawBeats) ?: return rawBeats
+            return pruneSubBeats(rawBeats, representative, downbeats, logits)
+        }
+
         /** [downbeats]는 [positions]에 든 박 가운데 마디 첫 박의 위치다. 없으면 첫 박을 마디의 시작으로 본다. */
         fun fromPositions(positions: ByteArray, downbeats: ByteArray? = null): BeatGrid? {
-            val beats = decodePositions(positions)?.takeIf { it.size >= 3 } ?: return null
-            val intervals = LongArray(beats.lastIndex) { beats[it + 1] - beats[it] }
-            if (beats[0] < 0 || intervals.any { it <= 0 }) return null
-            intervals.sort()
-            val median = intervals[intervals.size / 2]
-            // 50fps 격자 양자화 오차를 줄이기 위해 중앙값 ±10% 구간 평균으로 대표 BPM을 구하고 반올림한다.
-            val lo = median * 9 / 10
-            val hi = median * 11 / 10
-            var sum = 0.0
-            var count = 0
-            for (interval in intervals) {
-                if (interval in lo..hi) {
-                    sum += interval
-                    count++
-                }
-            }
-            val representative = if (count > 0) sum / count else median.toDouble()
+            val rawBeats = decodePositions(positions) ?: return null
+            val initialRepresentative = representativeInterval(rawBeats) ?: return null
+            val rawDownbeats = downbeats?.let(::decodePositions)
+            val beats = pruneSubBeats(rawBeats, initialRepresentative, rawDownbeats, logits = null)
+            val representative = if (beats === rawBeats) initialRepresentative
+            else representativeInterval(beats) ?: return null
             val rawBpm = 60.0 * PIPELINE_SAMPLE_RATE / representative
             if (!rawBpm.isFinite() || rawBpm < bpmRange.start - 0.5 || rawBpm > bpmRange.endInclusive + 0.5) return null
             val bpm = rawBpm.roundToInt().toDouble().coerceIn(bpmRange)
-            val bars = downbeats?.let(::decodePositions)?.map { beats.binarySearch(it) }?.filter { it >= 0 }
+            val bars = rawDownbeats?.map { beats.binarySearch(it) }?.filter { it >= 0 }
                 ?.distinct()?.sorted().orEmpty()
             if (bars.isEmpty()) return BeatGrid(beats, null, BAR_BEATS, beats[0], bpm)
             // 놓치거나 잘못 잡은 다운비트가 섞여도 흔들리지 않도록 가장 흔한 간격을 마디 길이로 쓴다.
@@ -150,6 +171,137 @@ internal class BeatGrid private constructor(
                 Math.floorMod(index - bars[bar], barBeats)
             }
             return BeatGrid(beats, barPositions, barBeats, beats[0], bpm)
+        }
+
+        /**
+         * 유효 박 배열에서 구간 길이 가중 중앙값 ±10% 평균으로 대표 박 간격을 구한다.
+         * 2배속 청크가 박 개수를 부풀려도 음악 시간 과반을 차지하는 템포가 대표가 되도록 시간 가중치를 쓴다.
+         */
+        private fun representativeInterval(beats: LongArray): Double? {
+            if (beats.size < 3 || beats[0] < 0) return null
+            val intervals = LongArray(beats.lastIndex) { beats[it + 1] - beats[it] }
+            if (intervals.any { it <= 0 }) return null
+            val median = weightedMedianInterval(intervals)
+            // 50fps 격자 양자화 오차를 줄이기 위해 중앙값 ±10% 구간 평균으로 대표 간격을 구한다.
+            val lo = median * 9 / 10
+            val hi = median * 11 / 10
+            var sum = 0.0
+            var count = 0
+            for (interval in intervals) {
+                if (interval in lo..hi) {
+                    sum += interval
+                    count++
+                }
+            }
+            return if (count > 0) sum / count else median.toDouble()
+        }
+
+        private fun weightedMedianInterval(intervals: LongArray): Long {
+            val maxValid = (60.0 * PIPELINE_SAMPLE_RATE / (bpmRange.start - 0.5)).roundToLong()
+            val valid = intervals.filter { it <= maxValid }.sorted()
+            val sorted = if (valid.isNotEmpty()) valid else intervals.sorted()
+            var total = 0L
+            for (dt in sorted) total += dt
+            val half = total / 2L
+            var acc = 0L
+            for (dt in sorted) {
+                acc += dt
+                if (acc >= half) return dt
+            }
+            return sorted.last()
+        }
+
+        /**
+         * 대표 간격의 0.65배 미만인 반박 쪼개짐·중복 피크 충돌만 O(N) DP로 해소한다.
+         * 모든 연속 간격이 0.65배 이상이면 원본 배열을 그대로 돌려주며,
+         * 정박 위상·다운비트·로짓 강도를 우선해 누락 박 뒤에서도 엇박 고정을 막는다.
+         */
+        private fun pruneSubBeats(
+            beats: LongArray,
+            periodFrames: Double,
+            downbeats: LongArray?,
+            logits: FloatArray?,
+        ): LongArray {
+            if (beats.size < 2) return beats
+            val minGap = (periodFrames * SUB_BEAT_MIN_RATIO).toLong()
+            var hasCollision = false
+            for (i in 1 until beats.size) {
+                if (beats[i] - beats[i - 1] < minGap) {
+                    hasCollision = true
+                    break
+                }
+            }
+            if (!hasCollision) return beats
+
+            val downbeatSet = downbeats?.toHashSet()
+            val useLogits = logits != null && logits.size == beats.size
+            val n = beats.size
+            val dp = DoubleArray(n)
+            val prev = IntArray(n) { -1 }
+            val farLimit = periodFrames * DP_PHASE_MAX_RATIO
+            var farPtr = 0
+            var bestFarIdx = -1
+            var bestFarVal = Double.NEGATIVE_INFINITY
+
+            for (i in 0 until n) {
+                val frame = beats[i]
+                while (farPtr < i && (frame - beats[farPtr]) > farLimit) {
+                    if (dp[farPtr] > bestFarVal) {
+                        bestFarVal = dp[farPtr]
+                        bestFarIdx = farPtr
+                    }
+                    farPtr++
+                }
+
+                var bestPrev = -1
+                var bestScore = 0.0
+                if (bestFarIdx != -1) {
+                    val cand = bestFarVal - 0.2
+                    if (cand > bestScore) {
+                        bestScore = cand
+                        bestPrev = bestFarIdx
+                    }
+                }
+
+                for (j in farPtr until i) {
+                    val dt = frame - beats[j]
+                    if (dt < minGap) break
+                    val r = dt / periodFrames
+                    val transition = if (r <= DP_SMOOTH_MAX_RATIO) {
+                        val err = r - 1.0
+                        -0.5 * err * err
+                    } else {
+                        val phaseErr = r - r.roundToLong()
+                        -0.2 - 1.2 * phaseErr * phaseErr
+                    }
+                    val cand = dp[j] + transition
+                    if (cand > bestScore) {
+                        bestScore = cand
+                        bestPrev = j
+                    }
+                }
+
+                var nodeScore = 1.0
+                if (downbeatSet != null && frame in downbeatSet) nodeScore += 3.0
+                if (useLogits) {
+                    val v = logits[i].toDouble()
+                    if (v > 0.0 && v.isFinite()) nodeScore += 0.3 * (v / (1.0 + v))
+                }
+                dp[i] = bestScore + nodeScore
+                prev[i] = bestPrev
+            }
+
+            var endIdx = 0
+            for (i in 1 until n) {
+                if (dp[i] > dp[endIdx]) endIdx = i
+            }
+            val reversed = ArrayList<Long>(n)
+            var cur = endIdx
+            while (cur != -1) {
+                reversed.add(beats[cur])
+                cur = prev[cur]
+            }
+            return LongArray(reversed.size) { reversed[reversed.lastIndex - it] }
         }
 
         private fun decodePositions(bytes: ByteArray): LongArray? {

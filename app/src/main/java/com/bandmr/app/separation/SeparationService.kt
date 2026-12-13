@@ -42,6 +42,7 @@ class SeparationService : Service() {
     // stopSelf(startId)는 "가장 최근 시작 요청"과 일치할 때만 서비스를 멈춘다
     @Volatile
     private var lastStartId = 0
+    @Volatile
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?) = null
@@ -57,15 +58,19 @@ class SeparationService : Service() {
             }
             else -> {
                 val songId = intent?.getLongExtra(EXTRA_SONG_ID, -1L) ?: -1L
-                // startForegroundService로 들어오므로 아무 일도 하지 않을 때도 반드시 stopSelf
+                val measureOnly = intent?.action == ACTION_MEASURE_TEMPO
+                // startForegroundService로 들어오므로 바로 종료할 때도 먼저 startForeground를 호출한다.
                 if (songId <= 0) {
-                    stopSelf(startId)
+                    if (job?.isActive != true) {
+                        createChannel()
+                        startInForeground(if (measureOnly) TEMPO_TITLE else SEPARATION_TITLE, "준비 중…")
+                        stopSelf(startId)
+                    }
                     return START_NOT_STICKY
                 }
                 // 이미 돌고 있으면 무시한다(그 작업이 끝날 때 서비스를 멈춘다)
                 if (job?.isActive == true) return START_NOT_STICKY
 
-                val measureOnly = intent?.action == ACTION_MEASURE_TEMPO
                 createChannel()
                 startInForeground(if (measureOnly) TEMPO_TITLE else SEPARATION_TITLE, "준비 중…")
                 // 취소된 이전 작업이 아직 ONNX 추론 중일 수 있다. 세션이 수 GB를 쓰므로
@@ -89,6 +94,7 @@ class SeparationService : Service() {
     override fun onDestroy() {
         job?.cancel()
         scope.cancel()
+        releaseWakeLock()
         super.onDestroy()
     }
 
@@ -111,7 +117,7 @@ class SeparationService : Service() {
             val modelFile = Locator.modelManager.requireModel(tier)
 
             setState(SepState.Running(songId, "입력 준비 중…", 0f))
-            // MixCache.prepare와 ONNX 추론은 둘 다 블로킹이라 IO 디스패처에서 돌린다
+            // MixCache.prepare와 모델 추론은 둘 다 블로킹이라 IO 디스패처에서 돌린다
             withContext(Dispatchers.IO) {
                 val decodeContext = currentCoroutineContext()
                 val wav = MixCache.prepare(
@@ -121,17 +127,30 @@ class SeparationService : Service() {
                 decodeContext.ensureActive()
 
                 partDir.deleteRecursively()
-                val stems = DemucsSeparator().separate(
-                    modelFile, ModelConfig(stemOrder = tier.stemOrder), wav, partDir,
-                    segmentSamples = tier.segmentSamples,
-                    preferGpu = preferGpu,
-                    gpuAttemptMarker = gpuMarker,
-                    onProgress = { p, stage ->
-                        // 추론 후 취소 확인과 이 콜백 사이에 취소돼도 상태를 되살리지 않는다.
-                        if (self?.isActive == true) setState(SepState.Running(songId, stage, p))
-                    },
-                    isCancelled = { self?.isActive != true },
-                )
+                val onProgress: (Float, String) -> Unit = { p, stage ->
+                    // 추론 후 취소 확인과 이 콜백 사이에 취소돼도 상태를 되살리지 않는다.
+                    if (self?.isActive == true) setState(SepState.Running(songId, stage, p))
+                }
+                val isCancelled: () -> Boolean = { self?.isActive != true }
+                val config = ModelConfig(stemOrder = tier.stemOrder)
+                val stems = when (tier.runtime) {
+                    ModelRuntime.ONNX -> DemucsSeparator().separate(
+                        modelFile, config, wav, partDir,
+                        segmentSamples = tier.segmentSamples,
+                        preferGpu = preferGpu,
+                        gpuAttemptMarker = gpuMarker,
+                        onProgress = onProgress,
+                        isCancelled = isCancelled,
+                    )
+                    ModelRuntime.GGML_BS_ROFORMER, ModelRuntime.GGML_DEMUCS -> GgufSeparator.create(tier).separate(
+                        modelFile, config, wav, partDir,
+                        segmentSamples = tier.segmentSamples,
+                        preferGpu = preferGpu,
+                        gpuAttemptMarker = gpuMarker,
+                        onProgress = onProgress,
+                        isCancelled = isCancelled,
+                    )
+                }
                 check(stems.isNotEmpty()) { "분리 결과가 없습니다" }
                 // 취소를 확인한 뒤 파일·DB를 함께 확정한다. DB 갱신을 IO 밖에 두면 복귀 시
                 // 취소가 전달되어 파일만 새 결과로 바뀔 수 있다.
@@ -146,12 +165,16 @@ class SeparationService : Service() {
             }
             // 완료 여부는 Song.isSeparated가 갖는다 — 버스는 진행/오류 표시 전용이라 Idle로 되돌린다
             setState(SepState.Idle)
-        } catch (e: CancellationException) {
-            partDir.deleteRecursively()
-            setState(SepState.Idle)
-            throw e
         } catch (t: Throwable) {
             partDir.deleteRecursively()
+            // 취소와 파일 오류가 겹쳐도 취소한 작업의 오류를 표시하지 않는다.
+            if (t is CancellationException || self?.isCancelled == true) {
+                setState(SepState.Idle)
+                self?.ensureActive()
+                throw t
+            }
+            // prepare는 기존 파일을 재사용한다. 입력이 손상된 경우에만 다음 시도에서 다시 디코딩한다.
+            if (t is InvalidInputWavException) MixCache.delete(this, songId)
             setState(SepState.Error(songId, t.message ?: "분리 중 오류가 발생했습니다"))
         } finally {
             releaseWakeLock()

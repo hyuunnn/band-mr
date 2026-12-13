@@ -1,0 +1,132 @@
+cmake_minimum_required(VERSION 3.24)
+project(bandmr_bsroformer LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+include(FetchContent)
+
+# Static ggml linked into a single libbsroformer_jni.so
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(GGML_CUDA OFF CACHE BOOL "" FORCE)
+set(GGML_VULKAN ON CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GGML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+
+# Locate glslc: prefer modern host glslc (supports KHR_cooperative_matrix & integer_dot_product),
+# falling back to NDK bundled shader-tools.
+if(NOT Vulkan_GLSLC_EXECUTABLE)
+    find_program(HOST_GLSLC_EXECUTABLE
+        NAMES glslc
+        PATHS /opt/homebrew/bin /usr/local/bin /usr/bin
+        NO_CMAKE_FIND_ROOT_PATH
+    )
+    if(HOST_GLSLC_EXECUTABLE)
+        set(Vulkan_GLSLC_EXECUTABLE "${HOST_GLSLC_EXECUTABLE}" CACHE FILEPATH "" FORCE)
+    elseif(ANDROID_NDK)
+        file(GLOB NDK_GLSLC_CANDIDATES "${ANDROID_NDK}/shader-tools/*/glslc*")
+        list(LENGTH NDK_GLSLC_CANDIDATES NDK_GLSLC_COUNT)
+        if(NDK_GLSLC_COUNT GREATER 0)
+            list(GET NDK_GLSLC_CANDIDATES 0 NDK_GLSLC_PATH)
+            set(Vulkan_GLSLC_EXECUTABLE "${NDK_GLSLC_PATH}" CACHE FILEPATH "" FORCE)
+        endif()
+    endif()
+endif()
+
+# Locate Vulkan C++ headers (vulkan.hpp)
+if(NOT Vulkan_INCLUDE_DIR)
+    if(EXISTS "/opt/homebrew/include/vulkan/vulkan.hpp")
+        set(Vulkan_INCLUDE_DIR "/opt/homebrew/include" CACHE PATH "" FORCE)
+    elseif(EXISTS "/usr/local/include/vulkan/vulkan.hpp")
+        set(Vulkan_INCLUDE_DIR "/usr/local/include" CACHE PATH "" FORCE)
+    else()
+        FetchContent_Declare(
+            vulkan_headers
+            GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+            GIT_TAG v1.4.304
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_Populate(vulkan_headers)
+        set(Vulkan_INCLUDE_DIR "${vulkan_headers_SOURCE_DIR}/include" CACHE PATH "" FORCE)
+    endif()
+endif()
+
+# CMake clears FetchContent's package redirects on every configure, even if
+# find_package cached the redirect directory on the previous run.
+if(NOT SPIRV-Headers_DIR OR SPIRV-Headers_DIR STREQUAL CMAKE_FIND_PACKAGE_REDIRECTS_DIR)
+    if(EXISTS "/opt/homebrew/share/cmake/SPIRV-Headers/SPIRV-HeadersConfig.cmake")
+        set(SPIRV-Headers_DIR "/opt/homebrew/share/cmake/SPIRV-Headers" CACHE PATH "" FORCE)
+        set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH)
+    elseif(EXISTS "/usr/local/share/cmake/SPIRV-Headers/SPIRV-HeadersConfig.cmake")
+        set(SPIRV-Headers_DIR "/usr/local/share/cmake/SPIRV-Headers" CACHE PATH "" FORCE)
+        set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH)
+    else()
+        FetchContent_Declare(
+            SPIRV-Headers
+            GIT_REPOSITORY https://github.com/KhronosGroup/SPIRV-Headers.git
+            GIT_TAG vulkan-sdk-1.4.304.0
+            GIT_SHALLOW TRUE
+            OVERRIDE_FIND_PACKAGE
+        )
+        set(SPIRV_HEADERS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
+        set(SPIRV_HEADERS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+        FetchContent_MakeAvailable(SPIRV-Headers)
+    endif()
+endif()
+
+# Provide a host toolchain for ggml-vulkan's ExternalProject(vulkan-shaders-gen) so it uses the
+# host compiler and inherits AGP's Ninja (CMAKE_MAKE_PROGRAM) even when ninja is not on system PATH.
+if(CMAKE_CROSSCOMPILING AND NOT GGML_VULKAN_SHADERS_GEN_TOOLCHAIN)
+    find_program(BANDMR_HOST_C_COMPILER NAMES clang gcc cc PATHS /usr/bin /usr/local/bin NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    find_program(BANDMR_HOST_CXX_COMPILER NAMES clang++ g++ c++ PATHS /usr/bin /usr/local/bin NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    if(NOT BANDMR_HOST_C_COMPILER)
+        find_program(BANDMR_HOST_C_COMPILER NAMES gcc clang cc NO_CMAKE_FIND_ROOT_PATH)
+    endif()
+    if(NOT BANDMR_HOST_CXX_COMPILER)
+        find_program(BANDMR_HOST_CXX_COMPILER NAMES g++ clang++ c++ NO_CMAKE_FIND_ROOT_PATH)
+    endif()
+    file(WRITE "${CMAKE_BINARY_DIR}/bandmr-host-toolchain.cmake"
+        "set(CMAKE_C_COMPILER \"${BANDMR_HOST_C_COMPILER}\" CACHE FILEPATH \"\" FORCE)\n"
+        "set(CMAKE_CXX_COMPILER \"${BANDMR_HOST_CXX_COMPILER}\" CACHE FILEPATH \"\" FORCE)\n"
+        "set(CMAKE_MAKE_PROGRAM \"${CMAKE_MAKE_PROGRAM}\" CACHE FILEPATH \"\" FORCE)\n"
+    )
+    set(GGML_VULKAN_SHADERS_GEN_TOOLCHAIN "${CMAKE_BINARY_DIR}/bandmr-host-toolchain.cmake" CACHE FILEPATH "" FORCE)
+endif()
+
+# Fetch pinned ggml commit (verified with BSRoformer.cpp + Android Vulkan)
+if(DEFINED GGML_DIR AND EXISTS "${GGML_DIR}/CMakeLists.txt")
+    add_subdirectory("${GGML_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/ggml" EXCLUDE_FROM_ALL)
+else()
+    FetchContent_Declare(
+        ggml
+        GIT_REPOSITORY https://github.com/ggml-org/ggml.git
+        GIT_TAG 4b326040f9303c302abf1ab9703261be2286b167
+        GIT_SHALLOW FALSE
+    )
+    FetchContent_MakeAvailable(ggml)
+endif()
+
+# Vendored BSRoformer.cpp core library
+add_library(bs_roformer STATIC
+    bs_roformer/src/model.cpp
+    bs_roformer/src/inference.cpp
+)
+target_include_directories(bs_roformer
+    PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/bs_roformer/include
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/bs_roformer/src
+)
+target_link_libraries(bs_roformer PUBLIC ggml)
+
+# Share the ggml backend and Vulkan shaders between the two GGUF engines.
+add_library(bsroformer_jni SHARED
+    bsroformer_jni.cpp
+    htdemucs_jni.cpp
+    htdemucs/htdemucs.cpp
+)
+target_link_libraries(bsroformer_jni PRIVATE
+    bs_roformer
+    ggml
+    log
+)
