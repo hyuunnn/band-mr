@@ -2,7 +2,6 @@ package com.bandmr.app.separation
 
 import android.util.Log
 import com.bandmr.app.data.Stem
-import com.bandmr.app.separation.DemucsSeparator.ExecutionBackend
 import java.io.Closeable
 import java.io.File
 
@@ -30,7 +29,7 @@ internal class GgufSeparator(
         gpuAttemptMarker: File? = null,
         onProgress: (Float, String) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
-    ): Map<Stem, File> = DemucsSeparator.runWithGpuFallback(
+    ): Map<Stem, File> = runWithGpuFallback(
         preferGpu = preferGpu,
         // Vulkan 열기 자체를 마커 안에서 시도한다. 사전 조회도 드라이버를 초기화한다.
         gpuAvailable = true,

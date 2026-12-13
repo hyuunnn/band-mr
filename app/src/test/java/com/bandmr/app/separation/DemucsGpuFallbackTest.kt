@@ -1,6 +1,5 @@
 package com.bandmr.app.separation
 
-import com.bandmr.app.separation.DemucsSeparator.ExecutionBackend
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -29,7 +28,7 @@ class DemucsGpuFallbackTest {
     @Test
     fun `GPU 가속이 꺼져 있으면 바로 CPU로 실행한다`() {
         val tried = mutableListOf<ExecutionBackend>()
-        val result = DemucsSeparator.runWithGpuFallback(
+        val result = runWithGpuFallback(
             preferGpu = false,
             gpuAvailable = true,
             isCancelled = { false },
@@ -46,7 +45,7 @@ class DemucsGpuFallbackTest {
     @Test
     fun `기기가 WebGPU를 지원하지 않으면 바로 CPU로 실행한다`() {
         val tried = mutableListOf<ExecutionBackend>()
-        val result = DemucsSeparator.runWithGpuFallback(
+        val result = runWithGpuFallback(
             preferGpu = true,
             gpuAvailable = false,
             isCancelled = { false },
@@ -63,7 +62,7 @@ class DemucsGpuFallbackTest {
     @Test
     fun `GPU가 성공하면 CPU를 호출하지 않는다`() {
         val tried = mutableListOf<ExecutionBackend>()
-        val result = DemucsSeparator.runWithGpuFallback(
+        val result = runWithGpuFallback(
             preferGpu = true,
             gpuAvailable = true,
             isCancelled = { false },
@@ -80,7 +79,7 @@ class DemucsGpuFallbackTest {
     @Test
     fun `GPU 실행 중 오류가 나면 정리 후 CPU로 폴백한다`() {
         val events = mutableListOf<String>()
-        val result = DemucsSeparator.runWithGpuFallback(
+        val result = runWithGpuFallback(
             preferGpu = true,
             gpuAvailable = true,
             isCancelled = { false },
@@ -99,7 +98,7 @@ class DemucsGpuFallbackTest {
     fun `GPU 실행 중 사용자 취소는 CPU로 폴백하지 않고 즉시 전파한다`() {
         val tried = mutableListOf<ExecutionBackend>()
         try {
-            DemucsSeparator.runWithGpuFallback(
+            runWithGpuFallback(
                 preferGpu = true,
                 gpuAvailable = true,
                 isCancelled = { true },
@@ -121,7 +120,7 @@ class DemucsGpuFallbackTest {
         val tried = mutableListOf<ExecutionBackend>()
         var cancelled = false
         try {
-            DemucsSeparator.runWithGpuFallback(
+            runWithGpuFallback(
                 preferGpu = true,
                 gpuAvailable = true,
                 isCancelled = { cancelled },
@@ -143,7 +142,7 @@ class DemucsGpuFallbackTest {
     fun `GPU 실패 후 정리 중 취소하면 CPU 엔진을 열지 않는다`() {
         var cancelled = false
         assertThrows(CancellationException::class.java) {
-            DemucsSeparator.runWithGpuFallback(
+            runWithGpuFallback(
                 preferGpu = true,
                 gpuAvailable = true,
                 isCancelled = { cancelled },
@@ -159,7 +158,7 @@ class DemucsGpuFallbackTest {
     @Test
     fun `치명적 Error는 폴백하지 않고 그대로 전파한다`() {
         try {
-            DemucsSeparator.runWithGpuFallback(
+            runWithGpuFallback(
                 preferGpu = true,
                 gpuAvailable = true,
                 isCancelled = { false },
@@ -183,7 +182,7 @@ class DemucsGpuFallbackTest {
     @Test
     fun `GPU 시도 표시를 만들 수 없으면 GPU를 열지 않고 CPU로 전환한다`() {
         val tried = mutableListOf<ExecutionBackend>()
-        DemucsSeparator.runWithGpuFallback(
+        runWithGpuFallback(
             preferGpu = true,
             gpuAvailable = true,
             isCancelled = { false },
@@ -198,7 +197,7 @@ class DemucsGpuFallbackTest {
     fun `GPU 시도 표시는 GPU 실행 동안만 있고 성공하면 지운다`() {
         val marker = File(tmp.root, "gpu")
         var seenDuringGpu = false
-        DemucsSeparator.runWithGpuFallback(
+        runWithGpuFallback(
             preferGpu = true,
             gpuAvailable = true,
             isCancelled = { false },
@@ -214,7 +213,7 @@ class DemucsGpuFallbackTest {
     fun `GPU가 실패해 폴백하거나 취소돼도 표시를 지우고 CPU 실행에는 표시가 없다`() {
         val marker = File(tmp.root, "gpu")
         val seen = mutableListOf<String>()
-        DemucsSeparator.runWithGpuFallback(
+        runWithGpuFallback(
             preferGpu = true,
             gpuAvailable = true,
             isCancelled = { false },
@@ -228,7 +227,7 @@ class DemucsGpuFallbackTest {
         assertEquals(listOf("GPU:true", "fallback:false", "CPU:false"), seen)
 
         try {
-            DemucsSeparator.runWithGpuFallback(
+            runWithGpuFallback(
                 preferGpu = true,
                 gpuAvailable = true,
                 isCancelled = { true },
@@ -247,7 +246,7 @@ class DemucsGpuFallbackTest {
     fun `GPU를 시도하지 않으면 표시를 만들지 않는다`() {
         val marker = File(tmp.root, "gpu")
         var seenDuringCpu = true
-        DemucsSeparator.runWithGpuFallback(
+        runWithGpuFallback(
             preferGpu = false,
             gpuAvailable = true,
             isCancelled = { false },
@@ -262,21 +261,21 @@ class DemucsGpuFallbackTest {
     fun `지난 GPU 분리의 표시가 남아 있으면 GPU 설정을 끄고 표시를 지운다`() = runTest {
         val marker = tmp.newFile("gpu")
         var disabled = 0
-        assertTrue(DemucsSeparator.gpuCrashedLastTime(marker) { disabled++ })
+        assertTrue(gpuCrashedLastTime(marker) { disabled++ })
         assertEquals(1, disabled)
         assertFalse(marker.exists())
 
-        assertFalse(DemucsSeparator.gpuCrashedLastTime(marker) { disabled++ })
+        assertFalse(gpuCrashedLastTime(marker) { disabled++ })
         assertEquals(1, disabled)
     }
 
     @Test
     fun `GPU 설정 저장이 실패해도 이번 분리는 CPU로 가고 표시를 남겨 다음에 다시 끈다`() = runTest {
         val marker = tmp.newFile("gpu")
-        assertTrue(DemucsSeparator.gpuCrashedLastTime(marker) { throw java.io.IOException("disk full") })
+        assertTrue(gpuCrashedLastTime(marker) { throw java.io.IOException("disk full") })
         assertTrue(marker.exists())
 
-        assertTrue(DemucsSeparator.gpuCrashedLastTime(marker) {})
+        assertTrue(gpuCrashedLastTime(marker) {})
         assertFalse(marker.exists())
     }
 }

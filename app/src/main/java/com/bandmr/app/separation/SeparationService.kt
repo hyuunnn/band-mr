@@ -116,7 +116,7 @@ class SeparationService : Service() {
             val song = dao.get(songId) ?: error("곡을 찾을 수 없습니다")
             val tier = Tier.fromId(Locator.settings.modelTier.first())
             val gpuMarker = File(filesDir, GPU_ATTEMPT_MARKER)
-            val gpuCrashed = DemucsSeparator.gpuCrashedLastTime(gpuMarker) {
+            val gpuCrashed = gpuCrashedLastTime(gpuMarker) {
                 Locator.settings.setGpuAcceleration(false)
             }
             val preferGpu = !gpuCrashed && Locator.settings.gpuAcceleration.first()

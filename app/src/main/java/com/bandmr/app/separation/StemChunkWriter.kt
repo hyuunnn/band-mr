@@ -6,7 +6,6 @@ import com.bandmr.app.audio.WavReader
 import com.bandmr.app.audio.WavWriter
 import com.bandmr.app.audio.readInputWav
 import com.bandmr.app.data.Stem
-import com.bandmr.app.separation.DemucsSeparator.ExecutionBackend
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.CancellationException
