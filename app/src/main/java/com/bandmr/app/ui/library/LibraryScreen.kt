@@ -527,7 +527,6 @@ private fun RenameSongDialog(song: Song, onDismiss: () -> Unit, onRename: (Strin
     var entry by remember { mutableStateOf(TextFieldValue(song.title, TextRange(0, song.title.length))) }
     val title = songTitleOrNull(entry.text)
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
 
     fun submit() {
         when (title) {
@@ -541,6 +540,8 @@ private fun RenameSongDialog(song: Song, onDismiss: () -> Unit, onRename: (Strin
         onDismissRequest = onDismiss,
         title = { Text("이름 변경") },
         text = {
+            // 다이얼로그 내용은 따로 구성된다. 입력란이 붙은 뒤에 요청하도록 같은 자리에 둔다.
+            LaunchedEffect(Unit) { focus.requestFocus() }
             OutlinedTextField(
                 value = entry,
                 onValueChange = { entry = it },

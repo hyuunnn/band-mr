@@ -191,6 +191,9 @@ class BeatGridTest {
             // 박 위에서 시작하면 넘어가는 순간 박이 바뀌므로 방향도 바뀌어야 한다.
             val onBeat = grid.countIn(songBeat * period, beats)
             assertEquals(label, !grid.phase(onBeat.endFrame).oddBeat, onBeat.phase(onBeat.endFrame - 1).oddBeat)
+            // 박 바로 뒤에서 시작하면 그 박에 들어온 것으로 세므로, 넘어가는 앞뒤가 같은 박이다.
+            val snapped = grid.countIn(songBeat * period + 300, beats)
+            assertEquals(label, grid.phase(snapped.endFrame).oddBeat, snapped.phase(snapped.endFrame - 1).oddBeat)
             // 카운트인 안에서도 박마다 방향을 바꾼다.
             assertEquals(label, !onBeat.phase(onBeat.firstFrame).oddBeat, onBeat.phase(onBeat.firstFrame + period).oddBeat)
         }
