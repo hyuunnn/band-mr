@@ -100,6 +100,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 분석 때의 박 정리는 한 번만 돌아, 2배속 구간 안의 중복 피크가 저장분에 남을 수 있다. `fromPositions`의 재정리가 이를 걸러 내므로 저장분이 이미 정리됐다는 이유로 제거하지 않는다. 로짓 가중과 이 경로는 `BeatGridTest`가 고정한다.
 - 시각화는 마디 박 수를 `BeatGrid.barBeats`로 받아 그린다. 4박을 가정하지 않으며, 멈춰 있을 때도 같은 칸 수를 그린다. 진자 방향은 마디 위치가 아니라 `oddBeat`로 정한다(홀수 박 마디에서 튀지 않게).
 - 메트로놈 설정은 `PlayerController.lastMetronome`에 두고 새 엔진마다 `configureMetronome`으로 적용한다. `release()`에서 지우지 않는다. Room 응답 전 로딩 상태(`RhythmLoadState.Loading`)에서는 기본값을 엔진에 덮어쓰지 않는다.
+- 메트로놈 페이지의 카운트인 숫자는 BPM 표시 자리(`TempoLabel`)에 보여 준다. 시각화 위에 겹치거나 시각화 너비를 줄여 자리를 만들지 않는다. BPM 글자는 숨기기만 하고 자리를 지켜 높이가 바뀌지 않게 한다.
 - 플레이어 하단의 구간 반복·메트로놈·카운트인은 `HorizontalPager`로 전환한다. 메트로놈·카운트인 상태 관찰과 `setMetronome` 반영, 다이얼로그·권한 요청은 페이저 바깥(`TransportToolDeck` 안 `rememberRhythmControlState`)에 두어 다른 페이지에서도 설정 반영이 끊기지 않고 200ms 위치 갱신과 분리되게 한다.
 - BPM 측정은 `SeparationService.measureTempo`에서 분리와 같은 Job 슬롯으로 직렬화한다(`SepTask.TEMPO`). 분리 경로(`run`)에 측정 분기를 넣지 않고, 실패는 `SepState.Error`가 아닌 `RhythmAnalysis.status`로 알린다. 손상·0프레임 입력 WAV는 `InvalidInputWavException`으로 감지해 `MixCache.delete`로 정리하며, 측정이 끝나면 직전 분리의 `SepState.Error`를 되돌려 놓는다.
 - 측정 성공은 수동 BPM을 지운다. 실패·취소는 이전 분석 결과와 수동 BPM을 보존한다.

@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -40,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -301,6 +303,8 @@ internal fun MetronomeToolPage(
     playing: Boolean,
     state: RhythmControlState,
 ) {
+    val visual = remember(songId) { mutableStateOf<MetronomeVisual?>(null) }
+    val countIn = remember(songId) { derivedStateOf { visual.value?.count } }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val bpmInt = state.grid.bpm.roundToInt()
         Row(
@@ -316,28 +320,7 @@ internal fun MetronomeToolPage(
                 AdjustButton("−", "BPM 1 낮추기", enabled = bpmInt > BeatGrid.bpmRange.start.toInt()) {
                     state.onStepBpm(-1)
                 }
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .clip(MaterialTheme.shapes.small)
-                        .clickable(onClickLabel = "BPM 직접 입력", role = Role.Button, onClick = state.onEditTempo)
-                        .padding(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        "$bpmInt BPM",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "눌러서 설정",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
+                TempoLabel(bpmInt, countIn = { countIn.value }, onClick = state.onEditTempo, modifier = Modifier.weight(1f))
                 AdjustButton("+", "BPM 1 높이기", enabled = bpmInt < BeatGrid.bpmRange.endInclusive.toInt()) {
                     state.onStepBpm(1)
                 }
@@ -352,6 +335,7 @@ internal fun MetronomeToolPage(
         RhythmVisual(
             songId = songId,
             player = player,
+            visual = visual,
             style = state.metronomeStyle,
             barBeats = state.grid.barBeats,
             animate = playing && (state.enabled || state.count > 0),
@@ -661,28 +645,70 @@ private fun previewVisualFor(style: MetronomeStyle): MetronomeVisual = when (sty
     MetronomeStyle.CIRCULAR_DIAL -> MetronomeVisual(beatInBar = 1, beatProgress = 0.15f, count = null)
 }
 
+/**
+ * BPM 표시. 카운트인 동안에는 같은 자리에 세는 숫자를 크게 보여 준다(시각화를 가리거나 줄이지 않는다).
+ * [countIn]은 여기서 읽어, 숫자가 바뀔 때 이 표시만 다시 그린다.
+ */
+@Composable
+private fun TempoLabel(bpm: Int, countIn: () -> Int?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val count = countIn()
+    Box(
+        modifier
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClickLabel = "BPM 직접 입력", role = Role.Button, onClick = onClick)
+            .padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        // 숫자를 보여 줄 때도 자리를 지켜 높이가 바뀌지 않게 한다.
+        Column(
+            Modifier.alpha(if (count == null) 1f else 0f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                "$bpm BPM",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "눌러서 설정",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+        count?.let {
+            Text(
+                it.toString(),
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 @Composable
 private fun RhythmVisual(
     songId: Long,
     player: PlayerController,
+    visual: MutableState<MetronomeVisual?>,
     style: MetronomeStyle,
     barBeats: Int,
     animate: Boolean,
     onClick: () -> Unit,
 ) {
-    var visual by remember(songId) { mutableStateOf<MetronomeVisual?>(null) }
-    val count by remember(songId) { derivedStateOf { visual?.count } }
     val includeScrollBeats = style == MetronomeStyle.RHYTHM_SCROLL
     LaunchedEffect(songId, animate, includeScrollBeats) {
         if (!animate) {
-            visual = null
+            visual.value = null
             return@LaunchedEffect
         }
         while (isActive) {
-            withFrameNanos { visual = player.metronomeVisual(songId, includeScrollBeats) }
+            withFrameNanos { visual.value = player.metronomeVisual(songId, includeScrollBeats) }
         }
     }
-    val accent = MaterialTheme.colorScheme.primary
     Box(
         Modifier
             .fillMaxWidth()
@@ -694,9 +720,6 @@ private fun RhythmVisual(
             },
         contentAlignment = Alignment.Center,
     ) {
-        MetronomeVisualCanvas(style = style, visual = { visual }, modifier = Modifier.matchParentSize(), barBeats = barBeats)
-        count?.let {
-            Text(it.toString(), Modifier.align(Alignment.BottomEnd), style = MaterialTheme.typography.headlineMedium, color = accent)
-        }
+        MetronomeVisualCanvas(style = style, visual = { visual.value }, modifier = Modifier.matchParentSize(), barBeats = barBeats)
     }
 }
