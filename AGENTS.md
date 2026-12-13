@@ -93,7 +93,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 화면 표시와 들리는 위치(`audibleFrame`)는 `QueuedBeatClock`이 `playbackHead`를 곡 프레임으로 되돌려 구한다. 큐를 버리거나 트랙을 멈추는 곳에서 함께 비운다. `framePos`는 큐에 쓴 위치라 재생 중에는 그만큼 앞서므로, 귀로 맞춘 기준 박은 `audibleFrame`으로 기록한다.
 - 분석된 박 바깥(첫 박 앞·마지막 박 뒤)의 위상과 카운트인은 같은 분석 박에서 대표 BPM 간격으로 이어 센다.
 - 마디 첫 박은 모델의 `downbeat_logits`로 정한다. 다운비트는 가장 가까운 박으로 옮겨 저장하고, 마디 길이는 가장 흔한 다운비트 간격으로 두며, 다운비트마다 마디 위치를 다시 맞춘다. 다운비트가 없는 분석(v6 이전 저장분)과 수동 BPM은 첫 박부터 4박씩 센다.
-- 자동 분석의 대표 BPM은 구간 길이 가중 중앙값으로 구하고, 30초 청크 2배속 옥타브 플립·중복 피크(대표 간격의 0.65배 미만)는 `BeatAnalyzer`와 `BeatGrid.fromPositions`에서 위상·다운비트 기반 DP로 정리한다. 카운트인 간격은 주변 정상 간격 평균을 쓰며 2배속·누락 간격은 제외한다.
+- 자동 분석의 대표 BPM은 구간 길이 가중 중앙값으로 구하고, 30초 청크 2배속 옥타브 플립·중복 피크(대표 간격의 0.65배 미만)는 `BeatAnalyzer`와 `BeatGrid.fromPositions`에서 위상·다운비트 기반 DP로 정리한다. 정리 대상은 이웃 간격과 합쳐 한 박(±15%)이 되거나 홀로 떨어진 짧은 간격뿐이며, 셋잇단·실제로 빨라진 구간처럼 짧은 간격이 이어지는 곳은 솎지 않는다. 카운트인 간격은 주변 정상 간격 평균을 쓰며 2배속·누락 간격은 제외한다.
 - 시각화는 마디 박 수를 `BeatGrid.barBeats`로 받아 그린다. 4박을 가정하지 않으며, 멈춰 있을 때도 같은 칸 수를 그린다. 진자 방향은 마디 위치가 아니라 `oddBeat`로 정한다(홀수 박 마디에서 튀지 않게).
 - 메트로놈 설정은 `PlayerController.lastMetronome`에 두고 새 엔진마다 `configureMetronome`으로 적용한다. `release()`에서 지우지 않는다. Room 응답 전 로딩 상태(`RhythmLoadState.Loading`)에서는 기본값을 엔진에 덮어쓰지 않는다.
 - 플레이어 하단의 구간 반복·메트로놈·카운트인은 `HorizontalPager`로 전환한다. 메트로놈·카운트인 상태 관찰과 `setMetronome` 반영, 다이얼로그·권한 요청은 페이저 바깥(`TransportToolDeck` 안 `rememberRhythmControlState`)에 두어 다른 페이지에서도 설정 반영이 끊기지 않고 200ms 위치 갱신과 분리되게 한다.
@@ -124,6 +124,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - GGUF는 GPU 시도 마커를 기록한 뒤 Vulkan을 초기화한다. CPU 모드에서는 ggml CPU 백엔드를 직접 연다.
 - 추론은 `Tier.segmentSamples` 고정 shape, 마지막 청크는 0 패딩. 동적 축은 사용하지 않는다.
 - ONNX와 GGUF의 PCM 변환·오버랩·WAV 기록은 `separateStemChunks`를 사용한다. 읽은 프레임이 없거나 추론 출력의 샘플 수가 다르거나 비유한 값이 있으면 결과를 확정하지 않는다.
+- 분리 WakeLock은 구간 진행 콜백마다 다시 잡아 만료를 미룬다. BS-Roformer CPU 분리는 긴 곡에서 한 시간을 넘긴다.
 - 취소는 `currentCoroutineContext()[Job]`으로 판정한다. 새 분리는 이전 Job을 join한 뒤 시작한다.
 - 입력 디코딩은 출력 유무와 무관하게 반복마다 취소를 확인하고, 캐시 승격 전에도 다시 확인한다. `MixCache.prepare`의 취소 확인은 `checkCancelled`로 전달한다.
 - 마지막 추론 후·결과 반환 전에도 취소를 확인한다. 승격·DB 갱신은 `commitSeparation`의 짧은 `NonCancellable` 구간에서 확정한다. 추론 전체를 감싸지 않는다.

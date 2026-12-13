@@ -125,7 +125,10 @@ internal class BeatGrid private constructor(
         private val barBeatRange = 2..12
         private val countInSnapFrames = PitchShifter.LATENCY_FRAMES + clickSamples.size
         private const val SUB_BEAT_MIN_RATIO = 0.65
-        private const val LOCAL_PERIOD_MIN_RATIO = 0.65
+        // 이웃한 두 간격의 합이 대표 간격의 ±15% 안이면 한 박이 둘로 쪼개진 것으로 본다.
+        private const val SPLIT_PAIR_TOLERANCE = 0.15
+        // 정리 뒤에 남는 이보다 긴 짧은 간격은 실제로 빠른 구간이므로 카운트인이 따라간다.
+        private const val LOCAL_PERIOD_MIN_RATIO = (1 + SPLIT_PAIR_TOLERANCE) / 2
         private const val LOCAL_PERIOD_MAX_RATIO = 1.45
         private const val DP_SMOOTH_MAX_RATIO = 1.35
         private const val DP_PHASE_MAX_RATIO = 3.5
@@ -213,8 +216,12 @@ internal class BeatGrid private constructor(
 
         /**
          * 대표 간격의 0.65배 미만인 반박 쪼개짐·중복 피크 충돌만 O(N) DP로 해소한다.
-         * 모든 연속 간격이 0.65배 이상이면 원본 배열을 그대로 돌려주며,
+         * 정리할 간격이 없으면 원본 배열을 그대로 돌려주며,
          * 정박 위상·다운비트·로짓 강도를 우선해 누락 박 뒤에서도 엇박 고정을 막는다.
+         *
+         * 짧은 간격 가운데 이웃 간격과 합쳐 한 박이 되거나(2배속 쪼개짐) 홀로 떨어진 것(중복 피크)만 정리한다.
+         * 셋잇단이나 실제로 빨라진 구간처럼 짧은 간격이 이어지면서 둘을 합쳐도 한 박이 안 되는 곳은 그대로 둔다.
+         * 그 구간의 템포가 대표 간격에서 15% 넘게 벗어난 2배속 쪼개짐은 구분하지 못해 남는다.
          */
         private fun pruneSubBeats(
             beats: LongArray,
@@ -223,19 +230,18 @@ internal class BeatGrid private constructor(
             logits: FloatArray?,
         ): LongArray {
             if (beats.size < 2) return beats
+            val n = beats.size
             val minGap = (periodFrames * SUB_BEAT_MIN_RATIO).toLong()
-            var hasCollision = false
-            for (i in 1 until beats.size) {
-                if (beats[i] - beats[i - 1] < minGap) {
-                    hasCollision = true
-                    break
-                }
+            val pairRange = periodFrames * (1 - SPLIT_PAIR_TOLERANCE)..periodFrames * (1 + SPLIT_PAIR_TOLERANCE)
+            fun short(k: Int) = k in 0 until n - 1 && beats[k + 1] - beats[k] < minGap
+            fun pairsToBeat(k: Int) = k >= 0 && k + 2 < n && (beats[k + 2] - beats[k]).toDouble() in pairRange
+            val split = BooleanArray(n - 1) { k ->
+                short(k) && (pairsToBeat(k - 1) || pairsToBeat(k) || !(short(k - 1) || short(k + 1)))
             }
-            if (!hasCollision) return beats
+            if (split.none { it }) return beats
 
             val downbeatSet = downbeats?.toHashSet()
             val useLogits = logits != null && logits.size == beats.size
-            val n = beats.size
             val dp = DoubleArray(n)
             val prev = IntArray(n) { -1 }
             val farLimit = periodFrames * DP_PHASE_MAX_RATIO
@@ -279,6 +285,11 @@ internal class BeatGrid private constructor(
                         bestScore = cand
                         bestPrev = j
                     }
+                }
+                // 쪼개짐이 아닌 짧은 간격은 감점 없이 그대로 잇는다.
+                if (i > 0 && !split[i - 1] && short(i - 1) && dp[i - 1] > bestScore) {
+                    bestScore = dp[i - 1]
+                    bestPrev = i - 1
                 }
 
                 var nodeScore = 1.0

@@ -135,7 +135,11 @@ class SeparationService : Service() {
                 partDir.deleteRecursively()
                 val onProgress: (Float, String) -> Unit = { p, stage ->
                     // 추론 후 취소 확인과 이 콜백 사이에 취소돼도 상태를 되살리지 않는다.
-                    if (self?.isActive == true) setState(SepState.Running(songId, stage, p))
+                    if (self?.isActive == true) {
+                        // 긴 곡의 CPU 분리는 한 시간을 넘긴다. 구간마다 만료 시각을 뒤로 민다.
+                        acquireWakeLock()
+                        setState(SepState.Running(songId, stage, p))
+                    }
                 }
                 val isCancelled: () -> Boolean = { self?.isActive != true }
                 val config = ModelConfig(stemOrder = tier.stemOrder)
@@ -268,12 +272,12 @@ class SeparationService : Service() {
     private fun acquireWakeLock() {
         synchronized(wakeLockLock) {
             if (destroyed) return
-            runCatching { wakeLock?.release() }
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BandMR:separation").apply {
-                setReferenceCounted(false)
-                acquire(WAKELOCK_MS)
-            }
+            val lock = wakeLock ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BandMR:separation")
+                .apply { setReferenceCounted(false) }
+                .also { wakeLock = it }
+            // 참조 카운트를 쓰지 않으므로 다시 잡으면 만료 시각만 뒤로 밀린다.
+            lock.acquire(WAKELOCK_MS)
         }
     }
 

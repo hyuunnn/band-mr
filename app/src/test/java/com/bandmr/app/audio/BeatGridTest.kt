@@ -416,6 +416,40 @@ class BeatGridTest {
     }
 
     @Test
+    fun `2배속 쪼개짐이 아닌 빠른 구간은 솎아내지 않고 그 구간의 카운트인도 실제 간격을 따른다`() {
+        val period = 22_050L // 120 BPM
+        fun run(vararg sections: Pair<Int, Long>): LongArray {
+            val beats = ArrayList<Long>()
+            var frame = 0L
+            for ((count, gap) in sections) repeat(count) {
+                beats += frame
+                frame += gap
+            }
+            beats += frame
+            return beats.toLongArray()
+        }
+
+        // 셋잇단 간격(1/3박)은 두 간격을 합쳐도 한 박이 되지 않는다. 2/3박 간격으로 솎으면 어느 박과도 맞지 않는다.
+        val triplets = run(32 to period, 24 to period / 3, 32 to period)
+        assertArrayEquals(triplets, BeatGrid.cleanDetectedBeats(triplets))
+
+        // 실제로 빨라진 구간(0.6박 간격)도 그대로 둔다.
+        val fast = (period * 0.6).toLong()
+        val faster = run(60 to period, 66 to fast)
+        assertArrayEquals(faster, BeatGrid.cleanDetectedBeats(faster))
+
+        // 같은 곡에 2배속 쪼개짐이 섞여 있으면 그 구간만 정리한다.
+        val mixed = run(16 to period, 16 to period / 2, 16 to period, 20 to fast, 8 to period)
+        val expected = run(16 to period, 8 to period, 16 to period, 20 to fast, 8 to period)
+        assertArrayEquals(expected, BeatGrid.cleanDetectedBeats(mixed))
+
+        val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(faster))!!
+        assertEquals(120.0, grid.bpm, 0.0001)
+        val target = 60 * period + 10 * fast
+        assertEquals(target - 4 * fast, grid.countIn(target, 4).firstFrame)
+    }
+
+    @Test
     fun `카운트인 간격은 주변 정상 간격을 평균하고 2배속이나 누락 간격을 제외한다`() {
         val period = 22_050L // 120 BPM
         // 1..2 사이가 2*period(누락 박)여도 카운트인은 절반 속도(2*period)로 느려지지 않는다.

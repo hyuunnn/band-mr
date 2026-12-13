@@ -150,10 +150,10 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
             pendingManualBpm = null
         }
     }
-    LaunchedEffect(analysisKey, inFlightTempoSaves) {
-        if (inFlightTempoSaves == 0 && saved?.manualBpm == null) {
-            pendingManualBpm = null
-        }
+    // 측정 성공은 수동 BPM을 지운다. 분석 결과가 바뀌었을 때만 확정 전 값을 버린다.
+    // 저장 완료를 키로 두면 Room이 새 값을 내보내기 전에 지워져 BPM이 잠깐 되돌아간다.
+    LaunchedEffect(analysisKey) {
+        if (saved?.manualBpm == null) pendingManualBpm = null
     }
     val manualBpm = pendingManualBpm ?: saved?.manualBpm
     val grid = remember(detected, manualBpm, saved?.anchorFrame) {
