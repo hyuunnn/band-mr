@@ -460,6 +460,64 @@ class BeatGridTest {
     }
 
     @Test
+    fun `2배속으로 쪼개진 구간에서는 로짓이 강한 박 열을 남기고 다운비트가 있으면 다운비트를 따른다`() {
+        val period = 22_050L // 120 BPM
+        // 0..15박 정상, 16..31박은 반박이 끼어 2배속, 32..48박 정상.
+        val raw = ArrayList<Long>()
+        for (b in 0..48) {
+            raw += b * period
+            if (b in 16..31) raw += b * period + period / 2
+        }
+        val beats = raw.toLongArray()
+        val onBeats = LongArray(49) { it * period }
+        fun logits(onBeat: Float, halfBeat: Float) =
+            FloatArray(beats.size) { if (beats[it] % period == 0L) onBeat else halfBeat }
+
+        // 로짓이 없거나 정박 쪽이 강하면 정박만 남는다.
+        assertArrayEquals(onBeats, BeatGrid.cleanDetectedBeats(beats))
+        assertArrayEquals(onBeats, BeatGrid.cleanDetectedBeats(beats, logits = logits(onBeat = 8f, halfBeat = 0.2f)))
+        // 박 수와 길이가 다른 로짓은 쓰지 않는다.
+        assertArrayEquals(onBeats, BeatGrid.cleanDetectedBeats(beats, logits = FloatArray(3) { 8f }))
+
+        // 반박 쪽 로짓이 훨씬 강하면 그 구간은 반박 열을 남긴다. 구간 앞뒤의 위상 감점보다 로짓 합이 크다.
+        val halfStrong = logits(onBeat = 0.2f, halfBeat = 8f)
+        val halfBeatRun = ((0..15).map { it * period } +
+            (16..31).map { it * period + period / 2 } +
+            (33..48).map { it * period }).toLongArray()
+        assertArrayEquals(halfBeatRun, BeatGrid.cleanDetectedBeats(beats, logits = halfStrong))
+
+        // 다운비트가 정박에 있으면 반박 로짓이 강해도 정박을 남긴다.
+        val downbeats = LongArray(13) { it * 4 * period }
+        assertArrayEquals(onBeats, BeatGrid.cleanDetectedBeats(beats, downbeats, halfStrong))
+    }
+
+    @Test
+    fun `2배속 구간 안에 중복 피크가 있어도 저장한 뒤 읽은 박자표는 정박만 쓴다`() {
+        val period = 22_050L // 120 BPM
+        val duplicate = 10 * period + 4 * 882L // 10박의 80ms 뒤
+        val raw = ArrayList<Long>()
+        for (b in 0..20) {
+            raw += b * period
+            if (b == 10) raw += duplicate
+            if (b in 8..14) raw += b * period + period / 2
+        }
+        // 앞뒤 간격이 모두 짧은 중복 피크는 분석 때의 정리에서 남을 수 있다. 저장분을 읽을 때 다시 정리해야 빠진다.
+        val stored = BeatGrid.cleanDetectedBeats(raw.toLongArray())
+        val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(stored))!!
+        assertEquals(120.0, grid.bpm, 0.0001)
+        for (b in 8..14) {
+            val onBeat = grid.phase(b * period)
+            assertEquals(b % 4, onBeat.beatInBar)
+            assertEquals(0f, onBeat.beatProgress, 0.001f)
+            assertEquals(0.5f, grid.phase(b * period + period / 2).beatProgress, 0.001f)
+        }
+        // 중복 피크 자리는 새 박의 시작이 아니라 10박이 진행 중인 위치다.
+        val atDuplicate = grid.phase(duplicate)
+        assertEquals(10 % 4, atDuplicate.beatInBar)
+        assertEquals(0.16f, atDuplicate.beatProgress, 0.001f)
+    }
+
+    @Test
     fun `손상되거나 0프레임인 입력 WAV는 BeatAnalyzer가 InvalidInputWavException으로 알린다`() {
         val dir = Files.createTempDirectory("beat-analyzer-test").toFile()
         try {
