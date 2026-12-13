@@ -4,12 +4,11 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import com.bandmr.app.audio.BeatGrid
+import com.bandmr.app.audio.InvalidInputWavException
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import com.bandmr.app.audio.WavReader
-import com.bandmr.app.separation.InvalidInputWavException
-import kotlinx.coroutines.CancellationException
+import com.bandmr.app.audio.readInputWav
 import java.io.File
-import java.io.FileNotFoundException
 import java.nio.FloatBuffer
 import kotlin.math.PI
 import kotlin.math.cos
@@ -21,7 +20,7 @@ internal class AnalyzedBeats(val positions: ByteArray, val downbeats: ByteArray)
 /** CPJKU Beat This! 30초 추론과 경계 6프레임 제거는 원본 구현과 같다. */
 internal class BeatAnalyzer(private val frontendFile: File, private val detectorFile: File) {
     fun analyze(file: File, checkCancelled: () -> Unit): AnalyzedBeats? {
-        return readBeatInputWav { WavReader(file) }.use { wav ->
+        return readInputWav { WavReader(file) }.use { wav ->
             if (wav.sampleRate != PIPELINE_SAMPLE_RATE || wav.channels != 2 || wav.totalFrames <= 0) {
                 throw InvalidInputWavException(
                     "BPM 분석 입력 WAV 형식이 올바르지 않습니다 (${wav.sampleRate}Hz, ${wav.channels}ch, ${wav.totalFrames}프레임)",
@@ -115,7 +114,7 @@ internal class BeatAnalyzer(private val frontendFile: File, private val detector
         val paddedEnd = minOf(wav.totalFrames, (to - 1) * 2 + FIR_RADIUS + 1)
         val frames = (paddedEnd - paddedStart).toInt()
         val pcm = ShortArray(frames * 2)
-        val read = readBeatInputWav { wav.read(paddedStart, pcm, frames) }
+        val read = readInputWav { wav.read(paddedStart, pcm, frames) }
         if (read != frames) {
             throw InvalidInputWavException("BPM 분석 입력 WAV가 중간에 끝났습니다 ($read / $frames)")
         }
@@ -147,19 +146,6 @@ internal class BeatAnalyzer(private val frontendFile: File, private val detector
             filter.indices.forEach { filter[it] /= gain }
         }
     }
-}
-
-private inline fun <T> readBeatInputWav(block: () -> T): T = try {
-    block()
-} catch (e: FileNotFoundException) {
-    // 정리로 사라진 캐시는 손상으로 처리하지 않는다. 같은 경로에 새 캐시가 생길 수 있다.
-    throw e
-} catch (e: CancellationException) {
-    throw e
-} catch (e: InvalidInputWavException) {
-    throw e
-} catch (e: Exception) {
-    throw InvalidInputWavException(e.message ?: "BPM 분석 입력 WAV를 읽을 수 없습니다", e)
 }
 
 internal fun findBeats(logits: FloatArray, totalFrames: Long): LongArray =

@@ -15,6 +15,7 @@ import androidx.core.app.ServiceCompat
 import com.bandmr.app.Locator
 import com.bandmr.app.MainActivity
 import com.bandmr.app.R
+import com.bandmr.app.audio.InvalidInputWavException
 import com.bandmr.app.audio.MixCache
 import com.bandmr.app.io.FilePromote
 import kotlinx.coroutines.CancellationException

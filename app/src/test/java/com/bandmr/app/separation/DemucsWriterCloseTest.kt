@@ -26,7 +26,7 @@ class DemucsWriterCloseTest {
         val first = IOException("vocals")
         val writers = listOf(Writer(), Writer(first), Writer(IOException("bass")), Writer())
         try {
-            DemucsSeparator.closeWriters(writers, rethrow = true)
+            closeWriters(writers, rethrow = true)
             fail("닫기 실패를 삼키면 안 된다")
         } catch (thrown: IOException) {
             assertSame(first, thrown)
@@ -37,7 +37,7 @@ class DemucsWriterCloseTest {
     @Test
     fun `앞선 예외가 있으면 닫기 실패로 가리지 않는다`() {
         val writers = listOf(Writer(IOException("vocals")), Writer())
-        DemucsSeparator.closeWriters(writers, rethrow = false)
+        closeWriters(writers, rethrow = false)
         assertEquals(listOf(1, 1), writers.map { it.closed })
     }
 }

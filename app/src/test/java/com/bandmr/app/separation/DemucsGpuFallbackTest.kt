@@ -174,10 +174,10 @@ class DemucsGpuFallbackTest {
 
     @Test
     fun `isAllFinite는 NaN과 무한대를 감지한다`() {
-        assertTrue(DemucsSeparator.isAllFinite(floatArrayOf(0f, -1f, 0.5f)))
-        assertFalse(DemucsSeparator.isAllFinite(floatArrayOf(0f, Float.NaN, 0.5f)))
-        assertFalse(DemucsSeparator.isAllFinite(floatArrayOf(0f, Float.POSITIVE_INFINITY)))
-        assertFalse(DemucsSeparator.isAllFinite(floatArrayOf(Float.NEGATIVE_INFINITY, 0f)))
+        assertTrue(isAllFinite(floatArrayOf(0f, -1f, 0.5f)))
+        assertFalse(isAllFinite(floatArrayOf(0f, Float.NaN, 0.5f)))
+        assertFalse(isAllFinite(floatArrayOf(0f, Float.POSITIVE_INFINITY)))
+        assertFalse(isAllFinite(floatArrayOf(Float.NEGATIVE_INFINITY, 0f)))
     }
 
     @Test

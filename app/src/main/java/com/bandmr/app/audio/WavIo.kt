@@ -3,10 +3,12 @@ package com.bandmr.app.audio
 import java.io.Closeable
 import java.io.DataOutputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CancellationException
 
 /** 16bit PCM WAV 파일 읽기 (랜덤 액세스) */
 class WavReader(private val file: File) : Closeable {
@@ -208,4 +210,22 @@ class WavWriter private constructor(
         fun create(file: File, sampleRate: Int, channels: Int = 2): WavWriter =
             WavWriter(file.absolutePath, file.outputStream(), sampleRate, channels)
     }
+}
+
+/** 분리·박자 분석 입력으로 쓸 수 없는 WAV. 캐시를 버리고 다시 디코딩해야 한다. */
+internal class InvalidInputWavException(message: String, cause: Throwable? = null) :
+    IOException(message, cause)
+
+/** WAV를 열고 읽는 부분만 감싼다. 그 밖의 오류(추론 등)와 섞이지 않게 한다. */
+internal inline fun <T> readInputWav(block: () -> T): T = try {
+    block()
+} catch (e: FileNotFoundException) {
+    // 정리로 사라진 캐시는 손상으로 처리하지 않는다. 같은 경로에 새 캐시가 생길 수 있다.
+    throw e
+} catch (e: CancellationException) {
+    throw e
+} catch (e: InvalidInputWavException) {
+    throw e
+} catch (e: Exception) {
+    throw InvalidInputWavException(e.message ?: "입력 WAV를 읽을 수 없습니다", e)
 }

@@ -40,32 +40,18 @@ public:
     // Get backend
     ggml_backend_t GetBackend() const { return backend_; }
     
-    // Get weights context (for creating tensors from weights)
-    ggml_context* GetWeightsContext() const { return ctx_weights_; }
-    
     // ========== Model Config Accessors ==========
-    int GetDim() const { return dim_; }
-    int GetDepth() const { return depth_; }
     int GetNumBands() const { return num_bands_; }
     int GetNFFT() const { return n_fft_; }
     int GetHopLength() const { return hop_length_; }
     int GetWinLength() const { return win_length_; }
     int GetNumStems() const { return num_stems_; }
-    bool GetSkipConnection() const { return skip_connection_; }
-    bool GetSTFTNormalized() const { return stft_normalized_; }
     int GetZeroDC() const { return zero_dc_; }
     int GetSampleRate() const { return sample_rate_; }
-    int GetMlpExpansionFactor() const { return mlp_expansion_factor_; }
-    
-    // BS Roformer Support
-    const std::string& GetArchitecture() const { return architecture_; }
-    bool HasFinalNorm() const { return has_final_norm_; }
-    bool GetTransformerNormOutput() const { return transformer_norm_output_; }
     
     // ========== Buffer Accessors ==========
     const std::vector<int>& GetFreqIndices() const { return freq_indices_; }
     const std::vector<int>& GetNumBandsPerFreq() const { return num_bands_per_freq_; }
-    const std::vector<int>& GetNumFreqsPerBand() const { return num_freqs_per_band_; }
     
     // Calculate dim_inputs for each band (num_freqs * 4 for stereo complex)
     std::vector<int> GetDimInputs() const;

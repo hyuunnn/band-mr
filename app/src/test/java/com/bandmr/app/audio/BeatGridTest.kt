@@ -3,7 +3,6 @@ package com.bandmr.app.audio
 import com.bandmr.app.rhythm.BeatAnalyzer
 import com.bandmr.app.rhythm.findBeats
 import com.bandmr.app.rhythm.snapToBeats
-import com.bandmr.app.separation.InvalidInputWavException
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File

@@ -1,5 +1,6 @@
 package com.bandmr.app.separation
 
+import com.bandmr.app.audio.InvalidInputWavException
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import com.bandmr.app.audio.WavReader
 import com.bandmr.app.audio.WavWriter

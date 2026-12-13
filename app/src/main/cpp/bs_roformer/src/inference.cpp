@@ -171,9 +171,6 @@ void Inference::PrepareModelInput(const std::vector<std::vector<float>>& stft_ou
 
     model_input_rearranged.resize(n_frames * total_dim_input);
 
-    #ifdef USE_OPENMP
-    #pragma omp parallel for
-    #endif
     for (int t = 0; t < n_frames; ++t) {
         for (int f = 0; f < num_freq_indices; ++f) {
             int idx = freq_indices[f];
@@ -244,9 +241,6 @@ void Inference::PostProcessAndISTFT(const std::vector<float>& mask_output,
                 }
             }
 
-            #ifdef USE_OPENMP
-            #pragma omp parallel for
-            #endif
             for (int f = 0; f < n_freq; ++f) {
                 float denom = (float)num_bands_per_freq[f];
                 if (denom < 1e-8f) denom = 1e-8f;

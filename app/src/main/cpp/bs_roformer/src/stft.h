@@ -19,10 +19,6 @@
 #include <mutex>
 #include <unordered_map>
 
-#ifdef USE_OPENMP
-#include <omp.h>
-#endif
-
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -279,25 +275,11 @@ inline void compute_stft(
         std::memcpy(window_padded.data(), window, n_fft * sizeof(float));
     }
     
-    // Prepare thread buffers
-    int max_threads = 1;
-    #ifdef USE_OPENMP
-    max_threads = omp_get_max_threads();
-    #endif
-    std::vector<STFTBuffer> thread_buffers(max_threads);
-    for(auto& buf : thread_buffers) buf.Resize(n_fft);
+    STFTBuffer buffer;
+    buffer.Resize(n_fft);
 
     // Process each frame
-    #ifdef USE_OPENMP
-    #pragma omp parallel for
-    #endif
     for (int f = 0; f < n_frames; ++f) {
-        int tid = 0;
-        #ifdef USE_OPENMP
-        tid = omp_get_thread_num();
-        #endif
-        STFTBuffer& buffer = thread_buffers[tid];
-
         std::vector<float>& frame = buffer.frame_in;
         int start = f * hop_length;
         
@@ -347,26 +329,13 @@ inline void compute_istft(
     
     // Prepare thread buffers
     std::shared_ptr<const TableFFT> fft = TableFFT::GetInstance(n_fft);
-    int max_threads = 1;
-    #ifdef USE_OPENMP
-    max_threads = omp_get_max_threads();
-    #endif
-    std::vector<STFTBuffer> thread_buffers(max_threads);
-    for(auto& buf : thread_buffers) buf.Resize(n_fft);
+    STFTBuffer buffer;
+    buffer.Resize(n_fft);
 
     // Step 1: Compute all IFFTs in parallel
     std::vector<float> frames_time_domain(n_frames * n_fft);
     
-    #ifdef USE_OPENMP
-    #pragma omp parallel for
-    #endif
     for (int f = 0; f < n_frames; ++f) {
-        int tid = 0;
-        #ifdef USE_OPENMP
-        tid = omp_get_thread_num();
-        #endif
-        STFTBuffer& buffer = thread_buffers[tid];
-        
         std::vector<Complex>& fft_in = buffer.fft_in;
         std::vector<float>& frame_out = buffer.frame_out;
         
