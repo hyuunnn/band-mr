@@ -133,22 +133,21 @@ fun LibraryScreen(
     val visibleSongs = remember(matchedSongs, separatedOnly, sort) {
         sortedSongs(if (separatedOnly) matchedSongs.filter { it.isSeparated } else matchedSongs, sort)
     }
-    var revealSongId by remember { mutableStateOf<Long?>(null) }
+    var reveal by remember { mutableStateOf<Reveal?>(null) }
 
     fun revealAddedSong() {
         query = ""
         separatedOnly = false
         focusManager.clearFocus()
-        scope.launch { revealSongId = Locator.songDao.newestId() }
+        scope.launch { reveal = Locator.songDao.newestId()?.let { Reveal(it) } }
     }
 
-    // 최신순이 아니면 새 곡이 목록 중간에 들어간다. 목록에 나타난 뒤 그 자리로 옮긴다.
-    LaunchedEffect(revealSongId, visibleSongs) {
-        val index = visibleSongs.indexOfFirst { it.id == revealSongId }
-        if (index >= 0) {
-            listState.scrollToItem(if (index == 0) 0 else index + LIST_HEADER_ITEMS)
-            revealSongId = null
-        }
+    // 최신순이 아니면 새 곡이 목록 중간에 들어가고, 이름순에서 이름을 바꾼 곡은 다른 자리로 간다.
+    // 목록에 반영된 뒤 그 자리로 옮긴다.
+    LaunchedEffect(reveal, songs, visibleSongs) {
+        val index = reveal?.let { revealIndex(it, songs, visibleSongs) } ?: return@LaunchedEffect
+        if (index >= 0) listState.scrollToItem(if (index == 0) 0 else index + LIST_HEADER_ITEMS)
+        reveal = null
     }
 
     // 다른 앱에서 공유한 링크는 창을 열고 바로 추가를 시작한다.
@@ -462,6 +461,7 @@ fun LibraryScreen(
             onDismiss = { pendingRename = null },
             onRename = { title ->
                 Locator.appScope.launch { renameSong(song.id, title) }
+                reveal = Reveal(song.id, title, visibleSongs.indexOfFirst { it.id == song.id })
                 pendingRename = null
             },
         )
@@ -645,6 +645,20 @@ internal fun sortedSongs(
     LibrarySort.RECENT -> songs
     LibrarySort.OLDEST -> songs.asReversed()
     LibrarySort.TITLE -> songs.sortedWith(compareBy(collator) { it.title })
+}
+
+/**
+ * 목록에 반영되면 그 자리로 옮길 곡. 이름을 바꾼 곡은 [title]로 반영될 때까지 기다리고,
+ * 바꾸기 전 자리([fromIndex])에 그대로 있으면 옮기지 않는다.
+ */
+internal data class Reveal(val songId: Long, val title: String? = null, val fromIndex: Int = -1) {
+    fun matches(song: Song) = song.id == songId && (title == null || song.title == title)
+}
+
+/** 옮길 곳의 [visibleSongs] 위치. 아직 [songs]에 반영되지 않았으면 null, 검색·필터에 가려졌거나 자리가 그대로면 -1. */
+internal fun revealIndex(reveal: Reveal, songs: List<Song>, visibleSongs: List<Song>): Int? {
+    if (songs.none(reveal::matches)) return null
+    return visibleSongs.indexOfFirst(reveal::matches).takeIf { it != reveal.fromIndex } ?: -1
 }
 
 /** 곡 목록 앞에 놓인 검색창과 칩 줄. 곡의 목록 위치를 스크롤 위치로 바꿀 때 더한다. */

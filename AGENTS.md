@@ -43,7 +43,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - Android 네이티브 빌드는 `arm64-v8a` 기본 명령어 집합을 사용한다. 선택적 ARM 명령어를 전역 컴파일 옵션으로 강제하면 지원 기기에서도 분리 중 앱이 종료될 수 있다.
 - R8을 켜면 NewPipeExtractor/rhino keep 규칙이 필요하다.
 - 첫 프레임 전에 테마는 `startupDesign()`, 곡 목록은 `librarySongs()`, 목록 정렬은 `librarySortState`로 읽는다.
-- 라이브러리 정렬은 `sortedSongs`가 화면에서 한다. DAO는 최근 추가순으로 주고, 이름이 같은 곡은 그 순서를 유지한다. 곡을 추가하면 `newestId`의 곡이 목록에 나타난 뒤 그 자리로 스크롤한다(최신순이 아니면 맨 위가 아니다).
+- 라이브러리 정렬은 `sortedSongs`가 화면에서 한다. DAO는 최근 추가순으로 주고, 이름이 같은 곡은 그 순서를 유지한다. 곡을 추가하면 `newestId`의 곡이 목록에 나타난 뒤 그 자리로 스크롤한다(최신순이 아니면 맨 위가 아니다). 이름을 바꾼 곡도 새 이름이 목록에 반영된 뒤 자리가 바뀌었으면 따라간다. 판정은 `revealIndex`가 하며, 검색·필터에 가려진 곡은 따라가지 않는다.
 - `MainActivity`는 `singleTask`다. 공유(`ACTION_SEND`)는 `savedInstanceState == null`인 `onCreate`와 `onNewIntent`에서만 받고 `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`는 버린다. 되살아난 액티비티가 받으면 같은 영상을 다시 추가한다.
 - 공유받은 글은 `YouTubeUrl.linkInSharedText`로 주소 꼴의 링크만 고른 뒤 `YouTubeImport.start`에 넘긴다. 추가는 화면이 앞에 있을 때 시작한다(FGS 시작 조건).
 - 라이브러리 목록은 `librarySongState`를 구독한다. Room 관찰은 `appScope`에서 계속해 화면 밖의 추가·삭제·분리 상태 변경도 반영한다.
