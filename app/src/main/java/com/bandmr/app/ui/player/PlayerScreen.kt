@@ -331,7 +331,9 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
             )
         }
 
+        val rhythm = rememberRhythmControlState(songId, ctrl)
         TransportCard(
+            songId = songId,
             ctrl = ctrl,
             durationMs = if (loadedDurationMs > 0) loadedDurationMs else s.durationMs,
             posMs = posMs,
@@ -385,7 +387,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                     Locator.songDao.updateLoop(songId, null, null)
                 }
             },
-            metronome = { MetronomeControls(songId, ctrl, playing) },
+            rhythm = rhythm,
         )
 
         PlayerTabs(selected = selectedTab, exporting = exporting, onSelect = { selectedTab = it })
@@ -531,6 +533,7 @@ internal fun isModelChecking(states: StateFlow<Map<Tier, ModelState>>, tier: Tie
 
 @Composable
 private fun TransportCard(
+    songId: Long,
     ctrl: PlayerController,
     durationMs: Long,
     posMs: Long,
@@ -545,7 +548,7 @@ private fun TransportCard(
     waveformPeaks: FloatArray?,
     onSetLoopPoint: (isStart: Boolean) -> Unit,
     onClearLoop: () -> Unit,
-    metronome: @Composable () -> Unit,
+    rhythm: RhythmControlState,
 ) {
     val isPlaying by ctrl.isPlaying.collectAsState()
     val design = LocalAppDesign.current
@@ -639,31 +642,16 @@ private fun TransportCard(
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        metronome()
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        val start = loopStartMs
-        val end = loopEndMs
-        val armed = PlaybackLoop.isArmed(start, end)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("구간 반복", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-            TextButton(onClick = onClearLoop, enabled = start != null || end != null) { Text("해제") }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LoopPointButton("A", start, "시작 지점", Modifier.weight(1f)) { onSetLoopPoint(true) }
-            LoopPointButton("B", end, "끝 지점", Modifier.weight(1f)) { onSetLoopPoint(false) }
-        }
-        Text(
-            when {
-                armed && start != null && durationMs > 0 && !PlaybackLoop.startsInside(start, durationMs) -> "시작 지점이 곡 길이를 넘어 반복하지 않아요"
-                armed && start != null && end != null -> "${formatTime(start)} – ${formatTime(end)} 구간을 반복해요"
-                start != null && end != null -> "구간은 ${PlaybackLoop.MIN_GAP_MS / 1000.0}초 이상이어야 해요"
-                start != null -> "끝 지점을 지정하면 반복이 시작돼요"
-                end != null -> "시작 지점을 지정하면 반복이 시작돼요"
-                else -> "반복할 위치에서 A와 B를 눌러 주세요"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = if (start != null && end != null && !armed) MaterialTheme.colorScheme.error
-            else MaterialTheme.colorScheme.onSurfaceVariant,
+        TransportToolDeck(
+            songId = songId,
+            ctrl = ctrl,
+            isPlaying = isPlaying,
+            durationMs = durationMs,
+            loopStartMs = loopStartMs,
+            loopEndMs = loopEndMs,
+            onSetLoopPoint = onSetLoopPoint,
+            onClearLoop = onClearLoop,
+            rhythm = rhythm,
         )
     }
 }
@@ -672,22 +660,6 @@ private fun TransportCard(
 private fun SkipControl(@androidx.annotation.DrawableRes icon: Int, description: String, onClick: () -> Unit) {
     IconButton(onClick = onClick) {
         Icon(painterResource(icon), contentDescription = description)
-    }
-}
-
-@Composable
-private fun LoopPointButton(label: String, timeMs: Long?, hint: String, modifier: Modifier, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
-        shape = MaterialTheme.shapes.small,
-        color = if (timeMs != null) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = if (timeMs != null) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-    ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(label, style = MaterialTheme.typography.titleSmall)
-            Text(timeMs?.let { formatTime(it) } ?: hint, style = MaterialTheme.typography.labelMedium)
-        }
     }
 }
 
