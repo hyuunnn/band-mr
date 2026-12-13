@@ -183,6 +183,8 @@ class SongDeletionTest {
         }
 
         override suspend fun insert(song: Song): Long = error("unused")
+        override suspend fun newestId(): Long? = error("unused")
+        override suspend fun updateTitle(id: Long, title: String): Unit = error("unused")
         override suspend fun updateStemLevels(id: Long, packed: Long): Unit = error("unused")
         override suspend fun updateSemitones(id: Long, semitones: Int): Unit = error("unused")
         override suspend fun updateSpeed(id: Long, speed: Float): Unit = error("unused")

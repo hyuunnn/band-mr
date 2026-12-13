@@ -1,5 +1,6 @@
 package com.bandmr.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -53,6 +55,8 @@ import com.bandmr.app.ui.theme.startingTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var sharedText by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // 시작 화면은 프로세스가 뜨기 전에 그려진다. 여기서 기본 테마로 한 번 그리면 저장 테마로 바뀌며 깜빡인다.
         val initialDesign = Locator.settings.startupDesign()
@@ -61,6 +65,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         splashScreen.setSplashScreenTheme(initialDesign.startingTheme())
         Locator.librarySongs()
+        // 되살아난 액티비티는 이미 처리한 공유 인텐트를 다시 들고 온다.
+        if (savedInstanceState == null) acceptShare(intent)
         setContent {
             val design by Locator.settings.design.collectAsState(initial = initialDesign)
             val dark = designIsDark(design, isSystemInDarkTheme())
@@ -68,6 +74,8 @@ class MainActivity : ComponentActivity() {
             SideEffect { applySystemBarIcons(dark) }
             BandMrTheme(design) {
                 BandMrNav(
+                    sharedText = sharedText,
+                    onSharedTextConsumed = { sharedText = null },
                     onDesignSelected = { selected ->
                         lifecycleScope.launch {
                             Locator.settings.setDesign(selected)
@@ -77,6 +85,18 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        acceptShare(intent)
+    }
+
+    /** 다른 앱이 공유한 글을 받는다. 최근 앱 목록에서 다시 연 인텐트는 이미 처리한 공유라 버린다. */
+    private fun acceptShare(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND) return
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        sharedText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
     }
 
     private fun applySystemBarIcons(dark: Boolean) {
@@ -89,12 +109,21 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
+private fun BandMrNav(
+    sharedText: String?,
+    onSharedTextConsumed: () -> Unit,
+    onDesignSelected: (AppDesign) -> Unit,
+) {
     val design = LocalAppDesign.current
     var showDesigns by remember { mutableStateOf(false) }
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route ?: "library"
+
+    // 공유로 받은 링크는 라이브러리의 곡 추가 창에서 처리한다.
+    LaunchedEffect(sharedText) {
+        if (sharedText != null && route != "library") nav.popBackStack("library", inclusive = false)
+    }
 
     val title = when {
         route.startsWith("player/") -> "연습 스튜디오"
@@ -137,7 +166,11 @@ private fun BandMrNav(onDesignSelected: (AppDesign) -> Unit) {
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
         ) {
             composable("library") {
-                LibraryScreen(onOpenSong = { id -> nav.navigate("player/$id") })
+                LibraryScreen(
+                    sharedText = sharedText,
+                    onSharedTextConsumed = onSharedTextConsumed,
+                    onOpenSong = { id -> nav.navigate("player/$id") },
+                )
             }
             composable(
                 "player/{songId}",

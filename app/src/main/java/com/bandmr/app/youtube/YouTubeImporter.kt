@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.core.net.toUri
 import com.bandmr.app.Locator
 import com.bandmr.app.audio.MixCache
+import com.bandmr.app.data.MAX_SONG_TITLE_LENGTH
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.deleteSong
 import com.bandmr.app.io.FilePromote
@@ -88,9 +89,6 @@ object YouTubeImport {
     // 취소된 Job도 블로킹 read/파일 정리가 끝날 때까지 락을 보유한다. 대기 중인 새 Job을
     // 다시 취소해도 다음 작업이 아직 정리 중인 다운로드를 앞질러 시작할 수 없다.
     private val importMutex = Mutex()
-
-    /** 라이브러리 목록 과다 스크롤 방지용 표시명 상한 */
-    private const val MAX_TITLE_LEN = 120
 
     @Volatile
     private var newPipeReady = false
@@ -176,7 +174,7 @@ object YouTubeImport {
         val context = Locator.context
         val info = withContext(Dispatchers.IO) { resolveInfo(videoId) }
 
-        val title = info.name.orEmpty().ifBlank { "제목 없음" }.take(MAX_TITLE_LEN)
+        val title = info.name.orEmpty().ifBlank { "제목 없음" }.take(MAX_SONG_TITLE_LENGTH)
         // deprecated getUrl 대신 getContent 사용. 빈 콘텐츠/매니페스트 전용 스트림도
         // 후보에 넣되(AAC만 있을 때 폴백 용도) 선택 시 맨 뒤로 밀린다
         val candidates = withContext(Dispatchers.IO) {

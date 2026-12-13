@@ -74,6 +74,30 @@ class YouTubeUrlTest {
     }
 
     @Test
+    fun `공유한 글에서 유튜브 링크를 고른다`() {
+        assertEquals("https://youtu.be/$ID?si=abc", YouTubeUrl.linkInSharedText("https://youtu.be/$ID?si=abc"))
+        // 제목과 링크를 함께 보내는 앱
+        assertEquals(
+            "https://music.youtube.com/watch?v=$ID&si=abc",
+            YouTubeUrl.linkInSharedText("여름 연습곡\nhttps://music.youtube.com/watch?v=$ID&si=abc"),
+        )
+        // 다른 사이트 링크 뒤에 온 유튜브 링크
+        assertEquals(
+            "youtu.be/$ID",
+            YouTubeUrl.linkInSharedText("https://example.com/a 그리고 youtu.be/$ID"),
+        )
+    }
+
+    @Test
+    fun `공유한 글에 유튜브 링크가 없으면 고르지 않는다`() {
+        assertNull(YouTubeUrl.linkInSharedText(""))
+        assertNull(YouTubeUrl.linkInSharedText("https://vimeo.com/12345678901"))
+        // 주소가 아닌 11자 낱말은 영상 ID로 읽지 않는다.
+        assertNull(YouTubeUrl.linkInSharedText("Performance video"))
+        assertNull(YouTubeUrl.linkInSharedText(ID))
+    }
+
+    @Test
     fun `AAC 컨테이너를 Opus보다 우선 선택`() {
         // opus가 더 높은 비트레이트여도 MediaCodec/MMR 호환성 우선으로 m4a 선택
         val chosen = AudioChooser.choose(

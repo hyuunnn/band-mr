@@ -7,6 +7,7 @@ import androidx.core.net.toUri
 import com.bandmr.app.audio.MixCache
 import com.bandmr.app.audio.PlayerController
 import com.bandmr.app.data.AppDatabase
+import com.bandmr.app.data.LibrarySort
 import com.bandmr.app.data.LocalImportTasks
 import com.bandmr.app.data.cleanUpInterruptedLocalImports
 import com.bandmr.app.data.SettingsStore
@@ -27,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -129,6 +131,15 @@ object Locator {
     }
 
     fun librarySongs(): List<Song> = librarySongState.value
+
+    /** 저장된 정렬도 화면을 그리기 전에 읽는다. 기본값으로 먼저 그리면 목록 순서가 바뀌며 튄다. */
+    val librarySortState: StateFlow<LibrarySort> by lazy {
+        settings.librarySort.stateIn(
+            appScope,
+            SharingStarted.Eagerly,
+            runBlocking { settings.librarySort.first() },
+        )
+    }
     val settings: SettingsStore by lazy { SettingsStore(appContext) }
     val modelManager: ModelManager by lazy {
         ModelManager(appContext, appScope) { oldId, newId ->

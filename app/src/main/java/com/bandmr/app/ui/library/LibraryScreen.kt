@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,15 +23,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -62,20 +69,29 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bandmr.app.Locator
 import com.bandmr.app.R
 import com.bandmr.app.data.AppDesign
+import com.bandmr.app.data.LibrarySort
 import com.bandmr.app.data.LocalImportState
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.deleteSong
 import com.bandmr.app.data.importLocalSong
+import com.bandmr.app.data.renameSong
+import com.bandmr.app.data.songTitleOrNull
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.ui.components.DesignBackdrop
 import com.bandmr.app.ui.components.StatusBadge
@@ -84,16 +100,24 @@ import com.bandmr.app.ui.components.formatTime
 import com.bandmr.app.ui.theme.LocalAppDesign
 import com.bandmr.app.youtube.ImportState
 import com.bandmr.app.youtube.YouTubeImport
+import com.bandmr.app.youtube.YouTubeUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.Collator
 
 @Composable
-fun LibraryScreen(onOpenSong: (Long) -> Unit) {
+fun LibraryScreen(
+    sharedText: String?,
+    onSharedTextConsumed: () -> Unit,
+    onOpenSong: (Long) -> Unit,
+) {
     val songs by Locator.librarySongState.collectAsState()
+    val sort by Locator.librarySortState.collectAsState()
     val design = LocalAppDesign.current
     val scope = rememberCoroutineScope()
     var pendingDelete by remember { mutableStateOf<Song?>(null) }
+    var pendingRename by remember { mutableStateOf<Song?>(null) }
     val importState by YouTubeImport.state.collectAsState()
     val localImportState by Locator.localImports.state.collectAsState()
     val addingFile = localImportState == LocalImportState.Running
@@ -106,15 +130,40 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit) {
     val focusManager = LocalFocusManager.current
     // 칩 숫자와 목록은 같은 검색 결과에서 센다. 전체 곡 수를 두면 한 곡만 보여도 "전체 5"가 남는다.
     val matchedSongs = remember(songs, query) { songsMatchingQuery(songs, query) }
-    val visibleSongs = remember(matchedSongs, separatedOnly) {
-        if (separatedOnly) matchedSongs.filter { it.isSeparated } else matchedSongs
+    val visibleSongs = remember(matchedSongs, separatedOnly, sort) {
+        sortedSongs(if (separatedOnly) matchedSongs.filter { it.isSeparated } else matchedSongs, sort)
     }
+    var revealSongId by remember { mutableStateOf<Long?>(null) }
 
     fun revealAddedSong() {
         query = ""
         separatedOnly = false
         focusManager.clearFocus()
-        scope.launch { listState.scrollToItem(0) }
+        scope.launch { revealSongId = Locator.songDao.newestId() }
+    }
+
+    // 최신순이 아니면 새 곡이 목록 중간에 들어간다. 목록에 나타난 뒤 그 자리로 옮긴다.
+    LaunchedEffect(revealSongId, visibleSongs) {
+        val index = visibleSongs.indexOfFirst { it.id == revealSongId }
+        if (index >= 0) {
+            listState.scrollToItem(if (index == 0) 0 else index + LIST_HEADER_ITEMS)
+            revealSongId = null
+        }
+    }
+
+    // 다른 앱에서 공유한 링크는 창을 열고 바로 추가를 시작한다.
+    LaunchedEffect(sharedText) {
+        val text = sharedText ?: return@LaunchedEffect
+        onSharedTextConsumed()
+        val link = YouTubeUrl.linkInSharedText(text)
+        when {
+            link == null -> scope.launch { snackbar.showSnackbar("공유한 내용에서 유튜브 링크를 찾지 못했어요.") }
+            YouTubeImport.start(link) -> {
+                linkUrl = link
+                showLinkDialog = true
+            }
+            else -> scope.launch { snackbar.showSnackbar("다른 곡을 추가하고 있어요. 끝난 뒤 다시 공유해 주세요.") }
+        }
     }
 
     // 다이얼로그를 닫아도 새 곡이 검색·분리 필터에 가려지지 않게 한다.
@@ -268,9 +317,18 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit) {
                     } else {
                         FilterChipDefaults.filterChipColors()
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // 곡 수가 늘거나 글자가 커져 칩이 화면을 넘으면 옆으로 민다.
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         FilterChip(selected = !separatedOnly, onClick = { separatedOnly = false }, label = { Text("전체 ${matchedSongs.size}") }, colors = chipColors)
                         FilterChip(selected = separatedOnly, onClick = { separatedOnly = true }, label = { Text("AI 분리 완료 ${matchedSongs.count { it.isSeparated }}") }, colors = chipColors)
+                        SortChip(sort) { selected ->
+                            Locator.appScope.launch { Locator.settings.setLibrarySort(selected) }
+                            // 순서가 바뀌면 보던 곡이 다른 자리로 가므로 처음부터 보여 준다.
+                            scope.launch { listState.scrollToItem(0) }
+                        }
                     }
                 }
                 if (visibleSongs.isEmpty()) {
@@ -286,7 +344,12 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit) {
                     }
                 }
                 items(visibleSongs, key = { it.id }) { song ->
-                    SongRow(song = song, onClick = { onOpenSong(song.id) }, onDelete = { pendingDelete = song })
+                    SongRow(
+                        song = song,
+                        onClick = { onOpenSong(song.id) },
+                        onRename = { pendingRename = song },
+                        onDelete = { pendingDelete = song },
+                    )
                 }
             }
         }
@@ -393,6 +456,17 @@ fun LibraryScreen(onOpenSong: (Long) -> Unit) {
         }
     }
 
+    pendingRename?.let { song ->
+        RenameSongDialog(
+            song = song,
+            onDismiss = { pendingRename = null },
+            onRename = { title ->
+                Locator.appScope.launch { renameSong(song.id, title) }
+                pendingRename = null
+            },
+        )
+    }
+
     pendingDelete?.let { song ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
@@ -423,7 +497,70 @@ private fun StatusRow(text: String) {
 }
 
 @Composable
-private fun SongRow(song: Song, onClick: () -> Unit, onDelete: () -> Unit) {
+private fun SortChip(sort: LibrarySort, onSelect: (LibrarySort) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        AssistChip(
+            onClick = { open = true },
+            label = { Text(sort.label) },
+            trailingIcon = { Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
+            modifier = Modifier.semantics { contentDescription = "정렬: ${sort.label}" },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            LibrarySort.entries.forEach { option ->
+                val selected = option == sort
+                DropdownMenuItem(
+                    text = { Text(option.label) },
+                    trailingIcon = { if (selected) Icon(Icons.Default.Check, contentDescription = "선택됨") },
+                    onClick = {
+                        open = false
+                        if (!selected) onSelect(option)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameSongDialog(song: Song, onDismiss: () -> Unit, onRename: (String) -> Unit) {
+    var entry by remember { mutableStateOf(TextFieldValue(song.title, TextRange(0, song.title.length))) }
+    val title = songTitleOrNull(entry.text)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+
+    fun submit() {
+        when (title) {
+            null -> Unit
+            song.title -> onDismiss()
+            else -> onRename(title)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("이름 변경") },
+        text = {
+            OutlinedTextField(
+                value = entry,
+                onValueChange = { entry = it },
+                modifier = Modifier.focusRequester(focus),
+                label = { Text("곡 이름") },
+                isError = title == null,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = ::submit, enabled = title != null && title != song.title) { Text("저장") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+@Composable
+private fun SongRow(song: Song, onClick: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     val design = LocalAppDesign.current
     val openRow = design == AppDesign.MONO || design == AppDesign.BLUE || design == AppDesign.SNOW || design == AppDesign.MOSS || design == AppDesign.ALBUM
@@ -474,6 +611,11 @@ private fun SongRow(song: Song, onClick: () -> Unit, onDelete: () -> Unit) {
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
+                            text = { Text("이름 변경") },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            onClick = { menuOpen = false; onRename() },
+                        )
+                        DropdownMenuItem(
                             text = { Text("곡 삭제", color = MaterialTheme.colorScheme.error) },
                             leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                             onClick = { menuOpen = false; onDelete() },
@@ -492,6 +634,20 @@ internal fun songsMatchingQuery(songs: List<Song>, query: String): List<Song> {
     if (needle.isEmpty()) return songs
     return songs.filter { it.title.contains(needle, ignoreCase = true) }
 }
+
+/** [songs]는 최근 추가순으로 들어온다. 이름이 같은 곡은 그 순서를 유지한다. */
+internal fun sortedSongs(
+    songs: List<Song>,
+    sort: LibrarySort,
+    collator: Comparator<in String> = Collator.getInstance(),
+): List<Song> = when (sort) {
+    LibrarySort.RECENT -> songs
+    LibrarySort.OLDEST -> songs.asReversed()
+    LibrarySort.TITLE -> songs.sortedWith(compareBy(collator) { it.title })
+}
+
+/** 곡 목록 앞에 놓인 검색창과 칩 줄. 곡의 목록 위치를 스크롤 위치로 바꿀 때 더한다. */
+private const val LIST_HEADER_ITEMS = 2
 
 private suspend fun readMetadata(uri: Uri): Pair<String, Long> =
     withContext(Dispatchers.IO) {

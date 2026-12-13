@@ -112,6 +112,16 @@ class SettingsStoreTest {
         }
     }
 
+    @Test
+    fun `라이브러리 정렬은 기본 최신순이고 선택한 정렬을 저장한다`() = runTest {
+        val settings = settings()
+        assertEquals(LibrarySort.RECENT, settings.librarySort.first())
+        for (sort in LibrarySort.entries) {
+            settings.setLibrarySort(sort)
+            assertEquals(sort, settings.librarySort.first())
+        }
+    }
+
     private fun TestScope.settings() = SettingsStore(
         PreferenceDataStoreFactory.create(scope = backgroundScope) {
             File(tmp.newFolder(), "settings.preferences_pb")

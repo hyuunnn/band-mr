@@ -44,6 +44,13 @@ object YouTubeUrl {
         return null
     }
 
+    /**
+     * 다른 앱이 공유한 글에서 유튜브 링크를 고른다. 제목과 링크를 함께 보내는 앱이 있어 낱말마다 확인한다.
+     * 주소 꼴(`/` 포함)만 받아, 11자 낱말을 영상 ID로 읽지 않는다.
+     */
+    fun linkInSharedText(text: String): String? =
+        text.split(Regex("\\s+")).firstOrNull { '/' in it && videoIdOf(it) != null }
+
     private fun idFromPathOrQuery(path: String, rawQuery: String?): String? {
         // watch?v=ID (첫 번째 v 값 사용; 대소문자 혼용 입력 허용)
         rawQuery?.split('&')?.forEach { kv ->

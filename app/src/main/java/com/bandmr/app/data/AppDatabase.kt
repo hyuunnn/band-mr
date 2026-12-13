@@ -27,6 +27,10 @@ interface SongDao {
     @Query("SELECT * FROM songs WHERE id = :id")
     suspend fun get(id: Long): Song?
 
+    /** 가장 최근에 등록한 곡. id는 AUTOINCREMENT라 다시 쓰이지 않는다. */
+    @Query("SELECT MAX(id) FROM songs")
+    suspend fun newestId(): Long?
+
     @Insert
     suspend fun insert(song: Song): Long
 
@@ -35,6 +39,9 @@ interface SongDao {
 
     // 컬럼별 UPDATE — get→update(copy) 방식 대비. 여러 설정을 겹쳐 저장할 때
     // 먼저 쓴 필드가 날아가는 lost-update를 원천 차단한다
+    @Query("UPDATE songs SET title = :title WHERE id = :id")
+    suspend fun updateTitle(id: Long, title: String)
+
     @Query("UPDATE songs SET stemGainsPacked = :packed WHERE id = :id")
     suspend fun updateStemLevels(id: Long, packed: Long)
 

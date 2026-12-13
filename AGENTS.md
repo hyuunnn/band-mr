@@ -42,7 +42,10 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - ABI는 `arm64-v8a`만. `material-icons-extended`는 추가하지 않고 필요한 아이콘은 벡터 리소스로 둔다.
 - Android 네이티브 빌드는 `arm64-v8a` 기본 명령어 집합을 사용한다. 선택적 ARM 명령어를 전역 컴파일 옵션으로 강제하면 지원 기기에서도 분리 중 앱이 종료될 수 있다.
 - R8을 켜면 NewPipeExtractor/rhino keep 규칙이 필요하다.
-- 첫 프레임 전에 테마는 `startupDesign()`, 곡 목록은 `librarySongs()`로 읽는다.
+- 첫 프레임 전에 테마는 `startupDesign()`, 곡 목록은 `librarySongs()`, 목록 정렬은 `librarySortState`로 읽는다.
+- 라이브러리 정렬은 `sortedSongs`가 화면에서 한다. DAO는 최근 추가순으로 주고, 이름이 같은 곡은 그 순서를 유지한다. 곡을 추가하면 `newestId`의 곡이 목록에 나타난 뒤 그 자리로 스크롤한다(최신순이 아니면 맨 위가 아니다).
+- `MainActivity`는 `singleTask`다. 공유(`ACTION_SEND`)는 `savedInstanceState == null`인 `onCreate`와 `onNewIntent`에서만 받고 `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`는 버린다. 되살아난 액티비티가 받으면 같은 영상을 다시 추가한다.
+- 공유받은 글은 `YouTubeUrl.linkInSharedText`로 주소 꼴의 링크만 고른 뒤 `YouTubeImport.start`에 넘긴다. 추가는 화면이 앞에 있을 때 시작한다(FGS 시작 조건).
 - 라이브러리 목록은 `librarySongState`를 구독한다. Room 관찰은 `appScope`에서 계속해 화면 밖의 추가·삭제·분리 상태 변경도 반영한다.
 - 시작 화면은 `setSplashScreenTheme(Theme.BandMR.*)`로 설정한다. 기존 스타일 이름을 유지하고 배경색은 `Theme.kt`와 맞춘다. 아이콘은 따로 지정하지 않는다.
 - 시스템 바 아이콘은 `SideEffect`에서 앱 테마로 재설정한다. 구성 변경 시에도 적용해야 한다.
@@ -143,6 +146,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 
 - Song 저장은 컬럼별 UPDATE만 사용한다. `get → copy → update`는 금지한다.
 - 볼륨 기준은 `stemGainsPacked`. AI ON 게인과 AI OFF 체크·muteMask는 `Stem` 변환 함수로 파생한다. DB의 muteMask 컬럼은 v4 스키마 유지용이며 읽거나 쓰지 않는다.
+- 곡 이름 변경은 `renameSong`으로 한다. 로드된 곡이면 `PlayerController.renameCurrent`로 알림·잠금화면 제목도 바꾼다(엔진을 다시 열지 않는 `ensureLoaded`는 제목을 갱신하지 않는다).
 - 배포된 릴리스의 DB는 v4(v0.1.20 이하)와 v7(v0.1.21 이상)이며, 현재 스키마는 v7이다(4→5 `song_rhythm`, 5→6 `analyzedModel`, 6→7 `downbeatPositions`). 스키마를 바꾸면 7→8부터 마이그레이션을 추가하고 기존 단계는 지우거나 합치지 않는다. `fallbackToDestructiveMigration`이 걸려 있어 누락하면 사용자 라이브러리가 지워진다.
 - 믹스 내보내기는 전체 곡·원곡 템포. 볼륨·키만 적용하고 배속·A-B는 제외한다. 피치는 `PitchShifter.renderTo`를 공유한다. 스템 개별 내보내기는 분리 WAV를 그대로 복사한다.
 - 저장 문서 MIME은 `Exporter.WAV_MIME`(`audio/x-wav`)을 쓴다. `audio/wav`는 `.wav`와 연결되지 않아 같은 이름 저장 시 `….wav (1)`이 되고 오디오로 인식되지 않는다.

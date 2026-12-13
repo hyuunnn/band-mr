@@ -522,6 +522,13 @@ class PlayerController(private val context: Context) {
     /** 현재 로드된 곡 id (곡 삭제 시 재생 중 여부 판별용) */
     fun currentSongId(): Long? = currentSong?.id
 
+    /** 로드된 곡의 이름이 바뀌면 알림·잠금화면 제목도 따라가게 한다. */
+    fun renameCurrent(songId: Long, title: String) {
+        val song = currentSong?.takeIf { it.id == songId } ?: return
+        currentSong = song.copy(title = title)
+        nowPlayingTitle.value = title
+    }
+
     /** 지금 들리는 곡 위치(프레임). 귀로 맞춘 박을 기록할 때는 [positionMs] 대신 이 값을 쓴다. */
     internal fun audibleFrame(): Long = active?.audibleFrame() ?: msToFrames(positionMs())
 

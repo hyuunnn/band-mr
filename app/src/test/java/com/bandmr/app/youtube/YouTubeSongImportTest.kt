@@ -247,6 +247,8 @@ class YouTubeSongImportTest {
         override suspend fun get(id: Long) = rows.find { it.id == id }
         override fun observeAll() = flowOf(rows.toList())
         override fun observe(id: Long) = flowOf(rows.find { it.id == id })
+        override suspend fun newestId(): Long? = error("unused")
+        override suspend fun updateTitle(id: Long, title: String): Unit = error("unused")
         override suspend fun updateStemLevels(id: Long, packed: Long): Unit = error("unused")
         override suspend fun updateSemitones(id: Long, semitones: Int): Unit = error("unused")
         override suspend fun updateSpeed(id: Long, speed: Float): Unit = error("unused")
