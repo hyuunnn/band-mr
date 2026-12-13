@@ -7,6 +7,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import kotlin.math.roundToLong
 
 class BeatGridTest {
     @Test
@@ -497,6 +498,37 @@ class BeatGridTest {
     }
 
     @Test
+    fun `한 마디보다 짧게 끝나는 짧은 간격 묶음은 빠른 구간으로 보지 않고 정박만 남긴다`() {
+        val period = 22_050L // 120 BPM
+        val hop = 882L // 50 fps 분석 프레임
+        val onBeats = LongArray(41) { it * period }
+        fun withExtras(vararg offsets: Long) = (onBeats + offsets.map { 20 * period + it }).sortedArray()
+
+        // 한 박 안에 피크가 둘 더 잡히면 짧은 간격이 이어지지만, 둘씩 합쳐도 한 박이 되지 않는다.
+        for (first in 4..17) for (second in first + 4..21) {
+            val label = "+$first +$second"
+            val raw = withExtras(first * hop, second * hop)
+            assertArrayEquals(label, onBeats, BeatGrid.cleanDetectedBeats(raw))
+            // 0.1.24·0.1.25가 그대로 저장한 것도 읽을 때 정박만 쓴다.
+            val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(raw))!!
+            assertEquals(label, first * hop / period.toFloat(), grid.phase(20 * period + first * hop).beatProgress, 0.001f)
+            assertEquals(label, 1, grid.phase(21 * period).beatInBar)
+        }
+        assertArrayEquals(onBeats, BeatGrid.cleanDetectedBeats(withExtras(4 * hop, 9 * hop, 14 * hop)))
+        // 한 박짜리 셋잇단·16분 피크
+        assertArrayEquals(onBeats, BeatGrid.cleanDetectedBeats(withExtras(period / 3, 2 * period / 3)))
+        assertArrayEquals(onBeats, BeatGrid.cleanDetectedBeats(withExtras(period / 4, period / 2, 3 * period / 4)))
+
+        // 한 마디를 넘겨 이어지는 셋잇단은 50 fps 격자에 놓여 길이가 조금 짧아져도 그대로 둔다.
+        for (bpm in intArrayOf(80, 100, 126, 140, 180)) {
+            val beat = 60.0 * PIPELINE_SAMPLE_RATE / bpm
+            val steps = (0 until 32).map { it * 3 } + (96..120).toList() + (41..72).map { it * 3 }
+            val triplets = steps.map { (it * beat / 3 / hop).roundToLong() * hop }.toLongArray()
+            assertArrayEquals("bpm=$bpm", triplets, BeatGrid.cleanDetectedBeats(triplets))
+        }
+    }
+
+    @Test
     fun `카운트인 간격은 주변 정상 간격을 평균하고 2배속이나 누락 간격을 제외한다`() {
         val period = 22_050L // 120 BPM
         // 1..2 사이가 2*period(누락 박)여도 카운트인은 절반 속도(2*period)로 느려지지 않는다.
@@ -548,8 +580,11 @@ class BeatGridTest {
             if (b == 10) raw += duplicate
             if (b in 8..14) raw += b * period + period / 2
         }
-        // 앞뒤 간격이 모두 짧은 중복 피크는 분석 때의 정리에서 남을 수 있다. 저장분을 읽을 때 다시 정리해야 빠진다.
-        val stored = BeatGrid.cleanDetectedBeats(raw.toLongArray())
+        // 앞뒤 간격이 모두 짧은 중복 피크도 분석 때 빠진다.
+        val onBeats = LongArray(21) { it * period }
+        assertArrayEquals(onBeats, BeatGrid.cleanDetectedBeats(raw.toLongArray()))
+        // 0.1.24·0.1.25는 이 피크를 남긴 채 저장했다. 그때 저장한 것은 읽을 때 다시 정리해야 빠진다.
+        val stored = (onBeats + duplicate).sortedArray()
         val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(stored))!!
         assertEquals(120.0, grid.bpm, 0.0001)
         for (b in 8..14) {

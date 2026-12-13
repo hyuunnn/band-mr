@@ -133,6 +133,8 @@ internal class BeatGrid private constructor(
         private const val SUB_BEAT_MIN_RATIO = 0.65
         // 이웃한 두 간격의 합이 대표 간격의 ±15% 안이면 한 박이 둘로 쪼개진 것으로 본다.
         private const val SPLIT_PAIR_TOLERANCE = 0.15
+        // 짧은 간격이 이만큼(4/4 한 마디) 이어져야 실제로 빠른 구간으로 본다. 그보다 짧은 묶음은 군더더기 피크다.
+        private const val FAST_RUN_MIN_BEATS = 4.0
         // 정리 뒤에 남는 이보다 긴 짧은 간격은 실제로 빠른 구간이므로 카운트인이 따라간다.
         private const val LOCAL_PERIOD_MIN_RATIO = (1 + SPLIT_PAIR_TOLERANCE) / 2
         private const val LOCAL_PERIOD_MAX_RATIO = 1.45
@@ -225,8 +227,9 @@ internal class BeatGrid private constructor(
          * 정리할 간격이 없으면 원본 배열을 그대로 돌려주며,
          * 정박 위상·다운비트·로짓 강도를 우선해 누락 박 뒤에서도 엇박 고정을 막는다.
          *
-         * 짧은 간격 가운데 이웃 간격과 합쳐 한 박이 되거나(2배속 쪼개짐) 홀로 떨어진 것(중복 피크)만 정리한다.
-         * 셋잇단이나 실제로 빨라진 구간처럼 짧은 간격이 이어지면서 둘을 합쳐도 한 박이 안 되는 곳은 그대로 둔다.
+         * 짧은 간격 가운데 이웃 간격과 합쳐 한 박이 되거나(2배속 쪼개짐) 홀로 떨어진 것(중복 피크),
+         * 한 마디보다 짧게 끝나는 묶음(한 박 안에 여러 번 잡힌 피크)을 정리한다.
+         * 셋잇단이나 실제로 빨라진 구간처럼 짧은 간격이 한 마디 넘게 이어지면서 둘을 합쳐도 한 박이 안 되는 곳은 그대로 둔다.
          * 그 구간의 템포가 대표 간격에서 15% 넘게 벗어난 2배속 쪼개짐은 구분하지 못해 남는다.
          */
         private fun pruneSubBeats(
@@ -243,6 +246,17 @@ internal class BeatGrid private constructor(
             fun pairsToBeat(k: Int) = k >= 0 && k + 2 < n && (beats[k + 2] - beats[k]).toDouble() in pairRange
             val split = BooleanArray(n - 1) { k ->
                 short(k) && (pairsToBeat(k - 1) || pairsToBeat(k) || !(short(k - 1) || short(k + 1)))
+            }
+            var run = 0
+            while (run < n - 1) {
+                if (!short(run) || split[run]) {
+                    run++
+                    continue
+                }
+                var end = run
+                while (short(end + 1) && !split[end + 1]) end++
+                if (beats[end + 1] - beats[run] < periodFrames * FAST_RUN_MIN_BEATS) split.fill(true, run, end + 1)
+                run = end + 1
             }
             if (split.none { it }) return beats
 
