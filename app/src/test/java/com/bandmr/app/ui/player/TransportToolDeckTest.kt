@@ -25,4 +25,12 @@ class TransportToolDeckTest {
         assertEquals("끄기", countInLabel(-1))
         assertEquals("4박", countInLabel(4))
     }
+
+    @Test
+    fun `BPM 증감은 반올림 기준 1단위로 움직이고 허용 범위를 넘지 않는다`() {
+        assertEquals(94.0, stepBpm(93.4, +1), 0.0)
+        assertEquals(92.0, stepBpm(93.4, -1), 0.0)
+        assertEquals(30.0, stepBpm(30.0, -1), 0.0)
+        assertEquals(300.0, stepBpm(300.0, +1), 0.0)
+    }
 }

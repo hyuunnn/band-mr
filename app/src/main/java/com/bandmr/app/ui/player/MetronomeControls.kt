@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bandmr.app.Locator
 import com.bandmr.app.audio.BeatGrid
@@ -87,6 +88,7 @@ internal class RhythmControlState(
     val songStatus: RhythmStatus?,
     val beatModelReady: Boolean,
     val onToggleClick: (Boolean) -> Unit,
+    val onStepBpm: (Int) -> Unit,
     val onSetCountIn: (Int) -> Unit,
     val onVolumeChange: (Int) -> Unit,
     val onVolumeCommit: () -> Unit,
@@ -115,7 +117,15 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
     val analyzedModel = remember(saved?.analyzedModel, detected) {
         if (detected == null) null else BeatModel.findById(saved?.analyzedModel)
     }
-    val manualBpm = saved?.manualBpm
+    // 빠른 ±1 BPM 연타 중 이전 Room 값이 되돌리지 않게 확정 전 수동 BPM을 유지한다.
+    var pendingManualBpm by remember(songId) { mutableStateOf<Double?>(null) }
+    LaunchedEffect(saved?.manualBpm) {
+        if (saved?.manualBpm == pendingManualBpm) pendingManualBpm = null
+    }
+    LaunchedEffect(saved?.beatPositions) {
+        if (saved?.manualBpm == null) pendingManualBpm = null
+    }
+    val manualBpm = pendingManualBpm ?: saved?.manualBpm
     val grid = remember(detected, manualBpm, saved?.anchorFrame) {
         if (manualBpm == null && detected != null) detected else {
             BeatGrid.manual(
@@ -176,10 +186,12 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
             onDismiss = { editingTempo = false },
             onSave = { bpm, align ->
                 val anchor = if (align) player.audibleFrame() else grid.anchorFrame
+                pendingManualBpm = bpm
                 save { setManualTempo(songId, bpm, anchor) }
                 editingTempo = false
             },
             onRestore = {
+                pendingManualBpm = null
                 save { setManualTempo(songId, null, null) }
                 editingTempo = false
             },
@@ -211,6 +223,14 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         songStatus = songStatus,
         beatModelReady = beatStates[selectedBeatModel] == ModelState.Ready,
         onToggleClick = { value -> save { setClickEnabled(songId, value) } },
+        onStepBpm = { delta ->
+            val next = stepBpm(grid.bpm, delta)
+            if (next != grid.bpm) {
+                pendingManualBpm = next
+                val anchor = grid.anchorFrame
+                save { setManualTempo(songId, next, anchor) }
+            }
+        },
         onSetCountIn = { beats ->
             val clamped = clampCountInBeats(beats)
             if (clamped != count) {
@@ -235,17 +255,50 @@ internal fun MetronomeToolPage(
     state: RhythmControlState,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val bpmInt = state.grid.bpm.roundToInt()
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("재생 중 클릭", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-            TextButton(onClick = state.onEditTempo) { Text(formatBpm(state.grid.bpm) + " BPM") }
+            Row(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AdjustButton("−", "BPM 1 낮추기", enabled = bpmInt > BeatGrid.bpmRange.start.toInt()) {
+                    state.onStepBpm(-1)
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable(onClickLabel = "BPM 직접 입력", role = Role.Button, onClick = state.onEditTempo)
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        "$bpmInt BPM",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "눌러서 설정",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                AdjustButton("+", "BPM 1 높이기", enabled = bpmInt < BeatGrid.bpmRange.endInclusive.toInt()) {
+                    state.onStepBpm(1)
+                }
+            }
             Switch(
                 checked = state.enabled,
                 onCheckedChange = state.onToggleClick,
-                modifier = Modifier.semantics { contentDescription = "재생 중 클릭" },
+                modifier = Modifier.semantics { contentDescription = "메트로놈 켜기" },
             )
         }
 
@@ -463,6 +516,9 @@ private val COUNT_IN_PRESETS = listOf(0, 2, 4, 8)
 private const val COUNT_IN_POLL_MS = 33L
 
 internal fun clampCountInBeats(beats: Int): Int = beats.coerceIn(0, MetronomeSettings.MAX_COUNT_IN_BEATS)
+
+internal fun stepBpm(currentBpm: Double, delta: Int): Double =
+    (currentBpm.roundToInt() + delta).toDouble().coerceIn(BeatGrid.bpmRange)
 
 internal fun countInLabel(beats: Int): String = if (beats <= 0) "끄기" else "${beats}박"
 
