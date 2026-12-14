@@ -18,6 +18,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - AGP 내장 Kotlin을 사용한다. `kotlin.android`를 추가하거나 KSP를 Kotlin과 같은 버전으로 맞추지 않는다.
 - 로직 수정 후 `testDebugUnitTest` 필수. DSP 수정은 기존 구현과 수치·바이트 비교 테스트를 추가한다(`LegacyDspReference.kt`는 비교용이라 지우지 않는다).
 - 연결된 SM-S931N(Android 17)에서 실기기 검증 가능. 미연결 시 빌드·JVM 테스트로 검증한다.
+- 네이티브 빌드는 ggml OpenCL 커널을 소스에 넣는 데 호스트의 `python3`를 쓴다.
 
 ## 코드 지도
 
@@ -126,8 +127,15 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 
 - 분리·내보내기 입력은 MixCache WAV. 별도 raw 디코딩을 만들지 않는다.
 - ONNX의 `OrtSession`과 GGUF 모델의 ggml 엔진은 분리 시도마다 열고 닫는다. 세션·엔진을 캐시하지 않는다.
-- AI 분리는 설정(`gpuAcceleration`, 기본 켜짐)에 따라 ONNX 모델은 WebGPU, GGUF 모델은 Vulkan을 우선 시도한다. 초기화·추론 오류나 비유한 출력(NaN/Inf) 시 GPU 세션이나 엔진을 닫고 부분 파일을 지운 뒤 CPU로 폴백한다. 사용자 취소(`CancellationException`)는 폴백하지 않는다.
-- GGUF는 GPU 시도 마커를 기록한 뒤 Vulkan을 초기화한다. CPU 모드에서는 ggml CPU 백엔드를 직접 연다.
+- AI 분리는 설정(`gpuAcceleration`, 기본 켜짐)이 켜져 있으면 GPU로만, 꺼져 있으면 CPU로만 한다. 초기화·추론 오류나 비유한 출력(NaN/Inf) 시 GPU 세션이나 엔진을 닫고 부분 파일을 지운 뒤 `GpuSeparationException`의 안내로 끝낸다. CPU나 다른 GPU 방식으로 자동으로 넘기지 않으며, 사용자가 설정을 바꿔 고른다. 사용자 취소(`CancellationException`)와 WAV 입출력 오류는 GPU 실패로 바꾸지 않는다.
+- GPU 방식은 설정(`GpuMethod`, 기본 Vulkan)으로 고른다. Vulkan이면 ONNX 모델은 WebGPU, GGUF 모델은 ggml Vulkan을 쓴다. OpenCL이면 `ModelRuntime.openCl`인 모델(BS-Roformer)만 ggml OpenCL로 분리하고, 나머지는 입력을 준비하기 전에 `gpuMethodBlocker`의 안내로 끝낸다. 방식에 따른 속도 차이는 앱이 판단해 바꾸지 않는다(SM-S931N의 BS-Roformer는 구간당 OpenCL 약 3.4초, Vulkan 약 20초).
+- 설정에서 OpenCL은 고를 때 `GgufNativeLibrary.openClAvailable`로 확인하고, 쓸 수 없는 기기에서는 선택을 바꾸지 않는다. 퀄컴 칩셋(`isAdrenoSoc`)이 아니면 기기의 OpenCL 드라이버를 열지 않는다(ggml OpenCL은 Adreno만 지원한다).
+- GGUF는 GPU 시도 마커를 기록한 뒤 GPU 백엔드를 초기화한다. CPU 모드에서는 ggml CPU 백엔드를 직접 연다.
+- ggml 백엔드는 `OpenGgufBackend`로 하나만 직접 연다. `ggml_backend_init_by_type` 같은 전역 레지스트리 함수는 등록된 백엔드를 모두 조회해 Vulkan만 쓸 때도 OpenCL 드라이버를 건드리므로 쓰지 않는다.
+- `libOpenCL.so`는 링크 의존성으로 두지 않고 `opencl/cl_loader.cpp`가 런타임에 연다. 링크 의존성으로 두면 OpenCL이 없는 기기에서 JNI 라이브러리 전체가 로드되지 않는다. ggml이 새 OpenCL 함수를 쓰면 링크 오류가 나므로 `cl_functions.def`에 추가한다. OpenCL 2.0 드라이버에 없는 함수는 ggml이 그 드라이버에서 부르지 않거나 오류 반환을 처리하는지 확인한 뒤 `CL_FN_OPTIONAL`로 둔다. 매니페스트의 `uses-native-library`를 빼면 앱에서 드라이버를 열 수 없다.
+- ggml-opencl은 커널 빌드 실패 등에서 `exit(1)`을 부른다. 링커 옵션 `--wrap=exit`와 `__wrap_exit`이 이를 예외로 바꿔 분리 오류로 끝나게 하므로 빼지 않는다. 빼면 앱이 말없이 종료된다.
+- Demucs GGUF는 OpenCL로 실행할 수 없다. 그래프의 `ROLL` 연산을 ggml OpenCL이 지원하지 않는다. OpenCL 대상 모델을 넓힐 때는 실기기에서 속도와 CPU 출력 대비 오차를 잰 뒤 `ModelRuntime.openCl`을 켠다.
+- OpenCL 커널 캐시는 `codeCacheDir/opencl-kernels`에 둔다(`GGML_OPENCL_KERNEL_CACHE_DIR`). 캐시가 없으면 엔진을 열 때마다 커널을 30초가량 다시 컴파일한다.
 - 추론은 `Tier.segmentSamples` 고정 shape, 마지막 청크는 0 패딩. 동적 축은 사용하지 않는다.
 - ONNX와 GGUF의 PCM 변환·오버랩·WAV 기록은 `separateStemChunks`를 사용한다. 읽은 프레임이 없거나 추론 출력의 샘플 수가 다르거나 비유한 값이 있으면 결과를 확정하지 않는다.
 - 분리 WakeLock은 구간 진행 콜백마다 다시 잡아 만료를 미룬다. BS-Roformer CPU 분리는 긴 곡에서 한 시간을 넘긴다.

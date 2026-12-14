@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.io.File
 
 private const val TAG = "BandMrApp"
 
@@ -41,6 +42,8 @@ class BandMrApp : Application() {
         super.onCreate()
         // ggml-vulkan 첫 구간 배치 크기를 단일 스레드 시작 시점에 제한해 Adreno TDR과 setenv 경합을 막는다.
         runCatching { Os.setenv("GGML_VK_MAX_NODES_PER_SUBMIT", "20", false) }
+        // ggml-opencl이 컴파일한 커널을 다음 실행에서 다시 쓰게 한다. 없으면 분리를 열 때마다 20초 넘게 다시 컴파일한다.
+        runCatching { Os.setenv("GGML_OPENCL_KERNEL_CACHE_DIR", File(codeCacheDir, "opencl-kernels").path, false) }
         Locator.init(this)
         BackgroundTransfers.onTaskStarted = { TransferService.start(this) }
         cleanUpStaleFiles()

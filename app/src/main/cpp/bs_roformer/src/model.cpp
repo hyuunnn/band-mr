@@ -2,7 +2,7 @@
 #include <ggml.h>
 #include <ggml-alloc.h>
 #include <ggml-backend.h>
-#include <ggml-cpu.h>
+#include "gguf_backend.h"
 #include <gguf.h>
 #include <iostream>
 #include <stdexcept>
@@ -81,7 +81,7 @@ BSRoformer::BSRoformer() {
 BSRoformer::~BSRoformer() {
     if (buffer_weights_) ggml_backend_buffer_free(buffer_weights_);
     if (backend_) {
-        // Vulkan DeviceLostError 뒤 정리에서도 동기화 예외가 날 수 있어 소멸자에서 삼켜 CPU 폴백을 보존한다.
+        // Vulkan DeviceLostError 뒤 정리에서도 동기화 예외가 날 수 있어 소멸자에서 삼켜 분리 오류로 끝나게 한다.
         try {
             ggml_backend_free(backend_);
         } catch (...) {
@@ -90,24 +90,8 @@ BSRoformer::~BSRoformer() {
     if (ctx_weights_) ggml_free(ctx_weights_);
 }
 
-void BSRoformer::Initialize(const std::string& model_path, bool use_gpu, int num_threads) {
-    if (use_gpu) {
-        backend_ = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_GPU, nullptr);
-        if (!backend_) {
-            backend_ = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU, nullptr);
-        }
-        if (!backend_) {
-            throw std::runtime_error("Failed to initialize ggml GPU (Vulkan) backend");
-        }
-    } else {
-        backend_ = ggml_backend_cpu_init();
-        if (!backend_) {
-            throw std::runtime_error("Failed to initialize ggml CPU backend");
-        }
-        if (num_threads > 0) {
-            ggml_backend_cpu_set_n_threads(backend_, num_threads);
-        }
-    }
+void BSRoformer::Initialize(const std::string& model_path, int backend_kind, int num_threads) {
+    backend_ = OpenGgufBackend(backend_kind, num_threads);
     LoadWeights(model_path);
 }
 

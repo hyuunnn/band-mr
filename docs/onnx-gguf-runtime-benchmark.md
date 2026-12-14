@@ -22,6 +22,11 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
    - 수정 전에는 1구간 첫 추론(`last_total_flops == 0`)에서 100개 연산 묶음(`181 ops, 262.77 GFLOP`)이 단일 Vulkan 커맨드 버퍼로 제출되며 Adreno 830(`0800.64.8`) 워치독(TDR)에 걸려 약 7.3초 시점에 `vk::Queue::submit: ErrorDeviceLost`로 실패해 CPU 폴백(30초 **375.7초**, 구간당 ~36.8초)으로 떨어졌다.
    - [BandMrApp.kt](../app/src/main/java/com/bandmr/app/BandMrApp.kt) `onCreate`에서 `Os.setenv("GGML_VK_MAX_NODES_PER_SUBMIT", "20", false)`로 제출 단위를 제한하자 30초 10구간이 **189.0초(1구간 14.2초, 전체 추론 중앙값 19.4초, GPU 점유 평균 94.0%, CPU 0.13코어, 피크 RSS 714 MiB)** 로 끝까지 통과했다(CPU 폴백 대비 약 **2.0배 빠르고 CPU 시간 61배 절감**). Demucs GGUF GPU 출력은 수정 전후 비트 단위로 완전히 동일했다(`max 0 LSB`).
 
+5. **BS-Roformer SW 6스템은 Adreno에서 `ggml-opencl`이 `ggml-vulkan`보다 구간당 약 6배 빠르다(2026-12-14, [7장](#7-bs-roformer-opencl-백엔드-2026-12-14)).**
+   - SM-S931N에서 4초 구간 추론이 Vulkan **13.7~29.1초** → OpenCL 중앙값 **3.42초**, 30초 입력 전체가 **189초 → 34.4초**로 줄었다. 3분 입력(60구간) 지속 실행은 열 쓰로틀링을 포함해 **5분 26초**다.
+   - CPU 출력 대비 오차도 OpenCL(SNR **69.2~102.6 dB**)이 Vulkan(**46.6~48.1 dB**)보다 작다.
+   - 앱은 설정에서 고른 GPU 방식(Vulkan 기본, OpenCL은 퀄컴 기기에서 선택)으로만 실행하고, 실패하면 다른 방식이나 CPU로 넘기지 않는다. Demucs GGUF는 그래프의 `ROLL` 연산을 `ggml-opencl`이 지원하지 않아 OpenCL로 실행할 수 없다.
+
 ### 현재 기준 모델·백엔드 선택 가이드
 
 | 목적 | 권장 선택 |
@@ -30,7 +35,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 | 4스템 최고 품질 + 빠른 속도 + 적당한 메모리 | **SCNet-Roformer ONNX + GPU(WebGPU)** (3분 15초 곡 약 2분 01초, 피크 734 MiB) |
 | GPU 미지원/비활성화 기기에서 메모리 부족 방지 | **Demucs GGUF + CPU** (피크 ~700 MiB vs ONNX ~3.5 GiB) |
 | 모델 다운로드 용량·저장 공간 절약 | **Demucs GGUF** (4스템 105 MB / 6스템 74 MB) |
-| BS-Roformer 6스템 사용 | **GGUF + GPU(Vulkan)** (`GGML_VK_MAX_NODES_PER_SUBMIT=20` 적용 후 30초 189초, 피크 714 MiB; GPU 미지원 시 CPU 폴백) |
+| BS-Roformer 6스템 사용 | **GGUF + GPU(Adreno는 설정에서 OpenCL 선택, 그 밖은 Vulkan)** (SM-S931N OpenCL 30초 34.4초·피크 562 MiB, Vulkan은 `GGML_VK_MAX_NODES_PER_SUBMIT=20` 적용 후 30초 189초·피크 714 MiB) |
 
 ---
 
@@ -138,7 +143,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
   1. `ggml`은 LLM(행렬곱) 중심 엔진이라 Conv 전용 커널·퓨전이 강한 ONNX Runtime 대비 CNN 비중이 큰 Demucs에 불리하다. [htdemucs.cpp](../app/src/main/cpp/htdemucs/htdemucs.cpp)는 Conv1d를 `im2col + matmul`, ConvTranspose를 행렬곱 + `pad`/`roll`/`add` 수동 overlap-add로 풀고, 중간 `permute`·`cont` 복사가 많으며, 어텐션도 Flash Attention이 아닌 일반 softmax 경로다.
   2. ONNX Demucs는 STFT/iSTFT까지 GPU 그래프에 통합하지만, GGUF Demucs는 매 구간 CPU에서 `double` FFT로 STFT/iSTFT와 정규화를 처리해 GPU와 왕복 전송한다(실제 곡 GPU 평균 점유 ONNX 90~92% vs GGUF 72~76%).
   3. 가중치만 FP16이고 연산 누적은 FP32(`GGML_PREC_F32`)다. GPU에서는 Adreno 830 드라이버가 `VK_KHR_cooperative_matrix`를 노출하지 않아(`matrix cores: none`) FP16 텐서 코어 가속을 받지 못하고, CPU에서는 `arm64-v8a` 호환성을 위해 기본 ISA로 빌드하므로 런타임 SIMD 분기가 강한 ONNX Runtime 대비 FP16 가중치 해제·연산 속도가 크게 떨어진다.
-- **BS-Roformer Vulkan의 최적화 한계**: Adreno 830에서 `matrix cores: none` 상태로 GPU 점유율이 이미 평균 94.0%(활성 95.0%)에 포화되어 있고 파이프라인 오버헤드도 0.3%(`0.63초`)뿐이다. 같은 품질·현재 Vulkan 백엔드 안에서는 추가 단축 여지가 크지 않으며(오버랩을 25%→12.5%로 줄여도 ~14% 수준), 큰 폭의 가속은 Q8 양자화(품질 검증 필요)나 NPU(QNN) 등 다른 백엔드 전환이 필요하다.
+- **BS-Roformer Vulkan의 최적화 한계**: Adreno 830에서 `matrix cores: none` 상태로 GPU 점유율이 이미 평균 94.0%(활성 95.0%)에 포화되어 있고 파이프라인 오버헤드도 0.3%(`0.63초`)뿐이다. 같은 품질·현재 Vulkan 백엔드 안에서는 추가 단축 여지가 크지 않으며(오버랩을 25%→12.5%로 줄여도 ~14% 수준), 큰 폭의 가속은 Q8 양자화(품질 검증 필요)나 NPU(QNN) 등 다른 백엔드 전환이 필요하다. 이후 추가한 `ggml-opencl` 백엔드는 같은 기기에서 구간당 약 6배 빠르다([7장](#7-bs-roformer-opencl-백엔드-2026-12-14)).
 
 ---
 
@@ -203,4 +208,27 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 
 1. **ONNX의 FP32 한계와 높은 메모리**: Demucs·SCNet ONNX는 FP16 연산·int8 양자화 시 NaN/왜곡/커널 미지원이 발생해 FP32로 유지해야 했고, CPU 실행 시 피크 3.4~3.5 GiB를 점유한다. GGUF FP16은 CPU ~700 MiB, GPU ~460 MiB로 줄여 저메모리·CPU 전용 환경에서 실용성이 높고 다운로드 용량도 절반 이하로 줄인다.
 2. **대형 Transformer(BS-Roformer) 온디바이스 실행 통로**: ONNX WebGPU에서는 긴 시간축 어텐션의 중간 텐서 병목과 메모리 한계로 실용화가 어려웠으나, ggml Flash Attention 기반으로 BS-Roformer 6스템을 앱에 통합할 수 있었다.
-3. **다만 "Demucs도 GGUF가 더 빠르다"는 가설은 이번 동일 조건 실측으로 기각됐다.** Demucs에서는 ONNX WebGPU가 단기(1.33~1.35배)·장기 실제 곡(1.52~1.57배) 모두 더 빠르고 열 안정성도 우수하다. 따라서 현재 앱에서는 기본값인 **Demucs ONNX + GPU**를 속도 우선 옵션으로 유지하고, **Demucs GGUF**는 저메모리·소용량 옵션으로, **BS-Roformer GGUF**는 고품질 6스템 옵션(지원 Vulkan 드라이버 또는 CPU 폴백)으로 병행 제공하는 구성이 합리적이다.
+3. **다만 "Demucs도 GGUF가 더 빠르다"는 가설은 이번 동일 조건 실측으로 기각됐다.** Demucs에서는 ONNX WebGPU가 단기(1.33~1.35배)·장기 실제 곡(1.52~1.57배) 모두 더 빠르고 열 안정성도 우수하다. 따라서 현재 앱에서는 기본값인 **Demucs ONNX + GPU**를 속도 우선 옵션으로 유지하고, **Demucs GGUF**는 저메모리·소용량 옵션으로, **BS-Roformer GGUF**는 고품질 6스템 옵션(Vulkan, 퀄컴 기기는 OpenCL 선택 가능)으로 병행 제공하는 구성이 합리적이다.
+
+---
+
+## 7. BS-Roformer OpenCL 백엔드 (2026-12-14)
+
+같은 FP16 GGUF와 같은 그래프를 `ggml-opencl`(Adreno용 커널)로 실행한 결과다. 앱의 네이티브 타깃(`bs_roformer`, `gguf_backend`, OpenCL 로더, ggml `4b326040`)을 그대로 링크한 독립 실행 파일을 `adb shell`에서 돌려 쟀고, 앱 안에서는 계측 테스트로 같은 경로가 동작하는지 확인했다.
+
+| 항목 (SM-S931N, Adreno 830, 드라이버 `0800.64.8`) | Vulkan | OpenCL |
+|---|---|---|
+| 4초 구간 추론 | 13.69 / 21.53 / 29.05 / 19.45초 (앞 4구간) | 중앙값 3.42초 (3.37~3.68초, 10구간) |
+| 30초 입력 추론 합계 | 189초 (2장, 앱 내 측정) | 34.42초 |
+| 3분 입력(30초 입력 6회 반복, 60구간) | 측정하지 않음 | 326.15초, 구간 중앙값 5.67초 (3.36~8.49초) |
+| 엔진 열기 | 0.3~0.8초 | 커널 캐시 없음 25.7~34.9초, 있음 0.9~1.3초 |
+| 프로세스 피크 RSS | 576 MiB | 533~562 MiB |
+| CPU 출력 대비 SNR (bass·drums·other) | 46.6~48.1 dB | 69.2~102.6 dB |
+| CPU 출력 대비 평균 / 최대 차이 | 3.20~5.76 / 68~137 LSB | 0.00~0.16 / 0.8~13.9 LSB |
+
+- 3분 입력은 충전 중에 배터리 38.0°C에서 시작해 42.9°C(시스템 발열 단계 2)까지 올랐고, 5구간(3.42초)과 10구간(5.47초) 사이부터 구간당 5~6초로 느려졌다.
+- CPU 기준 출력은 같은 소스를 Mac(arm64)의 ggml CPU 백엔드로 실행한 앞 3구간이다. 입력이 합성음이라 `vocals`·`guitar`·`piano`는 −109 dBFS 이하로 사실상 무음이어서 뺐다. 실제 곡의 스템별 품질 비교는 하지 않았다.
+- 앱 안(14초 합성 입력, 5구간): 커널 캐시가 없는 첫 실행은 첫 구간까지 40.0초, 이후 구간당 약 3.5초였고, 캐시가 생긴 두 번째 실행은 첫 구간까지 5.8초였다. 커널 캐시는 `code_cache/opencl-kernels`에 321개 파일 8.3 MB로 남는다.
+- Demucs 6스템 GGUF는 OpenCL에서 `Unsupported Demucs backend operator: ROLL`로 그래프 검사에서 걸려 실행되지 않는다.
+- `ggml-opencl`은 Adreno와 Intel GPU만 지원한다. 다른 Adreno 세대·드라이버에서는 측정하지 않았다.
+

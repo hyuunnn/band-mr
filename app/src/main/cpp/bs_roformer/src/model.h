@@ -27,7 +27,7 @@ public:
     ~BSRoformer();
 
     // Initialize model from GGUF file
-    void Initialize(const std::string& model_path, bool use_gpu, int num_threads = 4);
+    void Initialize(const std::string& model_path, int backend_kind, int num_threads = 4);
 
     // Get initialized backend name
     const char* GetBackendName() const;

@@ -120,7 +120,9 @@ class SeparationService : Service() {
                 Locator.settings.setGpuAcceleration(false)
             }
             val preferGpu = !gpuCrashed && Locator.settings.gpuAcceleration.first()
+            val gpuMethod = Locator.settings.gpuMethod.first()
             val modelFile = Locator.modelManager.requireModel(tier)
+            if (preferGpu) gpuMethodBlocker(tier, gpuMethod)?.let { error(it) }
 
             setState(SepState.Running(songId, "입력 준비 중…", 0f))
             // MixCache.prepare와 모델 추론은 둘 다 블로킹이라 IO 디스패처에서 돌린다
@@ -152,7 +154,7 @@ class SeparationService : Service() {
                         onProgress = onProgress,
                         isCancelled = isCancelled,
                     )
-                    ModelRuntime.GGML_BS_ROFORMER, ModelRuntime.GGML_DEMUCS -> GgufSeparator.create(tier).separate(
+                    ModelRuntime.GGML_BS_ROFORMER, ModelRuntime.GGML_DEMUCS -> GgufSeparator.create(tier, gpuMethod).separate(
                         modelFile, config, wav, partDir,
                         segmentSamples = tier.segmentSamples,
                         preferGpu = preferGpu,

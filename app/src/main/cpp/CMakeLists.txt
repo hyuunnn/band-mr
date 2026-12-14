@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(bandmr_bsroformer LANGUAGES C CXX)
+project(bandmr_bsroformer LANGUAGES C CXX ASM)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -10,6 +10,9 @@ include(FetchContent)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(GGML_CUDA OFF CACHE BOOL "" FORCE)
 set(GGML_VULKAN ON CACHE BOOL "" FORCE)
+set(GGML_OPENCL ON CACHE BOOL "" FORCE)
+set(GGML_OPENCL_USE_ADRENO_BIN_KERNELS OFF CACHE BOOL "" FORCE)
+set(GGML_OPENCL_ADRENO_BIN_KERNELS_FETCH OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 set(GGML_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -76,6 +79,29 @@ if(NOT SPIRV-Headers_DIR OR SPIRV-Headers_DIR STREQUAL CMAKE_FIND_PACKAGE_REDIRE
     endif()
 endif()
 
+# ggml-opencl is compiled against the Khronos headers and linked to a loader that opens the
+# device's libOpenCL.so at runtime, so the JNI library still loads on devices without OpenCL.
+# SOURCE_SUBDIR names a directory without a CMakeLists.txt: only the headers are fetched.
+FetchContent_Declare(
+    opencl_headers
+    GIT_REPOSITORY https://github.com/KhronosGroup/OpenCL-Headers.git
+    GIT_TAG v2024.10.24
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR headers-only
+)
+FetchContent_MakeAvailable(opencl_headers)
+set(OpenCL_INCLUDE_DIR "${opencl_headers_SOURCE_DIR}" CACHE PATH "" FORCE)
+set(OpenCL_LIBRARY bandmr_opencl CACHE STRING "" FORCE)
+
+add_library(bandmr_opencl STATIC
+    opencl/cl_loader.cpp
+    opencl/cl_trampolines.S
+)
+target_include_directories(bandmr_opencl PRIVATE ${OpenCL_INCLUDE_DIR})
+target_compile_definitions(bandmr_opencl PRIVATE CL_TARGET_OPENCL_VERSION=300)
+target_compile_options(bandmr_opencl PRIVATE -fvisibility=hidden)
+target_link_libraries(bandmr_opencl PRIVATE ${CMAKE_DL_LIBS})
+
 # Provide a host toolchain for ggml-vulkan's ExternalProject(vulkan-shaders-gen) so it uses the
 # host compiler and inherits AGP's Ninja (CMAKE_MAKE_PROGRAM) even when ninja is not on system PATH.
 if(CMAKE_CROSSCOMPILING AND NOT GGML_VULKAN_SHADERS_GEN_TOOLCHAIN)
@@ -108,6 +134,11 @@ else()
     FetchContent_MakeAvailable(ggml)
 endif()
 
+# Backend selection shared by both GGUF engines
+add_library(gguf_backend STATIC gguf_backend.cpp)
+target_include_directories(gguf_backend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(gguf_backend PUBLIC ggml)
+
 # Vendored BSRoformer.cpp core library
 add_library(bs_roformer STATIC
     bs_roformer/src/model.cpp
@@ -117,7 +148,7 @@ target_include_directories(bs_roformer
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/bs_roformer/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/bs_roformer/src
 )
-target_link_libraries(bs_roformer PUBLIC ggml)
+target_link_libraries(bs_roformer PUBLIC ggml gguf_backend)
 
 # Share the ggml backend and Vulkan shaders between the two GGUF engines.
 add_library(bsroformer_jni SHARED
@@ -127,6 +158,9 @@ add_library(bsroformer_jni SHARED
 )
 target_link_libraries(bsroformer_jni PRIVATE
     bs_roformer
+    gguf_backend
     ggml
     log
 )
+# Route ggml's exit() calls to __wrap_exit in gguf_backend.cpp.
+target_link_options(bsroformer_jni PRIVATE -Wl,--wrap=exit)

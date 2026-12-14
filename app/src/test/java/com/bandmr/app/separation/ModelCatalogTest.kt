@@ -31,6 +31,11 @@ class ModelCatalogTest {
     }
 
     @Test
+    fun `OpenCL로 실행할 수 있는 모델은 BS-Roformer뿐이다`() {
+        assertEquals(listOf(Tier.BS_ROFORMER_6), Tier.entries.filter { it.runtime.openCl })
+    }
+
+    @Test
     fun `모델별 레이아웃과 세그먼트 길이와 런타임이 일치한다`() {
         assertEquals(
             listOf(

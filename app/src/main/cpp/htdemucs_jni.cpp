@@ -1,6 +1,6 @@
+#include "gguf_backend.h"
 #include "htdemucs/htdemucs.h"
 
-#include <ggml-cpu.h>
 #include <jni.h>
 
 #include <memory>
@@ -21,15 +21,8 @@ void freeBackend(ggml_backend_t backend) noexcept {
 
 using Backend = std::unique_ptr<ggml_backend, decltype(&freeBackend)>;
 
-Backend openBackend(bool useGpu, int threads) {
-    auto handle = useGpu ? ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_GPU, nullptr)
-                         : ggml_backend_cpu_init();
-    if (!handle && useGpu) {
-        handle = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU, nullptr);
-    }
-    if (!handle) throw std::runtime_error("Failed to open the Demucs backend");
-    if (!useGpu && threads > 0) ggml_backend_cpu_set_n_threads(handle, threads);
-    return Backend(handle, freeBackend);
+Backend openBackend(int kind, int threads) {
+    return Backend(OpenGgufBackend(kind, threads), freeBackend);
 }
 
 struct Session {
@@ -38,8 +31,8 @@ struct Session {
     std::vector<float> input;
     std::vector<float> output;
 
-    Session(const std::string& path, int segment, bool useGpu, int threads)
-        : backend(openBackend(useGpu, threads)),
+    Session(const std::string& path, int segment, int backendKind, int threads)
+        : backend(openBackend(backendKind, threads)),
           engine(path, backend.get(), segment),
           input(static_cast<size_t>(segment) * 2),
           output(input.size() * engine.stem_count()) {}
@@ -62,7 +55,7 @@ void throwIllegalState(JNIEnv* env, const char* message) {
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_bandmr_app_separation_DemucsGgufNative_nativeOpen(
-        JNIEnv* env, jclass, jstring path, jint segment, jboolean useGpu, jint threads) {
+        JNIEnv* env, jclass, jstring path, jint segment, jint backend, jint threads) {
     if (!path) {
         throwIllegalState(env, "Model path is null");
         return 0;
@@ -72,7 +65,7 @@ Java_com_bandmr_app_separation_DemucsGgufNative_nativeOpen(
     std::string modelPath(pathBytes);
     env->ReleaseStringUTFChars(path, pathBytes);
     try {
-        return reinterpret_cast<jlong>(new Session(modelPath, segment, useGpu == JNI_TRUE, threads));
+        return reinterpret_cast<jlong>(new Session(modelPath, segment, backend, threads));
     } catch (const std::exception& e) {
         throwIllegalState(env, e.what());
     } catch (...) {

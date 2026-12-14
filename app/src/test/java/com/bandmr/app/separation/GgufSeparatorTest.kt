@@ -4,6 +4,7 @@ import com.bandmr.app.audio.InvalidInputWavException
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import com.bandmr.app.audio.WavReader
 import com.bandmr.app.audio.WavWriter
+import com.bandmr.app.data.GpuMethod
 import com.bandmr.app.data.Stem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -76,7 +77,7 @@ class GgufSeparatorTest {
 
         val separator = GgufSeparator(
             openEngine = { _, backend ->
-                assertEquals(ExecutionBackend.GPU, backend)
+                assertEquals(GgufBackend.VULKAN, backend)
                 object : GgufSeparator.ChunkEngine {
                     override val numStems = 6
                     override val sampleRate = PIPELINE_SAMPLE_RATE
@@ -143,83 +144,67 @@ class GgufSeparatorTest {
     }
 
     @Test
-    fun `GPU 출력에 NaN이 나오면 세션을 닫고 CPU로 폴백한다`() {
-        val totalFrames = 100
-        val seg = 64
-        val inputWav = writeStereoWav(totalFrames)
-        val outDir = tmp.newFolder("out-fallback")
-        val modelFile = tmp.newFile("dummy.gguf")
-        val backends = mutableListOf<ExecutionBackend>()
-        var gpuClosedBeforeCpuOpen = false
-        var gpuClosed = false
+    fun `GPU 출력에 NaN이 나오면 엔진을 닫고 부분 파일을 지운 뒤 CPU로 넘기지 않고 실패한다`() {
+        val outDir = tmp.newFolder("out-gpu-fail")
+        val backends = mutableListOf<GgufBackend>()
+        var closed = false
 
         val separator = GgufSeparator(
             openEngine = { _, backend ->
                 backends += backend
-                if (backend == ExecutionBackend.CPU) {
-                    gpuClosedBeforeCpuOpen = gpuClosed
-                }
                 object : GgufSeparator.ChunkEngine {
                     override val numStems = 6
                     override val sampleRate = PIPELINE_SAMPLE_RATE
                     override fun processChunk(input: FloatArray, output: FloatArray): Int {
                         java.util.Arrays.fill(output, 0.25f)
-                        if (backend == ExecutionBackend.GPU) {
-                            output[10] = Float.NaN
-                        }
+                        output[10] = Float.NaN
                         return output.size
                     }
 
                     override fun close() {
-                        if (backend == ExecutionBackend.GPU) gpuClosed = true
+                        closed = true
                     }
                 }
             },
         )
 
-        val result = separator.separate(
-            modelFile = modelFile,
-            config = ModelConfig(stemOrder = Tier.BS_ROFORMER_6.stemOrder),
-            inputWav = inputWav,
-            outDir = outDir,
-            segmentSamples = seg,
-            preferGpu = true,
-        )
-
-        assertEquals(listOf(ExecutionBackend.GPU, ExecutionBackend.CPU), backends)
-        assertTrue(gpuClosedBeforeCpuOpen)
-        assertEquals(6, result.size)
-        result.values.forEach { file ->
-            WavReader(file).use { r -> assertEquals(totalFrames.toLong(), r.totalFrames) }
+        val error = assertThrows(GpuSeparationException::class.java) {
+            separator.separate(
+                modelFile = tmp.newFile("dummy.gguf"),
+                config = ModelConfig(stemOrder = Tier.BS_ROFORMER_6.stemOrder),
+                inputWav = writeStereoWav(100),
+                outDir = outDir,
+                segmentSamples = 64,
+                preferGpu = true,
+            )
         }
+
+        assertEquals(GpuSeparationException.MESSAGE, error.message)
+        assertEquals(listOf(GgufBackend.VULKAN), backends)
+        assertTrue(closed)
+        assertFalse(outDir.exists())
     }
 
     @Test
-    fun `Vulkan 초기화는 복구 마커 안에서 하고 실패하면 CPU로 재시도한다`() {
+    fun `Vulkan 초기화는 복구 마커 안에서 하고 실패하면 CPU로 넘기지 않는다`() {
         val marker = File(tmp.root, "gpu-attempt")
-        val attempts = mutableListOf<ExecutionBackend>()
+        val attempts = mutableListOf<GgufBackend>()
         val tier = Tier.BS_ROFORMER_6
         val separator = GgufSeparator { _, backend ->
             attempts += backend
-            if (backend == ExecutionBackend.GPU) {
-                assertTrue(marker.exists())
-                error("Vulkan initialization failed")
-            }
-            assertFalse(marker.exists())
-            object : GgufSeparator.ChunkEngine {
-                override val numStems = tier.stemOrder.size
-                override val sampleRate = PIPELINE_SAMPLE_RATE
-                override fun processChunk(input: FloatArray, output: FloatArray): Int = output.size
-                override fun close() = Unit
-            }
+            assertTrue(marker.exists())
+            error("Vulkan initialization failed")
         }
 
-        separator.separate(
-            tmp.newFile(), ModelConfig(stemOrder = tier.stemOrder), writeStereoWav(20), tmp.newFolder(),
-            segmentSamples = 64, gpuAttemptMarker = marker,
-        )
+        val error = assertThrows(GpuSeparationException::class.java) {
+            separator.separate(
+                tmp.newFile(), ModelConfig(stemOrder = tier.stemOrder), writeStereoWav(20), tmp.newFolder(),
+                segmentSamples = 64, gpuAttemptMarker = marker,
+            )
+        }
 
-        assertEquals(listOf(ExecutionBackend.GPU, ExecutionBackend.CPU), attempts)
+        assertEquals("Vulkan initialization failed", error.cause?.message)
+        assertEquals(listOf(GgufBackend.VULKAN), attempts)
         assertFalse(marker.exists())
     }
 
@@ -264,7 +249,7 @@ class GgufSeparatorTest {
     private fun wavFailure(input: File, out: File = tmp.newFolder(), expectedChunks: Int = 0): IOException {
         val tier = Tier.DEMUCS_4_GGUF
         val marker = File(tmp.root, "gpu-attempt")
-        val attempts = mutableListOf<ExecutionBackend>()
+        val attempts = mutableListOf<GgufBackend>()
         var inferred = 0
         val separator = GgufSeparator { _, backend ->
             attempts += backend
@@ -286,7 +271,7 @@ class GgufSeparatorTest {
                 segmentSamples = 64, gpuAttemptMarker = marker,
             )
         }
-        assertEquals(listOf(ExecutionBackend.GPU), attempts)
+        assertEquals(listOf(GgufBackend.VULKAN), attempts)
         assertEquals(expectedChunks, inferred)
         assertFalse(marker.exists())
         return error
@@ -311,7 +296,7 @@ class GgufSeparatorTest {
             var closed = false
             val separator = GgufSeparator(
                 openEngine = { _, backend ->
-                    assertEquals(ExecutionBackend.CPU, backend)
+                    assertEquals(GgufBackend.CPU, backend)
                     object : GgufSeparator.ChunkEngine {
                         override val numStems = 6
                         override val sampleRate = PIPELINE_SAMPLE_RATE
@@ -352,7 +337,7 @@ class GgufSeparatorTest {
         val inputWav = writeStereoWav(20)
         val outDir = tmp.newFolder("out-cancel")
         val modelFile = tmp.newFile("dummy.gguf")
-        val backends = mutableListOf<ExecutionBackend>()
+        val backends = mutableListOf<GgufBackend>()
         var cancelled = false
 
         val separator = GgufSeparator(
@@ -383,7 +368,79 @@ class GgufSeparatorTest {
             )
         }
         assertTrue(cancelled)
-        assertEquals(listOf(ExecutionBackend.GPU), backends)
+        assertEquals(listOf(GgufBackend.VULKAN), backends)
         assertFalse(File(outDir, "vocals.wav").exists() && WavReader(File(outDir, "vocals.wav")).use { it.totalFrames > 0 })
+    }
+
+    private class FakeEngine : GgufSeparator.ChunkEngine {
+        override val numStems = 6
+        override val sampleRate = PIPELINE_SAMPLE_RATE
+        override fun processChunk(input: FloatArray, output: FloatArray): Int {
+            output.fill(0.25f)
+            return output.size
+        }
+        override fun close() = Unit
+    }
+
+    private fun separateBsRoformer(separator: GgufSeparator, preferGpu: Boolean = true): Map<Stem, File> =
+        separator.separate(
+            tmp.newFile(), ModelConfig(stemOrder = Tier.BS_ROFORMER_6.stemOrder), writeStereoWav(100), tmp.newFolder(),
+            segmentSamples = 64, preferGpu = preferGpu,
+        )
+
+    @Test
+    fun `GPU 방식이 OpenCL이면 엔진을 OpenCL로 연다`() {
+        val attempts = mutableListOf<GgufBackend>()
+        val separator = GgufSeparator(GgufBackend.OPENCL) { _, backend ->
+            attempts += backend
+            FakeEngine()
+        }
+
+        val result = separateBsRoformer(separator)
+
+        assertEquals(listOf(GgufBackend.OPENCL), attempts)
+        result.values.forEach { file -> WavReader(file).use { assertEquals(100L, it.totalFrames) } }
+    }
+
+    @Test
+    fun `OpenCL 엔진을 열지 못하면 Vulkan이나 CPU로 넘기지 않고 실패한다`() {
+        val attempts = mutableListOf<GgufBackend>()
+        val separator = GgufSeparator(GgufBackend.OPENCL) { _, backend ->
+            attempts += backend
+            error("ggml OpenCL backend is unavailable")
+        }
+
+        val error = assertThrows(GpuSeparationException::class.java) { separateBsRoformer(separator) }
+
+        assertEquals("ggml OpenCL backend is unavailable", error.cause?.message)
+        assertEquals(listOf(GgufBackend.OPENCL), attempts)
+    }
+
+    @Test
+    fun `GPU 가속이 꺼져 있으면 GPU 방식과 무관하게 CPU 엔진을 연다`() {
+        val attempts = mutableListOf<GgufBackend>()
+        val separator = GgufSeparator(GgufBackend.OPENCL) { _, backend ->
+            attempts += backend
+            FakeEngine()
+        }
+
+        assertEquals(6, separateBsRoformer(separator, preferGpu = false).size)
+        assertEquals(listOf(GgufBackend.CPU), attempts)
+    }
+
+    @Test
+    fun `OpenCL 방식은 OpenCL로 실행할 수 있는 모델에만 OpenCL 엔진을 쓴다`() {
+        assertEquals(GgufBackend.OPENCL, GgufSeparator.create(Tier.BS_ROFORMER_6, GpuMethod.OPENCL).gpuBackend)
+        assertEquals(GgufBackend.VULKAN, GgufSeparator.create(Tier.BS_ROFORMER_6, GpuMethod.VULKAN).gpuBackend)
+        for (tier in listOf(Tier.DEMUCS_6_GGUF, Tier.DEMUCS_4_GGUF)) {
+            assertEquals(GgufBackend.VULKAN, GgufSeparator.create(tier, GpuMethod.OPENCL).gpuBackend)
+        }
+    }
+
+    @Test
+    fun `네이티브 백엔드 번호는 gguf_backend_h의 GgufBackendKind와 같다`() {
+        assertEquals(0, GgufBackend.CPU.nativeId)
+        assertEquals(1, GgufBackend.VULKAN.nativeId)
+        assertEquals(2, GgufBackend.OPENCL.nativeId)
     }
 }

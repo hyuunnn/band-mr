@@ -36,10 +36,12 @@ enum class StemLayout(
  * 분리 모델 실행 런타임.
  *
  * ONNX Runtime은 WebGPU/CPU, GGUF는 ggml Vulkan/CPU를 쓴다.
+ * [openCl]은 GPU 방식을 OpenCL로 골랐을 때 실행할 수 있는지다. ONNX Runtime에는 OpenCL 경로가 없고,
+ * Demucs GGUF 그래프는 ggml OpenCL에 없는 연산(ROLL)을 쓴다.
  */
-enum class ModelRuntime {
+enum class ModelRuntime(val openCl: Boolean = false) {
     ONNX,
-    GGML_BS_ROFORMER,
+    GGML_BS_ROFORMER(openCl = true),
     GGML_DEMUCS,
 }
 
@@ -126,7 +128,7 @@ enum class Tier(
         approxSizeMb = 152,
     ),
     /**
-     * BS-Roformer SW 6스템 (FP16 GGUF). ggml Vulkan/CPU 엔진으로 4초(176400) 청크를 분리한다.
+     * BS-Roformer SW 6스템 (FP16 GGUF). ggml OpenCL/Vulkan/CPU 엔진으로 4초(176400) 청크를 분리한다.
      * 시간축·주파수축 어텐션은 ggml Flash Attention으로 처리해 큰 점수 텐서 생성을 줄인다.
      * GGUF 출력 순서는 bass, drums, other, vocals, guitar, piano다.
      */

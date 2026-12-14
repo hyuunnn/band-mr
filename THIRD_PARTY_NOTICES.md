@@ -102,7 +102,7 @@ studio409 모델 카드의 MIT 표기와 별개로, ONNX 모델 카드는 MIT가
 
 ## BSRoformer.cpp / stems.cpp / ggml
 
-BS-Roformer 6스템의 온디바이스 Vulkan/CPU 추론에
+BS-Roformer 6스템의 온디바이스 OpenCL/Vulkan/CPU 추론에
 [chenmozhijin/BSRoformer.cpp](https://github.com/chenmozhijin/BSRoformer.cpp)와
 [ggml-org/ggml](https://github.com/ggml-org/ggml)을 사용합니다. Demucs 4·6스템 GGUF의 그래프, STFT와 가중치 로더는
 [stems.cpp `ea608c2`](https://github.com/betweentwomidnights/stems.cpp/tree/ea608c2a1f2db45a6aac5d4c23bf9446ff9a1548)에서 가져와
@@ -136,10 +136,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Vulkan-Headers / SPIRV-Headers
+## Vulkan-Headers / SPIRV-Headers / OpenCL-Headers
 
 ggml Vulkan 백엔드 빌드 시 [KhronosGroup/Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers)(Apache License 2.0)와
-[KhronosGroup/SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers)(MIT License) 헤더를 사용합니다.
+[KhronosGroup/SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers)(MIT License) 헤더를,
+ggml OpenCL 백엔드 빌드 시 [KhronosGroup/OpenCL-Headers](https://github.com/KhronosGroup/OpenCL-Headers)(Apache License 2.0) 헤더를 사용합니다.
 Copyright The Khronos Group Inc.
 
 ## ONNX Runtime

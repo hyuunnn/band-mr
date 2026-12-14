@@ -19,6 +19,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.BandMR">
 
+        <!-- ggml OpenCL 백엔드가 기기의 OpenCL 드라이버를 런타임에 연다. 없는 기기에서는 Vulkan으로 넘어간다 -->
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
