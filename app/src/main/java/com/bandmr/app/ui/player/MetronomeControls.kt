@@ -339,6 +339,7 @@ internal fun MetronomeToolPage(
             style = state.metronomeStyle,
             barBeats = state.grid.barBeats,
             animate = playing && (state.enabled || state.count > 0),
+            clickEnabled = state.enabled,
             onClick = state.onEditStyle,
         )
 
@@ -697,16 +698,20 @@ private fun RhythmVisual(
     style: MetronomeStyle,
     barBeats: Int,
     animate: Boolean,
+    clickEnabled: Boolean,
     onClick: () -> Unit,
 ) {
     val includeScrollBeats = style == MetronomeStyle.RHYTHM_SCROLL
-    LaunchedEffect(songId, animate, includeScrollBeats) {
+    LaunchedEffect(songId, animate, clickEnabled, includeScrollBeats) {
         if (!animate) {
             visual.value = null
             return@LaunchedEffect
         }
         while (isActive) {
-            withFrameNanos { visual.value = player.metronomeVisual(songId, includeScrollBeats) }
+            val drawn = withFrameNanos {
+                player.metronomeVisual(songId, includeScrollBeats).also { visual.value = it }
+            }
+            if (drawn == null && !clickEnabled && player.countInBeat(songId) == null) break
         }
     }
     Box(
