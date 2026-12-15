@@ -234,6 +234,7 @@ private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
     var checking by remember { mutableStateOf(false) }
     var openClUnavailable by remember { mutableStateOf(false) }
     val selectable = enabled && !checking
+    LaunchedEffect(enabled) { openClUnavailable = false }
 
     Text("GPU 방식", style = MaterialTheme.typography.titleSmall)
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -244,20 +245,25 @@ private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
                     enabled = selectable,
                     role = Role.RadioButton,
                     onClick = {
-                        scope.launch {
-                            if (method == GpuMethod.OPENCL) {
-                                checking = true
+                        if (checking) return@selectable
+                        if (method == selected) {
+                            openClUnavailable = false
+                            return@selectable
+                        }
+                        if (method == GpuMethod.OPENCL) {
+                            checking = true
+                            scope.launch {
                                 val available = try {
                                     withContext(Dispatchers.IO) { GgufNativeLibrary.openClAvailable() }
                                 } finally {
                                     checking = false
                                 }
                                 openClUnavailable = !available
-                                if (!available) return@launch
-                            } else {
-                                openClUnavailable = false
+                                if (available) Locator.settings.setGpuMethod(method)
                             }
-                            Locator.settings.setGpuMethod(method)
+                        } else {
+                            openClUnavailable = false
+                            scope.launch { Locator.settings.setGpuMethod(method) }
                         }
                     },
                 ),
@@ -276,7 +282,7 @@ private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
             }
         }
     }
-    if (openClUnavailable) {
+    if (enabled && openClUnavailable) {
         Text(
             "이 기기에서는 OpenCL을 사용할 수 없어요.",
             style = MaterialTheme.typography.bodySmall,

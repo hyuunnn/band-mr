@@ -101,7 +101,7 @@ add_library(bandmr_opencl STATIC
 target_include_directories(bandmr_opencl PRIVATE ${OpenCL_INCLUDE_DIR})
 target_compile_definitions(bandmr_opencl PRIVATE CL_TARGET_OPENCL_VERSION=300)
 target_compile_options(bandmr_opencl PRIVATE -fvisibility=hidden)
-target_link_libraries(bandmr_opencl PRIVATE ${CMAKE_DL_LIBS})
+target_link_libraries(bandmr_opencl PRIVATE ${CMAKE_DL_LIBS} log)
 
 # Provide a host toolchain for ggml-vulkan's ExternalProject(vulkan-shaders-gen) so it uses the
 # host compiler and inherits AGP's Ninja (CMAKE_MAKE_PROGRAM) even when ninja is not on system PATH.

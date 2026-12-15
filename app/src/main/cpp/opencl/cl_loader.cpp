@@ -2,7 +2,12 @@
 // JNI 라이브러리 전체가 로드되지 않으므로, ggml-opencl이 처음 부르는 clGetPlatformIDs에서 dlopen한다.
 // 라이브러리나 필수 함수가 하나라도 없으면 오류를 돌려줘 ggml이 OpenCL 장치를 0개로 보게 한다.
 #include <CL/cl.h>
+#include <android/log.h>
 #include <dlfcn.h>
+
+#include <array>
+#include <cstddef>
+#include <iterator>
 
 extern "C" {
 
@@ -18,6 +23,8 @@ long bandmr_cl_unavailable() { return -1; }
 }
 
 namespace {
+
+constexpr const char* kTag = "BandMrOpenCl";
 
 using GetPlatformIds = cl_int (*)(cl_uint, cl_platform_id*, cl_uint*);
 
@@ -39,18 +46,33 @@ const Slot kSlots[] = {
 
 GetPlatformIds LoadOpenCl() {
     void* library = dlopen("libOpenCL.so", RTLD_NOW | RTLD_LOCAL);
-    if (!library) return nullptr;
+    if (!library) {
+        const char* err = dlerror();
+        __android_log_print(
+            ANDROID_LOG_WARN, kTag,
+            "Failed to dlopen libOpenCL.so: %s", err ? err : "unknown"
+        );
+        return nullptr;
+    }
     void* getPlatformIds = dlsym(library, "clGetPlatformIDs");
     bool complete = getPlatformIds != nullptr;
-    for (const Slot& slot : kSlots) {
-        if (slot.required && !dlsym(library, slot.name)) complete = false;
+    if (!getPlatformIds) {
+        __android_log_print(ANDROID_LOG_WARN, kTag, "Missing required OpenCL symbol: clGetPlatformIDs");
+    }
+    std::array<void*, std::size(kSlots)> resolved{};
+    for (std::size_t i = 0; i < std::size(kSlots); ++i) {
+        resolved[i] = dlsym(library, kSlots[i].name);
+        if (kSlots[i].required && !resolved[i]) {
+            __android_log_print(ANDROID_LOG_WARN, kTag, "Missing required OpenCL symbol: %s", kSlots[i].name);
+            complete = false;
+        }
     }
     if (!complete) {
         dlclose(library);
         return nullptr;
     }
-    for (const Slot& slot : kSlots) {
-        if (void* function = dlsym(library, slot.name)) *slot.pointer = function;
+    for (std::size_t i = 0; i < std::size(kSlots); ++i) {
+        if (resolved[i]) *kSlots[i].pointer = resolved[i];
     }
     return reinterpret_cast<GetPlatformIds>(getPlatformIds);
 }
