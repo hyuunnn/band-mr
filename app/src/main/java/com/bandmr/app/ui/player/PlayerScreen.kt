@@ -98,7 +98,6 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
@@ -136,10 +135,9 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
     var semitones by parameters::semitones
     var speed by parameters::speed
     var vocalStrength by remember { mutableFloatStateOf(1f) }
-    var dragging by remember { mutableStateOf(false) }
-    var dragPosMs by remember { mutableFloatStateOf(0f) }
-    var lastScrubSeekAt by remember { mutableLongStateOf(0L) }
-    var posMs by remember { mutableLongStateOf(0L) }
+    var dragging by remember(songId) { mutableStateOf(false) }
+    var dragPosMs by remember(songId) { mutableFloatStateOf(0f) }
+    var lastScrubSeekAt by remember(songId) { mutableLongStateOf(0L) }
     var waveformPeaks by remember(songId) { mutableStateOf<FloatArray?>(null) }
     val exportStates by Locator.exportTasks.states.collectAsState()
     val exportStatus = exportStates[songId]
@@ -205,15 +203,19 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
             playbackNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+    val loadedSongId by ctrl.loadedSongId.collectAsState()
+    val loadEpoch by ctrl.loadEpoch.collectAsState()
     val seekEpoch by ctrl.seekEpoch.collectAsState()
-    // 위치는 재생 중에만 주기적으로 읽는다. 멈춰 있으면 시크·해제·준비 상태가 바뀔 때 한 번만 읽는다.
-    LaunchedEffect(playing, seekEpoch, releaseEpoch, preparingSongId) {
-        posMs = ctrl.positionMs()
-        while (playing) {
-            delay(200)
-            posMs = ctrl.positionMs()
-        }
-    }
+    var posMs by rememberPlayerPositionMs(
+        songId = songId,
+        loadedSongId = loadedSongId,
+        loadEpoch = loadEpoch,
+        playing = playing,
+        seekEpoch = seekEpoch,
+        releaseEpoch = releaseEpoch,
+        preparingSongId = preparingSongId,
+        readPositionMs = ctrl::positionMs,
+    )
 
     val s = song
     if (s == null) {
@@ -335,7 +337,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
         val onSetLoopPoint: (Boolean) -> Unit = remember(songId, parameters, ctrl, scope) {
             { isStart ->
                 val mark = if (dragging) dragPosMs.toLong() else ctrl.positionMs()
-                val loaded = ctrl.durationMs.value
+                val loaded = if (ctrl.currentSongId() == songId) ctrl.durationMs.value else 0L
                 val duration = if (loaded > 0) loaded else currentSongDurationMs
                 val (start, end) = PlaybackLoop.applyPoint(
                     parameters.loopStartMs,
@@ -366,7 +368,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
         TransportCard(
             songId = songId,
             ctrl = ctrl,
-            durationMs = if (loadedDurationMs > 0) loadedDurationMs else s.durationMs,
+            durationMs = displayDurationMs(songId, loadedSongId, loadedDurationMs, s.durationMs),
             posMs = posMs,
             dragging = dragging,
             dragPosMs = dragPosMs,
@@ -597,8 +599,10 @@ private fun TransportCard(
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            val rawDisplayPosMs = if (dragging) dragPosMs.toLong() else posMs
+            val displayPosMs = if (durationMs > 0) rawDisplayPosMs.coerceIn(0L, durationMs) else rawDisplayPosMs.coerceAtLeast(0L)
             Text(
-                formatTime(if (dragging) dragPosMs.toLong() else posMs),
+                formatTime(displayPosMs),
                 style = MaterialTheme.typography.labelMedium,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.primary,

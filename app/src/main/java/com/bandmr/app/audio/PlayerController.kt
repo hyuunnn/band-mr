@@ -78,6 +78,12 @@ class PlayerController(private val context: Context) {
     val isPlaying = MutableStateFlow(false)
     val durationMs = MutableStateFlow(0L)
 
+    /** 현재 컨트롤러에 로드된 곡 id. 새 곡 진입 직후 이전 곡의 위치·길이를 읽지 않게 구분한다. */
+    val loadedSongId = MutableStateFlow<Long?>(null)
+
+    /** 엔진 로드·캐시 준비 완료 때마다 증가한다. 곡 전환과 재준비 뒤 화면 위치·알림 세션을 동기화한다. */
+    val loadEpoch = MutableStateFlow(0)
+
     /** 알림 등에 표시할 현재 곡 제목 */
     val nowPlayingTitle = MutableStateFlow<String?>(null)
 
@@ -216,7 +222,6 @@ class PlayerController(private val context: Context) {
         if (waitingToPlay && songChanged && !wasPlaying) abandonFocus()
         aiMode = newAiMode
         currentSong = song
-        nowPlayingTitle.value = song.title
         registerNoisyReceiver()
 
         if (aiMode) {
@@ -234,6 +239,10 @@ class PlayerController(private val context: Context) {
             clearPendingResume(song.id)
             if (wasPlaying && !isPlaying.value) abandonFocus()
         }
+        // 위치·길이·재생 상태가 모두 맞춰진 뒤 공개해야 화면과 알림이 이전 곡 값을 읽지 않는다.
+        loadedSongId.value = song.id
+        nowPlayingTitle.value = song.title
+        loadEpoch.value += 1
     }
 
     private fun loadMixer(song: Song, gains: FloatArray, semi: Int, speed: Float, wasPlaying: Boolean, pos: Long) {
@@ -363,6 +372,7 @@ class PlayerController(private val context: Context) {
                     snapIntoLoopIfNeeded()
                     if (resume && pendingPlayback.value) player.play(withCountIn = pendingCountIn)
                     isPlaying.value = player.isPlaying
+                    loadEpoch.value += 1
                 } else {
                     // 준비는 성공했는데 캐시를 열지 못한 경우(위에서 그 캐시를 버렸다).
                     // 실패를 노출해야 재생 버튼이 실제 재시도 진입점이 된다 — 조용히 지나가면
@@ -551,6 +561,7 @@ class PlayerController(private val context: Context) {
         // 주의: scope는 취소하지 않는다. 싱글턴 컨트롤러에서 cancel하면
         // 이후 모든 캐시 준비 코루틴이 조용히 무시된다(문구만 남는 버그).
         currentSong = null
+        loadedSongId.value = null
         nowPlayingTitle.value = null
         isPlaying.value = false
         durationMs.value = 0L

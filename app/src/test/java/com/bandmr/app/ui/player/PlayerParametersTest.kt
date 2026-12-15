@@ -169,6 +169,70 @@ class PlayerParametersTest {
         }
     }
 
+    @Test
+    fun `일시정지된 다른 곡에서 새 곡으로 진입하면 이전 곡 위치를 읽지 않고 로드 뒤 새 위치를 반영한다`() = runTest {
+        withPlayer(initial = null) { player ->
+            player.observedSongId.longValue = 3L
+            player.loadedSongId.value = 5L
+            player.enginePositionMs = 232_000L // 곡 #5의 3:52
+            player.recompose()
+            assertEquals(0L, player.posMs)
+
+            // 곡 #3이 Room에서 도착해 ensureLoaded가 0:00으로 전환한다.
+            player.enginePositionMs = 0L
+            player.loadedSongId.value = 3L
+            player.loadEpoch.intValue++
+            player.recompose()
+            assertEquals(0L, player.posMs)
+
+            // A-B 구간이 걸린 곡 로드처럼 엔진이 시작 위치를 이동시킨 경우도 반영한다.
+            player.enginePositionMs = 30_000L
+            player.loadEpoch.intValue++
+            player.recompose()
+            assertEquals(30_000L, player.posMs)
+        }
+    }
+
+    @Test
+    fun `같은 곡에 다시 진입하면 일시정지된 현재 위치를 유지한다`() = runTest {
+        withPlayer(initial = null) { player ->
+            player.observedSongId.longValue = 5L
+            player.loadedSongId.value = 5L
+            player.enginePositionMs = 232_000L
+            player.recompose()
+            assertEquals(232_000L, player.posMs)
+        }
+    }
+
+    @Test
+    fun `해제 후에는 위치를 비우고 재로드되면 새 위치를 반영한다`() = runTest {
+        withPlayer(initial = null) { player ->
+            player.observedSongId.longValue = 5L
+            player.loadedSongId.value = 5L
+            player.enginePositionMs = 45_000L
+            player.recompose()
+            assertEquals(45_000L, player.posMs)
+
+            player.loadedSongId.value = null
+            player.releaseEpoch.intValue++
+            player.recompose()
+            assertEquals(0L, player.posMs)
+
+            player.enginePositionMs = 12_000L
+            player.loadedSongId.value = 5L
+            player.loadEpoch.intValue++
+            player.recompose()
+            assertEquals(12_000L, player.posMs)
+        }
+    }
+
+    @Test
+    fun `다른 곡이 로드된 상태에서는 엔진 길이 대신 현재 곡 길이를 표시한다`() {
+        assertEquals(195_000L, displayDurationMs(songId = 3L, loadedSongId = 5L, loadedDurationMs = 251_000L, fallbackDurationMs = 195_000L))
+        assertEquals(194_800L, displayDurationMs(songId = 3L, loadedSongId = 3L, loadedDurationMs = 194_800L, fallbackDurationMs = 195_000L))
+        assertEquals(195_000L, displayDurationMs(songId = 3L, loadedSongId = 3L, loadedDurationMs = 0L, fallbackDurationMs = 195_000L))
+    }
+
     private suspend fun TestScope.withPlayer(initial: Song? = song(), test: suspend (Player) -> Unit) {
         val clock = object : MonotonicFrameClock {
             override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R = onFrame(System.nanoTime())
@@ -195,6 +259,16 @@ class PlayerParametersTest {
                         current.speed, current.loopStartMs, current.loopEndMs,
                     )
                 }
+                player.posMsState = rememberPlayerPositionMs(
+                    songId = player.observedSongId.longValue,
+                    loadedSongId = player.loadedSongId.value,
+                    loadEpoch = player.loadEpoch.intValue,
+                    playing = player.playing.value,
+                    seekEpoch = player.seekEpoch.intValue,
+                    releaseEpoch = player.releaseEpoch.intValue,
+                    preparingSongId = player.preparingSongId.value,
+                    readPositionMs = { player.enginePositionMs },
+                )
             }
             player.recompose()
             test(player)
@@ -210,6 +284,14 @@ class PlayerParametersTest {
         val aiOn = mutableStateOf(true)
         val releaseEpoch = mutableIntStateOf(0)
         val observedSongId = mutableLongStateOf(1)
+        val loadedSongId = mutableStateOf<Long?>(null)
+        val loadEpoch = mutableIntStateOf(0)
+        val playing = mutableStateOf(false)
+        val seekEpoch = mutableIntStateOf(0)
+        val preparingSongId = mutableStateOf<Long?>(null)
+        var enginePositionMs = 0L
+        lateinit var posMsState: androidx.compose.runtime.MutableLongState
+        val posMs: Long get() = posMsState.longValue
         private val incomingSongs = mutableMapOf<Long, MutableSharedFlow<Song?>>()
         var songState: PlayerSongState = PlayerSongState.Loading
         fun incoming(id: Long) = incomingSongs.getOrPut(id) { MutableSharedFlow(replay = 1) }

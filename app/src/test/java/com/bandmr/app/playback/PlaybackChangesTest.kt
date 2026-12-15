@@ -17,7 +17,7 @@ class PlaybackChangesTest {
         val title = MutableStateFlow<String?>("song")
         val observed = mutableListOf<Pair<String?, Boolean>>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            collectPlaybackChanges(playing, title, MutableStateFlow(false)) { observed += title.value to playing.value }
+            collectPlaybackChanges(playing, title, MutableStateFlow(false), MutableStateFlow(0)) { observed += title.value to playing.value }
         }
         runCurrent()
         title.value = null
@@ -35,7 +35,7 @@ class PlaybackChangesTest {
             val title = MutableStateFlow<String?>("song")
             val observed = mutableListOf<Pair<String?, Boolean>>()
             val observer = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-                collectPlaybackChanges(playing, title, MutableStateFlow(false)) { observed += title.value to playing.value }
+                collectPlaybackChanges(playing, title, MutableStateFlow(false), MutableStateFlow(0)) { observed += title.value to playing.value }
             }
             runCurrent()
             playing.value = false
@@ -54,11 +54,28 @@ class PlaybackChangesTest {
         val pending = MutableStateFlow(true)
         val observed = mutableListOf<Boolean>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            collectPlaybackChanges(playing, title, pending) { observed += playing.value || pending.value }
+            collectPlaybackChanges(playing, title, pending, MutableStateFlow(0)) { observed += playing.value || pending.value }
         }
         runCurrent()
         pending.value = false
         runCurrent()
         assertEquals(listOf(true, false), observed)
+    }
+
+    @Test
+    fun `제목과 재생 상태가 같아도 loadEpoch가 오르면 세션을 다시 갱신한다`() = runTest {
+        val playing = MutableStateFlow(false)
+        val title = MutableStateFlow<String?>("같은 제목")
+        val pending = MutableStateFlow(false)
+        val loadEpoch = MutableStateFlow(0)
+        var updates = 0
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            collectPlaybackChanges(playing, title, pending, loadEpoch) { updates++ }
+        }
+        runCurrent()
+        assertEquals(1, updates)
+        loadEpoch.value = 1
+        runCurrent()
+        assertEquals(2, updates)
     }
 }

@@ -67,6 +67,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - `StemMixPlayer.renderChunk`는 양수를 반환한다. 입력이 없으면 무음, 닫힌 리더 예외는 스템별로 처리한다.
 - 엔진은 `renderChunk`의 0을 곡 끝으로 보고 랩·종료하고, 음수는 읽기 실패로 보고 랩 없이 종료한다. A-B 시작점에서 0이 나와도 종료한다(같은 지점으로 되돌아가 무한 반복하지 않게 한다).
 - `ensureLoaded`는 `separatedTier`·`stemsDir` 변경 시 믹서를 다시 연다. 게인·키·배속은 setter로 적용한다.
+- 플레이어의 위치·길이는 `loadedSongId == songId`일 때만 컨트롤러에서 읽고, `ensureLoaded`·캐시 준비 완료의 `loadEpoch`로 재동기화한다(같은 제목 곡 전환 시 알림 세션도 함께 갱신한다).
 - 화면 편집값은 곡을 처음 열 때 저장값으로 초기화한다. 같은 곡의 엔진 재준비는 현재 편집값을 유지한다.
 - 플레이어의 곡 로딩과 실제 곡 부재를 구분한다. 곡 부재는 안내와 라이브러리 이동을 제공하고, 처음 읽은 목록 캐시를 편집값 초기화에 재사용하지 않는다.
 - A-B 반복은 오디오 스레드에서 처리한다. B까지 큐에 쓴 샘플을 보존하고 다음 청크를 A부터 이어 쓴다. 곡 전환은 `setLoop(..., apply=false)` 후 새 엔진에 적용한다.

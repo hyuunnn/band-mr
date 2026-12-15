@@ -85,7 +85,10 @@ class PlaybackService : Service() {
         }
         scope.launch {
             val ctrl = Locator.playerController
-            collectPlaybackChanges(ctrl.isPlaying, ctrl.nowPlayingTitle, ctrl.pendingPlayback, ::updateNotification)
+            collectPlaybackChanges(
+                ctrl.isPlaying, ctrl.nowPlayingTitle, ctrl.pendingPlayback, ctrl.loadEpoch,
+                ::updateNotification,
+            )
         }
         // 앱에서 시크(파형 스크럽·점프 버튼)하면 알림 진행바도 즉시 따라가게 한다
         scope.launch {
@@ -357,14 +360,15 @@ class PlaybackService : Service() {
     }
 }
 
-/** 제목과 재생 상태 중 어느 쪽이 마지막에 바뀌어도 최종 상태로 알림을 갱신한다. */
+/** 제목·재생 상태·로드 중 어느 쪽이 바뀌어도 최종 상태로 알림과 세션을 갱신한다. */
 internal suspend fun collectPlaybackChanges(
     playing: StateFlow<Boolean>,
     title: StateFlow<String?>,
     pending: StateFlow<Boolean>,
+    loadEpoch: StateFlow<Int>,
     onChanged: () -> Unit,
 ) {
-    combine(playing, title, pending) { _, _, _ -> Unit }.collect { onChanged() }
+    combine(playing, title, pending, loadEpoch) { _, _, _, _ -> Unit }.collect { onChanged() }
 }
 
 /**
