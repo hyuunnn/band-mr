@@ -50,10 +50,10 @@ struct Inference::GraphState {
     }
 };
 
-Inference::Inference(const std::string& model_path, bool use_gpu, int num_threads)
+Inference::Inference(const std::string& model_path, int backend_kind, int num_threads)
     : scratch_(std::make_unique<CpuScratch>()) {
     model_ = std::make_unique<BSRoformer>();
-    model_->Initialize(model_path, use_gpu, num_threads);
+    model_->Initialize(model_path, backend_kind, num_threads);
 }
 
 const char* Inference::GetBackendName() const {

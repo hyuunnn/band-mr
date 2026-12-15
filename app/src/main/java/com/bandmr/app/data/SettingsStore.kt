@@ -31,6 +31,7 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     private val vocalStrengthKey = floatPreferencesKey("vocal_strength")
     private val designKey = stringPreferencesKey("app_design")
     private val gpuAccelerationKey = booleanPreferencesKey("gpu_acceleration")
+    private val gpuMethodKey = stringPreferencesKey("gpu_method")
     private val beatModelKey = stringPreferencesKey("beat_model")
     private val metronomeStyleKey = stringPreferencesKey("metronome_style")
     private val librarySortKey = stringPreferencesKey("library_sort")
@@ -52,9 +53,15 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     val vocalStrength: Flow<Float> =
         dataStore.data.map { it[vocalStrengthKey] ?: 1f }
 
-    /** AI 분리 시 WebGPU(Vulkan) 가속 사용 여부 (기본 켜짐, 오류 시 CPU 자동 폴백) */
+    /** AI 분리를 GPU로 할지 여부 (기본 켜짐). 켜져 있으면 GPU로만, 꺼져 있으면 CPU로만 분리한다 */
     val gpuAcceleration: Flow<Boolean> =
         dataStore.data.map { it[gpuAccelerationKey] ?: true }
+
+    val gpuMethod: Flow<GpuMethod> = dataStore.data.map { GpuMethod.fromId(it[gpuMethodKey]) }
+
+    suspend fun setGpuMethod(method: GpuMethod) {
+        dataStore.edit { it[gpuMethodKey] = method.id }
+    }
 
     internal val beatModel: Flow<BeatModel> = dataStore.data.map { BeatModel.fromId(it[beatModelKey]) }
     val metronomeStyle: Flow<MetronomeStyle> = dataStore.data.map { MetronomeStyle.fromId(it[metronomeStyleKey]) }

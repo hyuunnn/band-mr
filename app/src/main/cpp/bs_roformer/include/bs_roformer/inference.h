@@ -8,7 +8,7 @@ class BSRoformer;
 
 class Inference {
 public:
-    Inference(const std::string& model_path, bool use_gpu, int num_threads);
+    Inference(const std::string& model_path, int backend_kind, int num_threads);
     ~Inference();
 
     const char* GetBackendName() const;

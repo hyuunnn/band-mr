@@ -21,10 +21,11 @@ import java.nio.FloatBuffer
  * 잡고 OS에 반환하지 않아서, 세션을 살려두면 분리 후에도 메모리가 그대로 유지된다.
  * 세션 오픈은 1초 남짓이고 분리는 곡당 수 분이므로 재사용 이득이 없다.
  *
- * [preferGpu]=true이고 기기에서 WebGPU(Vulkan) EP가 지원되면 GPU를 먼저 시도한다.
- * 세션 생성·추론 오류나 출력 비정상(NaN/Inf) 시 GPU 세션을 닫고 부분 파일을 지운 뒤 CPU로 폴백한다.
+ * [preferGpu]=true이면 WebGPU(Vulkan) EP로만 실행한다.
+ * 세션 생성·추론 오류나 출력 비정상(NaN/Inf) 시 GPU 세션을 닫고 부분 파일을 지운 뒤 [GpuSeparationException]으로 끝낸다.
+ * CPU로 넘기지 않으며, CPU 실행은 [separate]의 `preferGpu`가 거짓일 때만 한다.
  *
- * GPU 드라이버가 네이티브에서 죽거나 멈추면 예외가 오지 않고 프로세스가 끝나 폴백할 기회가 없다.
+ * GPU 드라이버가 네이티브에서 죽거나 멈추면 예외가 오지 않고 프로세스가 끝난다.
  * 그래서 GPU를 시도하는 동안 [separate]의 `gpuAttemptMarker` 파일을 두고, 다음 분리가
  * [gpuCrashedLastTime]으로 남은 표시를 보고 GPU를 끈다.
  */
@@ -42,15 +43,14 @@ class DemucsSeparator {
         gpuAttemptMarker: File? = null,
         onProgress: (Float, String) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
-    ): Map<Stem, File> = runWithGpuFallback(
+    ): Map<Stem, File> = runOnSelectedBackend(
         preferGpu = preferGpu,
         gpuAvailable = isWebGpuAvailable(),
         gpuAttemptMarker = gpuAttemptMarker,
         isCancelled = isCancelled,
-        onFallback = { error ->
-            Log.w(TAG, "WebGPU 분리 실패, CPU로 폴백합니다: ${error.message}", error)
+        onGpuFailure = { error ->
+            Log.w(TAG, "WebGPU 분리 실패: ${error.message}", error)
             outDir.deleteRecursively()
-            onProgress(0f, "CPU로 전환 중…")
         },
         runOn = { backend ->
             runWithSession(backend, modelFile, config, inputWav, outDir, segmentSamples, onProgress, isCancelled)

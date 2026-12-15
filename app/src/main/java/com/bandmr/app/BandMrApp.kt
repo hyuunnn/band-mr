@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.io.File
 
 private const val TAG = "BandMrApp"
 
@@ -39,8 +40,13 @@ class BandMrApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // ggml-vulkan 첫 구간 배치 크기를 단일 스레드 시작 시점에 제한해 Adreno TDR과 setenv 경합을 막는다.
+        // ggml-vulkan이 한 번에 제출하는 노드 수를 기본 100에서 20으로 줄인다. ggml은 엔진을 연 뒤 첫 추론에서는
+        // 연산량 기준으로 나누지 않고 이 개수로만 끊는데, BS-Roformer는 100노드 한 묶음이 Adreno 830의 워치독(TDR)에
+        // 걸려 DeviceLost로 끝난다. 분리마다 엔진을 새로 열기 때문에 매번 첫 구간이 해당한다.
+        // setenv는 다른 스레드의 getenv와 겹치면 안 되므로 스레드가 생기기 전인 여기서 한다.
         runCatching { Os.setenv("GGML_VK_MAX_NODES_PER_SUBMIT", "20", false) }
+        // ggml-opencl이 컴파일한 커널을 다음 실행에서 다시 쓰게 한다. 없으면 분리를 열 때마다 수십 초씩 다시 컴파일한다.
+        runCatching { Os.setenv("GGML_OPENCL_KERNEL_CACHE_DIR", File(codeCacheDir, "opencl-kernels").path, false) }
         Locator.init(this)
         BackgroundTransfers.onTaskStarted = { TransferService.start(this) }
         cleanUpStaleFiles()

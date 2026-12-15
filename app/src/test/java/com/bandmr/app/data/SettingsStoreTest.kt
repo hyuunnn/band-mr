@@ -88,6 +88,19 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `GPU 방식은 기본 Vulkan이고 고른 방식을 저장한다`() = runTest {
+        val settings = settings()
+        assertEquals(GpuMethod.VULKAN, settings.gpuMethod.first())
+        settings.setGpuMethod(GpuMethod.OPENCL)
+        assertEquals(GpuMethod.OPENCL, settings.gpuMethod.first())
+        settings.setGpuMethod(GpuMethod.VULKAN)
+        assertEquals(GpuMethod.VULKAN, settings.gpuMethod.first())
+
+        assertEquals(GpuMethod.VULKAN, GpuMethod.fromId(null))
+        assertEquals(GpuMethod.VULKAN, GpuMethod.fromId("webgpu"))
+    }
+
+    @Test
     fun `BPM 모델은 기본 소형이고 다운로드 완료 시 수동 선택을 덮지 않는다`() = runTest {
         val settings = settings()
         assertEquals(BeatModel.SMALL, settings.beatModel.first())

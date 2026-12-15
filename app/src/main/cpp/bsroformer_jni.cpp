@@ -1,4 +1,5 @@
 #include "bs_roformer/inference.h"
+#include "gguf_backend.h"
 #include <android/log.h>
 #include <jni.h>
 #include <cstdint>
@@ -30,7 +31,7 @@ Java_com_bandmr_app_separation_BsRoformerNative_nativeOpen(
     JNIEnv* env,
     jclass,
     jstring jModelPath,
-    jboolean jUseGpu,
+    jint jBackend,
     jint jNumThreads
 ) {
     if (jModelPath == nullptr) {
@@ -45,7 +46,7 @@ Java_com_bandmr_app_separation_BsRoformerNative_nativeOpen(
     std::string modelPath(pathChars);
     env->ReleaseStringUTFChars(jModelPath, pathChars);
     try {
-        auto* engine = new Inference(modelPath, jUseGpu == JNI_TRUE, static_cast<int>(jNumThreads));
+        auto* engine = new Inference(modelPath, static_cast<int>(jBackend), static_cast<int>(jNumThreads));
         __android_log_print(
             ANDROID_LOG_INFO, kTag,
             "Opened BS-Roformer GGUF: backend=%s stems=%d sr=%d",
@@ -61,6 +62,11 @@ Java_com_bandmr_app_separation_BsRoformerNative_nativeOpen(
         ThrowIllegalState(env, "Unknown native error opening BS-Roformer model");
         return 0;
     }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_bandmr_app_separation_GgufNativeLibrary_nativeOpenClAvailable(JNIEnv*, jclass) {
+    return IsGgufOpenClAvailable() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL

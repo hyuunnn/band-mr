@@ -1,0 +1,63 @@
+// libOpenCL.so는 공개 NDK 라이브러리가 아니라 기기에 없을 수 있다. 링크 의존성으로 두면 그런 기기에서
+// JNI 라이브러리 전체가 로드되지 않으므로, ggml-opencl이 처음 부르는 clGetPlatformIDs에서 dlopen한다.
+// 라이브러리나 필수 함수가 하나라도 없으면 오류를 돌려줘 ggml이 OpenCL 장치를 0개로 보게 한다.
+#include <CL/cl.h>
+#include <dlfcn.h>
+
+extern "C" {
+
+// 로드 전이거나 드라이버에 없는 함수는 여기로 온다. 반환값은 음수 오류 코드로 읽힌다.
+long bandmr_cl_unavailable() { return -1; }
+
+#define CL_FN(name) void* bandmr_cl_ptr_##name = reinterpret_cast<void*>(&bandmr_cl_unavailable);
+#define CL_FN_OPTIONAL(name) CL_FN(name)
+#include "cl_functions.def"
+#undef CL_FN
+#undef CL_FN_OPTIONAL
+
+}
+
+namespace {
+
+using GetPlatformIds = cl_int (*)(cl_uint, cl_platform_id*, cl_uint*);
+
+// CL_FN_OPTIONAL은 OpenCL 2.1·3.0에 추가된 함수다. ggml은 이를 지원하는 드라이버에서만 부르거나
+// 오류 반환을 처리하므로, 구형 드라이버에 없어도 나머지로 실행할 수 있다.
+struct Slot {
+    const char* name;
+    void** pointer;
+    bool required;
+};
+
+const Slot kSlots[] = {
+#define CL_FN(name) {#name, &bandmr_cl_ptr_##name, true},
+#define CL_FN_OPTIONAL(name) {#name, &bandmr_cl_ptr_##name, false},
+#include "cl_functions.def"
+#undef CL_FN
+#undef CL_FN_OPTIONAL
+};
+
+GetPlatformIds LoadOpenCl() {
+    void* library = dlopen("libOpenCL.so", RTLD_NOW | RTLD_LOCAL);
+    if (!library) return nullptr;
+    void* getPlatformIds = dlsym(library, "clGetPlatformIDs");
+    bool complete = getPlatformIds != nullptr;
+    for (const Slot& slot : kSlots) {
+        if (slot.required && !dlsym(library, slot.name)) complete = false;
+    }
+    if (!complete) {
+        dlclose(library);
+        return nullptr;
+    }
+    for (const Slot& slot : kSlots) {
+        if (void* function = dlsym(library, slot.name)) *slot.pointer = function;
+    }
+    return reinterpret_cast<GetPlatformIds>(getPlatformIds);
+}
+
+} // namespace
+
+extern "C" cl_int clGetPlatformIDs(cl_uint num_entries, cl_platform_id* platforms, cl_uint* num_platforms) {
+    static const GetPlatformIds real = LoadOpenCl();
+    return real ? real(num_entries, platforms, num_platforms) : CL_DEVICE_NOT_FOUND;
+}

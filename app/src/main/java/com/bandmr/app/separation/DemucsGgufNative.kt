@@ -6,9 +6,9 @@ import java.io.File
 internal object DemucsGgufNative {
     private const val CPU_THREADS = 4
 
-    fun openEngine(file: File, backend: ExecutionBackend, segmentSamples: Int): GgufSeparator.ChunkEngine {
+    fun openEngine(file: File, backend: GgufBackend, segmentSamples: Int): GgufSeparator.ChunkEngine {
         GgufNativeLibrary.ensureLoaded()
-        val handle = nativeOpen(file.absolutePath, segmentSamples, backend == ExecutionBackend.GPU, CPU_THREADS)
+        val handle = nativeOpen(file.absolutePath, segmentSamples, backend.nativeId, CPU_THREADS)
         check(handle != 0L) { "Demucs 네이티브 엔진을 열지 못했습니다" }
         return Engine(handle)
     }
@@ -31,7 +31,7 @@ internal object DemucsGgufNative {
     }
 
     @JvmStatic
-    private external fun nativeOpen(path: String, segmentSamples: Int, useGpu: Boolean, threads: Int): Long
+    private external fun nativeOpen(path: String, segmentSamples: Int, backend: Int, threads: Int): Long
 
     @JvmStatic
     private external fun nativeGetNumStems(handle: Long): Int

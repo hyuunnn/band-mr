@@ -45,8 +45,10 @@ import androidx.compose.ui.unit.dp
 import com.bandmr.app.Locator
 import com.bandmr.app.R
 import com.bandmr.app.audio.MixCache
+import com.bandmr.app.data.GpuMethod
 import com.bandmr.app.io.CacheStorage
 import com.bandmr.app.rhythm.BeatModel
+import com.bandmr.app.separation.GgufNativeLibrary
 import com.bandmr.app.separation.ModelState
 import com.bandmr.app.separation.SepBus
 import com.bandmr.app.separation.SepState
@@ -70,6 +72,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     val currentTierId by Locator.settings.modelTier.collectAsState(initial = Tier.DEMUCS_6.id)
     val currentTier = Tier.fromId(currentTierId)
     val gpuAcceleration by Locator.settings.gpuAcceleration.collectAsState(initial = true)
+    val gpuMethod by Locator.settings.gpuMethod.collectAsState(initial = GpuMethod.VULKAN)
     val currentBeatModel by Locator.settings.beatModel.collectAsState(initial = BeatModel.SMALL)
     val modelStates by Locator.modelManager.states.collectAsState()
     val beatStates by Locator.beatModels.states.collectAsState()
@@ -142,13 +145,15 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("GPU 가속", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "지원 기기에서 GPU로 스템을 더 빠르게 분리해요. 분리 중에는 화면 반응이 다소 느려질 수 있고, 오류가 나면 자동으로 CPU로 전환돼요. GPU로 분리하던 중 앱이 꺼지면 다음 분리부터 이 설정이 꺼져요.",
+                        "지원 기기에서 GPU로 스템을 더 빠르게 분리해요. 분리 중에는 화면 반응이 다소 느려질 수 있어요. GPU로 분리하지 못하면 분리를 멈추고 알려 드리고, 이 설정을 끄면 CPU로 분리해요. GPU로 분리하던 중 앱이 꺼지면 다음 분리부터 이 설정이 꺼져요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Switch(checked = gpuAcceleration, onCheckedChange = null)
             }
+            HorizontalDivider()
+            GpuMethodSelector(selected = gpuMethod, enabled = gpuAcceleration)
         }
 
         SectionHeading(
@@ -218,6 +223,64 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                 pendingDeleteBeat = null
                 Locator.appScope.launch { Locator.beatModels.delete(model) }
             },
+        )
+    }
+}
+
+/** OpenCL은 고르기 전에 이 기기에서 쓸 수 있는지 확인하고, 쓸 수 없으면 선택을 바꾸지 않는다. */
+@Composable
+private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var openClUnavailable by remember { mutableStateOf(false) }
+    val selectable = enabled && !checking
+
+    Text("GPU 방식", style = MaterialTheme.typography.titleSmall)
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        GpuMethod.entries.forEach { method ->
+            Row(
+                Modifier.fillMaxWidth().selectable(
+                    selected = selected == method,
+                    enabled = selectable,
+                    role = Role.RadioButton,
+                    onClick = {
+                        scope.launch {
+                            if (method == GpuMethod.OPENCL) {
+                                checking = true
+                                val available = try {
+                                    withContext(Dispatchers.IO) { GgufNativeLibrary.openClAvailable() }
+                                } finally {
+                                    checking = false
+                                }
+                                openClUnavailable = !available
+                                if (!available) return@launch
+                            } else {
+                                openClUnavailable = false
+                            }
+                            Locator.settings.setGpuMethod(method)
+                        }
+                    },
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RadioButton(selected = selected == method, onClick = null, enabled = selectable)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(method.label, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        method.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+    if (openClUnavailable) {
+        Text(
+            "이 기기에서는 OpenCL을 사용할 수 없어요.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
         )
     }
 }
