@@ -33,20 +33,9 @@ abstract class AudioTrackEngine(
     private val beatClock = QueuedBeatClock()
     private var countIn: CountIn? = null
     private var countInFrame = 0L
-    private var countInOnPlay = true
 
     @Volatile
     internal var metronome: MetronomeSettings? = null
-        set(value) {
-            synchronized(stateLock) {
-                val previous = field
-                field = value
-                // 일시정지 중 카운트인을 새로 켜거나 박 수를 바꾸면 다음 재생에서 바로 카운트인한다.
-                if (!isPlaying && value != null && value.countInBeats > 0 && previous?.countInBeats != value.countInBeats) {
-                    countInOnPlay = true
-                }
-            }
-        }
 
     // wait/notify가 필요한 모니터 객체 — kotlin.Any에는 이 메서드가 없어 java.lang.Object를 쓴다
     protected val stateLock = Object()
@@ -152,12 +141,11 @@ abstract class AudioTrackEngine(
                 seekToFrame(PlaybackLoop.restartFrame(loopStartFrame, loopEndFrame) ?: 0)
             }
             val rhythm = metronome
-            if (withCountIn && countInOnPlay && rhythm != null && rhythm.countInBeats > 0) {
+            if (withCountIn && rhythm != null && rhythm.countInBeats > 0) {
                 val lead = rhythm.grid.countIn(framePos, rhythm.countInBeats)
                 countIn = lead
                 countInFrame = lead.firstFrame
             }
-            countInOnPlay = false
             isPlaying = true
             startEngineIfNeeded()
             stateLock.notifyAll()
@@ -170,7 +158,6 @@ abstract class AudioTrackEngine(
             val lead = output?.let { beatClock.at(it.playbackHead)?.countIn } ?: countIn
             if (lead != null) {
                 framePos = lead.endFrame
-                countInOnPlay = true
             }
             isPlaying = false
             discardQueuedOutput()
@@ -180,7 +167,6 @@ abstract class AudioTrackEngine(
     fun seekToFrame(frame: Long) {
         synchronized(stateLock) {
             framePos = frame.coerceIn(0, maxOf(0, totalFrames))
-            countInOnPlay = !isPlaying
             discardQueuedOutput()
         }
     }

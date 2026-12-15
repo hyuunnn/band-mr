@@ -231,6 +231,58 @@ class AudioTrackEngineTest {
     }
 
     @Test(timeout = 5000)
+    fun `본곡 재생 중 일시정지했다가 다시 재생하면 카운트인을 한다`() {
+        val leadFrames = PIPELINE_SAMPLE_RATE / 5 // 300 BPM, 한 박
+        val grid = BeatGrid.manual(300.0, 0)
+        val output = Output(capacityFrames = leadFrames + 10)
+        val engine = Engine(frames = 20_000, output = output)
+        try {
+            engine.metronome = MetronomeSettings(grid, false, 1, 60)
+            engine.play()
+            await { output.frames().size == leadFrames + 10 }
+            // 본곡 재생 중으로 playbackHead를 넘긴 뒤 일시정지한다.
+            output.head = (leadFrames + 5).toUInt()
+            engine.pause()
+            assertEquals(10L, engine.positionFrames())
+
+            val expectedLead = grid.countIn(10L, 1).let { (it.endFrame - it.firstFrame).toInt() }
+            val before = output.frames().size
+            output.capacityFrames = before + expectedLead + 4
+            engine.play()
+            await { output.frames().size == before + expectedLead + 4 }
+
+            assertEquals(1, engine.metronomeVisual()?.count)
+            val resumed = output.frames().drop(before)
+            assertTrue(resumed.take(expectedLead).any { it != 0 })
+            assertEquals(listOf(10, 11, 12, 13), resumed.subList(expectedLead, expectedLead + 4))
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun `withCountIn이 false이거나 재생 중 시크하면 카운트인 없이 바로 이어 재생한다`() {
+        val output = Output(capacityFrames = 4)
+        val engine = Engine(frames = 1_000, output = output)
+        try {
+            engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 0), false, 1, 60)
+            engine.seekToFrame(10)
+            engine.play(withCountIn = false)
+            await { output.frames().size == 4 }
+            assertEquals(listOf(10, 11, 12, 13), output.frames())
+            assertNull(engine.countInBeat())
+
+            engine.seekToFrame(50)
+            output.capacityFrames = 8
+            await { output.frames().size == 8 }
+            assertEquals(listOf(10, 11, 12, 13, 50, 51, 52, 53), output.frames())
+            assertNull(engine.countInBeat())
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
     fun `들리는 위치는 출력 큐에 쌓인 만큼 쓰기 위치보다 뒤에 있다`() {
         val output = Output(capacityFrames = 600)
         val engine = Engine(frames = 10_000, output = output)
@@ -481,7 +533,7 @@ class AudioTrackEngineTest {
     }
 
     private class Output(
-        private val capacityFrames: Int,
+        @Volatile var capacityFrames: Int,
         private val chunkFrames: Int = 1,
     ) : PlaybackOutput {
         private val written = mutableListOf<Int>()
