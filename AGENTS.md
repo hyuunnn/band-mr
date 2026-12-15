@@ -137,7 +137,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - Demucs GGUF는 OpenCL로 실행할 수 없다. 그래프의 `ROLL` 연산을 ggml OpenCL이 지원하지 않는다. OpenCL 대상 모델을 넓힐 때는 실기기에서 속도와 CPU 출력 대비 오차를 잰 뒤 `ModelRuntime.openCl`을 켠다.
 - OpenCL 커널 캐시는 `codeCacheDir/opencl-kernels`에 둔다(`GGML_OPENCL_KERNEL_CACHE_DIR`). 캐시가 없으면 엔진을 열 때마다 커널을 30초가량 다시 컴파일한다.
 - ggml OpenCL은 컨텍스트·커널·사전 할당 버퍼를 프로세스가 끝날 때까지 쥐고 있고 해제하는 API가 없다. OpenCL로 분리한 뒤 엔진을 닫아도 GPU 메모리가 남는다(SM-S931N 약 436MB, Vulkan은 약 26MB). 엔진을 닫는 코드의 결함으로 보고 고치지 않는다.
-- 양자화(Q8_0) GGUF는 ggml Vulkan에서 값이 유한한 채로 출력이 깨진다(SM-S931N의 BS-Roformer). NaN/Inf 검사에 걸리지 않으므로 BS-Roformer는 FP16을 유지하고, 양자화 모델을 추가할 때는 실기기에서 백엔드마다 CPU 출력과 대조한다. 측정은 [벤치마크 문서](docs/onnx-gguf-runtime-benchmark.md) 8장.
+- 양자화(Q8_0) GGUF는 ggml Vulkan에서 값이 유한한 채로 출력이 깨진다(SM-S931N의 BS-Roformer). NaN/Inf 검사에 걸리지 않으므로 BS-Roformer는 FP16을 유지한다. 측정은 [벤치마크 문서](docs/onnx-gguf-runtime-benchmark.md) 8장.
 - 추론은 `Tier.segmentSamples` 고정 shape, 마지막 청크는 0 패딩. 동적 축은 사용하지 않는다.
 - ONNX와 GGUF의 PCM 변환·오버랩·WAV 기록은 `separateStemChunks`를 사용한다. 읽은 프레임이 없거나 추론 출력의 샘플 수가 다르거나 비유한 값이 있으면 결과를 확정하지 않는다.
 - 분리 WakeLock은 구간 진행 콜백마다 다시 잡아 만료를 미룬다. BS-Roformer CPU 분리는 긴 곡에서 한 시간을 넘긴다.

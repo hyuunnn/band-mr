@@ -21,6 +21,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 4. **BS-Roformer SW 6스템 GGUF는 `ggml-vulkan` 기본 제출 크기(100노드) 조정으로 SM-S931N Vulkan 실행을 복구했다.**
    - 수정 전에는 1구간 첫 추론(`last_total_flops == 0`)에서 100개 연산 묶음(`181 ops, 262.77 GFLOP`)이 단일 Vulkan 커맨드 버퍼로 제출되며 Adreno 830(`0800.64.8`) 워치독(TDR)에 걸려 약 7.3초 시점에 `vk::Queue::submit: ErrorDeviceLost`로 실패해 CPU 폴백(30초 **375.7초**, 구간당 ~36.8초)으로 떨어졌다.
    - [BandMrApp.kt](../app/src/main/java/com/bandmr/app/BandMrApp.kt) `onCreate`에서 `Os.setenv("GGML_VK_MAX_NODES_PER_SUBMIT", "20", false)`로 제출 단위를 제한하자 30초 10구간이 **189.0초(1구간 14.2초, 전체 추론 중앙값 19.4초, GPU 점유 평균 94.0%, CPU 0.13코어, 피크 RSS 714 MiB)** 로 끝까지 통과했다(CPU 폴백 대비 약 **2.0배 빠르고 CPU 시간 61배 절감**). Demucs GGUF GPU 출력은 수정 전후 비트 단위로 완전히 동일했다(`max 0 LSB`).
+   - 2026-12-16에 현재 코드(FP16, 독립 실행 파일)로 다시 확인했다. 기본값(100)은 1구간에서 2회 모두 `vk::Queue::submit: ErrorDeviceLost`로 끝났고, 20은 2회 모두 3구간을 12.2~13.2초에 통과했다. 같은 날 앞서 기본값으로 1구간이 통과한 실행도 한 번 있어, 기본값이 매번 실패하는 것은 아니다. ggml은 엔진을 연 뒤 첫 추론에서만 연산량 기준 분할을 하지 않으므로(`last_total_flops == 0`) 분리마다 엔진을 여는 앱에서는 매번 첫 구간이 해당한다. Demucs 6스템 GGUF는 구간당 기본값 2.30~2.48초, 20에서 2.38~2.79초로 차이가 측정 편차 안이고 출력은 같았다.
 
 5. **BS-Roformer SW 6스템은 Adreno에서 `ggml-opencl`이 `ggml-vulkan`보다 구간당 약 6배 빠르다(2026-12-14, [7장](#7-bs-roformer-opencl-백엔드-2026-12-14)).**
    - SM-S931N에서 4초 구간 추론이 Vulkan **13.7~29.1초** → OpenCL 중앙값 **3.42초**, 30초 입력 전체가 **189초 → 34.4초**로 줄었다. 3분 입력(60구간) 지속 실행은 열 쓰로틀링을 포함해 **5분 26초**다.
@@ -231,10 +232,11 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 - 앱 안(14초 합성 입력, 5구간): 커널 캐시가 없는 첫 실행은 첫 구간까지 40.0초, 이후 구간당 약 3.5초였고, 캐시가 생긴 두 번째 실행은 첫 구간까지 5.8초였다. 커널 캐시는 `code_cache/opencl-kernels`에 321개 파일 8.3 MB로 남는다.
 - Demucs 6스템 GGUF는 OpenCL에서 `Unsupported Demucs backend operator: ROLL`로 그래프 검사에서 걸려 실행되지 않는다.
 - `ggml-opencl`은 Adreno와 Intel GPU만 지원한다. 다른 Adreno 세대·드라이버에서는 측정하지 않았다.
+- OpenCL은 엔진을 닫아도 GPU 메모리를 돌려주지 않는다(2026-12-16, 독립 실행 파일, `dumpsys gpu --gpumem`). 장치 조회 뒤 16 MB, 엔진을 열면 412 MB, 추론 중 900~1,160 MB, 엔진을 닫은 뒤 436 MB였고 한 프로세스에서 두 번째로 열고 닫아도 같았다. Vulkan은 닫으면 26 MB로 돌아온다. `ggml-opencl`이 컨텍스트·커널·사전 할당 버퍼(약 395 MB)를 프로세스 수명으로 잡고 해제 API를 두지 않기 때문이다. 대신 같은 프로세스의 두 번째 열기는 2.0초다.
 
 ---
 
-## 8. BS-Roformer Q8_0과 FP16 비교 (2026-12-14~15)
+## 8. BS-Roformer Q8_0과 FP16 비교 (2026-12-14~16)
 
 앱의 BS-Roformer를 FP16(350 MB)에서 Q8_0(188 MB, 행렬 가중치만 Q8_0)으로 바꿀지 검토하며 잰 결과다. **실기기 결과(8.1) 때문에 교체하지 않았고 앱은 FP16을 그대로 쓴다.** [MUSDB18 7초 발췌](https://github.com/sigsep/sigsep-mus-db/releases/download/v0.4.0/MUSDB18-7-STEMS.zip)의 test 앞 20곡을 Mac(arm64)의 ggml CPU 백엔드 8스레드로, 앱과 같은 4초 구간·25% 오버랩으로 분리했다. **2~7장의 BS-Roformer 수치는 모두 FP16으로 잰 것이다.**
 
@@ -249,7 +251,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 - 두 모델의 출력을 직접 비교한 SNR 중앙값은 vocals 39.3, bass 37.0, drums 36.8, guitar 33.2, other 31.2, piano 28.4 dB다(−60 dBFS보다 큰 스템만). 가장 벌어진 곡은 piano 18.6 dB, other 20.1 dB였다. 같은 FP16의 Vulkan·CPU 출력 차이(46.6~48.1 dB)보다 크지만 SDR은 나빠지지 않았다.
 - Mac CPU 처리 시간은 20곡 합계 FP16 450.3초, Q8_0 270.0초로 Q8_0이 1.67배 빨랐다. 30초 합성 입력의 구간 추론 중앙값은 FP16 8.37초, Q8_0 5.34초다.
 
-### 8.1 실기기 (SM-S931N, 2026-12-15)
+### 8.1 실기기 (SM-S931N, 2026-12-16)
 
 앱의 네이티브 코드를 링크한 독립 벤치로 30초 합성 입력의 앞 1~3구간을 실행했다. 구간 수가 적고 배터리 온도 32~35°C에서 잰 값이다.
 
