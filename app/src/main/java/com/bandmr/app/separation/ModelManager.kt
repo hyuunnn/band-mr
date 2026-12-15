@@ -8,9 +8,13 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
@@ -29,6 +33,7 @@ class ModelManager internal constructor(
     private val cacheDir: File,
     scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val downloader: suspend (File, String, String, (Float) -> Unit) -> Unit = ::downloadPinnedModel,
     private val onLegacyTierMigrated: suspend (oldId: String, newId: String) -> Unit = { _, _ -> },
 ) {
     constructor(
@@ -37,6 +42,8 @@ class ModelManager internal constructor(
         onLegacyTierMigrated: suspend (oldId: String, newId: String) -> Unit = { _, _ -> },
     ) : this(context.filesDir, context.cacheDir, scope, onLegacyTierMigrated = onLegacyTierMigrated)
 
+    // 티어마다 모델 경로와 임시 파일이 독립적이라 티어별 락으로 다운로드·삭제를 직렬화한다.
+    private val locks = Tier.entries.associateWith { Mutex() }
     private val _states = MutableStateFlow(Tier.entries.associateWith<Tier, ModelState> { ModelState.Checking })
     val states: StateFlow<Map<Tier, ModelState>> = _states
 
@@ -74,45 +81,49 @@ class ModelManager internal constructor(
     }
 
     /** 앱 밖으로 나가도 이어지도록 [BackgroundTransfers]로 FGS를 유지한다. */
-    suspend fun download(tier: Tier) {
-        if (isDownloaded(tier)) return
-        BackgroundTransfers.keepAlive { downloadInBackground(tier) }
-    }
-
-    private suspend fun downloadInBackground(tier: Tier) {
+    suspend fun download(tier: Tier) = locks.getValue(tier).withLock {
         initialization.await()
-        if (isDownloaded(tier)) return
-        withContext(ioDispatcher) {
-            setState(tier, ModelState.Downloading(0f))
-            val tmp = File(cacheDir, "$TMP_PREFIX${tier.id}$TMP_SUFFIX")
-            try {
-                downloadPinnedModel(tmp, tier.url, tier.sha256) { progress ->
-                    setState(tier, ModelState.Downloading(progress))
+        if (isDownloaded(tier)) return@withLock
+        setState(tier, ModelState.Downloading(0f))
+        var promoted = false
+        try {
+            BackgroundTransfers.keepAlive {
+                withContext(ioDispatcher) {
+                    val tmp = File(cacheDir, "$TMP_PREFIX${tier.id}$TMP_SUFFIX")
+                    downloader(tmp, tier.url, tier.sha256) { progress ->
+                        setState(tier, ModelState.Downloading(progress))
+                    }
+                    currentCoroutineContext().ensureActive()
+                    promoteTmp(tmp, tier)
+                    promoted = true
                 }
-                promoteTmp(tmp, tier)
-            } catch (e: CancellationException) {
-                // 취소는 실패가 아니다. 부분 파일은 남겨 이어받기 유도
-                setState(tier, ModelState.NotDownloaded)
-                throw e
-            } catch (t: Throwable) {
-                setState(tier, ModelState.Failed(t.message ?: "알 수 없는 오류"))
-                throw t
             }
+            setState(tier, ModelState.Ready)
+        } catch (e: CancellationException) {
+            // 취소는 실패가 아니다. 승격 전이면 부분 파일을 남겨 이어받기를 유도하고,
+            // 이미 정식 경로로 승격됐다면 실제 디스크 상태(Ready)와 맞춘다.
+            setState(tier, if (promoted) ModelState.Ready else ModelState.NotDownloaded)
+            throw e
+        } catch (t: Throwable) {
+            setState(tier, ModelState.Failed(t.message ?: "알 수 없는 오류"))
+            throw t
         }
     }
 
-    /** 검증 끝난 임시 파일을 정식 모델 파일로 승격하고 Ready 상태로 전환 */
+    /** 검증 끝난 임시 파일을 정식 모델 파일로 승격하고 SHA 마커를 기록한다. */
     private fun promoteTmp(tmp: File, tier: Tier) {
         val dest = modelFile(tier)
         FilePromote.file(tmp, dest)
         shaMarker(tier).writeText(tier.sha256)
-        setState(tier, ModelState.Ready)
     }
 
-    fun delete(tier: Tier) {
-        shaMarker(tier).delete()
-        modelFile(tier).delete()
-        setState(tier, ModelState.NotDownloaded)
+    suspend fun delete(tier: Tier) = locks.getValue(tier).withLock {
+        initialization.await()
+        withContext(ioDispatcher) {
+            setState(tier, ModelState.NotDownloaded)
+            shaMarker(tier).delete()
+            modelFile(tier).delete()
+        }
     }
 
     /**

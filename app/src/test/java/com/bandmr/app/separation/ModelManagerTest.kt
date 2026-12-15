@@ -7,6 +7,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -254,5 +255,130 @@ class ModelManagerTest {
         assertEquals("keep-me", legacyModel.readText())
         assertTrue(migrated.isEmpty())
         assertFalse(manager.isDownloaded(Tier.DEMUCS_4))
+    }
+
+    @Test
+    fun `같은 모델의 동시 다운로드 요청은 진행 중 직렬화되고 완료 뒤에는 다시 내려받지 않는다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+        val tier = Tier.DEMUCS_6
+        var downloadCalls = 0
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val manager = ModelManager(
+            files,
+            cache,
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, onProgress ->
+                downloadCalls++
+                onProgress(0.5f)
+                started.complete(Unit)
+                release.await()
+                partial.writeText("downloaded-payload")
+            },
+        )
+        runCurrent() // 시작 검증 완료
+
+        val first = async { manager.download(tier) }
+        val second = async { manager.download(tier) }
+        runCurrent()
+        started.await()
+
+        // 첫 다운로드가 진행 중일 때 두 번째 요청은 락에서 대기하며 중복 다운로드를 시작하지 않는다.
+        assertEquals(1, downloadCalls)
+        assertFalse(first.isCompleted)
+        assertFalse(second.isCompleted)
+
+        release.complete(Unit)
+        runCurrent()
+        first.await()
+        second.await()
+
+        assertEquals(1, downloadCalls)
+        assertTrue(manager.isDownloaded(tier))
+        assertEquals(ModelState.Ready, manager.states.value[tier])
+        assertEquals("downloaded-payload", manager.modelFile(tier).readText())
+    }
+
+    @Test
+    fun `삭제는 시작 검증이 끝날 때까지 대기한 뒤 IO에서 모델 파일과 마커를 지운다`() = runTest {
+        val files = tmp.newFolder()
+        val tier = Tier.DEMUCS_6
+        val file = File(files, "models/${tier.id}/${tier.fileName}").apply {
+            parentFile!!.mkdirs()
+            writeText("verified")
+        }
+        val marker = File(file.parentFile, ModelManager.SHA_MARKER).apply { writeText(tier.sha256) }
+        // 구 모델 마이그레이션 콜백에서 시작 검증을 잠시 멈춰, delete 진입 시 initialization.await() 대기를 검증한다.
+        val legacyDir = File(files, "models/old-4s").apply { mkdirs() }
+        File(legacyDir, Tier.DEMUCS_4.fileName).writeText("legacy-4s")
+        File(legacyDir, ModelManager.SHA_MARKER).writeText(Tier.DEMUCS_4.sha256)
+        val initEntered = CompletableDeferred<Unit>()
+        val releaseInit = CompletableDeferred<Unit>()
+        val manager = ModelManager(files, tmp.newFolder(), backgroundScope, StandardTestDispatcher(testScheduler)) { _, _ ->
+            initEntered.complete(Unit)
+            releaseInit.await()
+        }
+        runCurrent()
+        initEntered.await()
+
+        val deletion = async { manager.delete(tier) }
+        runCurrent() // delete가 실제로 진입해 initialization.await()에서 대기한다.
+        assertTrue("시작 검증 전에는 삭제가 실행되지 않아야 한다", file.exists())
+        assertTrue(marker.exists())
+        assertFalse(deletion.isCompleted)
+
+        releaseInit.complete(Unit)
+        runCurrent()
+        deletion.await()
+
+        assertFalse(file.exists())
+        assertFalse(marker.exists())
+        assertFalse(manager.isDownloaded(tier))
+        assertEquals(ModelState.NotDownloaded, manager.states.value[tier])
+    }
+
+    @Test
+    fun `다른 모델 다운로드 중에도 이미 받은 모델은 막히지 않고 바로 삭제된다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+        val readyTier = Tier.DEMUCS_4
+        val downloadingTier = Tier.DEMUCS_6
+        val readyFile = File(files, "models/${readyTier.id}/${readyTier.fileName}").apply {
+            parentFile!!.mkdirs()
+            writeText("ready-4s")
+        }
+        File(readyFile.parentFile, ModelManager.SHA_MARKER).writeText(readyTier.sha256)
+
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val manager = ModelManager(
+            files,
+            cache,
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ ->
+                started.complete(Unit)
+                release.await()
+                partial.writeText("downloaded-6s")
+            },
+        )
+        runCurrent()
+        assertTrue(manager.isDownloaded(readyTier))
+
+        val download = async { manager.download(downloadingTier) }
+        runCurrent()
+        started.await()
+
+        manager.delete(readyTier)
+        assertFalse(readyFile.exists())
+        assertEquals(ModelState.NotDownloaded, manager.states.value[readyTier])
+        assertFalse(download.isCompleted)
+
+        release.complete(Unit)
+        runCurrent()
+        download.await()
+        assertTrue(manager.isDownloaded(downloadingTier))
     }
 }

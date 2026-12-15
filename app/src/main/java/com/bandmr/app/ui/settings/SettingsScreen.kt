@@ -208,7 +208,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
             onDismiss = { pendingDelete = null },
             onConfirm = {
                 pendingDelete = null
-                Locator.modelManager.delete(tier)
+                Locator.appScope.launch { Locator.modelManager.delete(tier) }
             },
         )
     }
@@ -360,8 +360,13 @@ private fun ModelOptionCard(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    IconButton(onClick = onDelete) {
-                        Icon(Icons.Default.Delete, contentDescription = "$label 모델 삭제", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    IconButton(enabled = !busy, onClick = onDelete) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "$label 모델 삭제",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (busy) 0.38f else 1f),
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
             }
