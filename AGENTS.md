@@ -131,6 +131,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - GPU 방식은 설정(`GpuMethod`, 기본 Vulkan)으로 고른다. Vulkan이면 ONNX 모델은 WebGPU, GGUF 모델은 ggml Vulkan을 쓴다. OpenCL이면 `ModelRuntime.openCl`인 모델(BS-Roformer)만 ggml OpenCL로 분리하고, 나머지는 입력을 준비하기 전에 `gpuMethodBlocker`의 안내로 끝낸다. 방식에 따른 속도 차이는 앱이 판단해 바꾸지 않는다(SM-S931N의 BS-Roformer는 구간당 OpenCL 약 3.4초, Vulkan 약 20초).
 - 설정에서 OpenCL은 고를 때 `GgufNativeLibrary.openClAvailable`로 확인하고, 쓸 수 없는 기기에서는 선택을 바꾸지 않는다. 퀄컴 칩셋(`isAdrenoSoc`)이 아니면 기기의 OpenCL 드라이버를 열지 않는다(ggml OpenCL은 Adreno만 지원한다).
 - GGUF는 GPU 시도 마커를 기록한 뒤 GPU 백엔드를 초기화한다. CPU 모드에서는 ggml CPU 백엔드를 직접 연다.
+- `BandMrApp.onCreate`의 `GGML_VK_MAX_NODES_PER_SUBMIT=20`(ggml 기본 100)을 빼지 않는다. ggml Vulkan은 엔진을 연 뒤 첫 추론을 노드 수로만 나눠 제출하는데, 기본값이면 SM-S931N에서 BS-Roformer 첫 구간이 `ErrorDeviceLost`로 끝난다. Demucs GGUF의 속도와 출력은 두 값에서 같다.
 - ggml 백엔드는 `OpenGgufBackend`로 하나만 직접 연다. `ggml_backend_init_by_type` 같은 전역 레지스트리 함수는 등록된 백엔드를 모두 조회해 Vulkan만 쓸 때도 OpenCL 드라이버를 건드리므로 쓰지 않는다.
 - `libOpenCL.so`는 링크 의존성으로 두지 않고 `opencl/cl_loader.cpp`가 런타임에 연다. 링크 의존성으로 두면 OpenCL이 없는 기기에서 JNI 라이브러리 전체가 로드되지 않는다. ggml이 새 OpenCL 함수를 쓰면 링크 오류가 나므로 `cl_functions.def`에 추가한다. OpenCL 2.0 드라이버에 없는 함수는 ggml이 그 드라이버에서 부르지 않거나 오류 반환을 처리하는지 확인한 뒤 `CL_FN_OPTIONAL`로 둔다. 매니페스트의 `uses-native-library`를 빼면 앱에서 드라이버를 열 수 없다.
 - ggml-opencl은 커널 빌드 실패 등에서 `exit(1)`을 부른다. 링커 옵션 `--wrap=exit`와 `__wrap_exit`이 이를 예외로 바꿔 분리 오류로 끝나게 하므로 빼지 않는다. 빼면 앱이 말없이 종료된다.
