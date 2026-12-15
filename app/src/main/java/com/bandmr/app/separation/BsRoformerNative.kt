@@ -55,7 +55,7 @@ internal object BsRoformerNative {
     private external fun nativeClose(handle: Long)
 }
 
-/** Both backends share the same native library and Vulkan shader binaries. */
+/** Both GGUF engines (BS-Roformer, Demucs) share the same native library. */
 internal object GgufNativeLibrary {
     private val loadResult = runCatching { System.loadLibrary("bsroformer_jni") }
 

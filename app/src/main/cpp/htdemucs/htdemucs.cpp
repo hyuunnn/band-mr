@@ -11,7 +11,8 @@
 // unit height), so the frequency branch's (8, 1) kernels, the time branch's 1D kernels and the
 // DConv residuals share one code path. Transposed convolutions are a matmul followed by an
 // explicit overlap-add of the two stride-sized halves of each kernel (K == 2 * stride holds for
-// every HTDemucs layer), which keeps the graph on ops that every ggml backend implements.
+// every HTDemucs layer), which avoids CONV_TRANSPOSE. The overlap-add uses ROLL, which ggml
+// OpenCL lacks, so this graph runs on Vulkan and CPU only.
 // Matmuls request FP32 accumulation for both storage precisions.
 #include "htdemucs.h"
 

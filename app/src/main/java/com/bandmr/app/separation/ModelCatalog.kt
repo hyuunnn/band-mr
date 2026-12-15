@@ -35,7 +35,7 @@ enum class StemLayout(
 /**
  * 분리 모델 실행 런타임.
  *
- * ONNX Runtime은 WebGPU/CPU, GGUF는 ggml Vulkan/CPU를 쓴다.
+ * ONNX Runtime은 WebGPU/CPU, GGUF는 ggml Vulkan/OpenCL/CPU를 쓴다.
  * [openCl]은 GPU 방식을 OpenCL로 골랐을 때 실행할 수 있는지다. ONNX Runtime에는 OpenCL 경로가 없고,
  * Demucs GGUF 그래프는 ggml OpenCL에 없는 연산(ROLL)을 쓴다.
  */
@@ -135,7 +135,7 @@ enum class Tier(
     BS_ROFORMER_6(
         id = "bs-roformer-6s",
         label = "BS-Roformer 6스템 · GGUF",
-        description = "보컬 · 드럼 · 베이스 · 기타 · 피아노 · 그 외 반주. Demucs 6스템보다 깔끔하게 분리하지만 시간이 오래 걸려 GPU 가속을 켜는 것을 권장해요",
+        description = "보컬 · 드럼 · 베이스 · 기타 · 피아노 · 그 외 반주. 가장 깔끔하게 분리하지만 휴대폰에서는 매우 느려요(기기에 따라 GPU 가속을 켜도 3분 곡에 20분 가까이 걸려요). 퀄컴 기기는 설정에서 GPU 방식을 OpenCL로 바꾸면 훨씬 빨라져요. 기타 · 피아노가 꼭 필요하지 않다면 SCNet-Roformer, 빠른 6스템 분리는 Demucs 6스템을 권장해요",
         layout = StemLayout.SIX,
         url = MODEL_V4_URL + "BS-RoFormer-SW-6stem-fp16.gguf",
         sha256 = "f4bb0d024db4cbb1d38c043652f7277d830e25babafcf013403ee7344641a82a",

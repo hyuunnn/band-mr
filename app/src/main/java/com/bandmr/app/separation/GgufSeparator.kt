@@ -69,16 +69,22 @@ internal class GgufSeparator(
     internal companion object {
         private const val TAG = "GgufSeparator"
 
-        /** [method]가 OpenCL이고 모델이 OpenCL로 실행할 수 있으면([ModelRuntime.openCl]) OpenCL을, 아니면 Vulkan을 쓴다. */
-        fun create(tier: Tier, method: GpuMethod = GpuMethod.VULKAN): GgufSeparator = when (tier.runtime) {
-            ModelRuntime.GGML_BS_ROFORMER -> GgufSeparator(
-                if (method == GpuMethod.OPENCL && tier.runtime.openCl) GgufBackend.OPENCL else GgufBackend.VULKAN,
-                BsRoformerNative::openEngine,
-            )
-            ModelRuntime.GGML_DEMUCS -> GgufSeparator { file, backend ->
-                DemucsGgufNative.openEngine(file, backend, tier.segmentSamples)
+        /**
+         * [method]를 그대로 GPU 백엔드로 쓴다. 모델에 맞춰 다른 방식으로 바꾸지 않는다.
+         * OpenCL로 실행할 수 없는 모델은 호출 전에 [gpuMethodBlocker]로 걸러 낸다.
+         */
+        fun create(tier: Tier, method: GpuMethod): GgufSeparator {
+            val gpuBackend = when (method) {
+                GpuMethod.VULKAN -> GgufBackend.VULKAN
+                GpuMethod.OPENCL -> GgufBackend.OPENCL
             }
-            ModelRuntime.ONNX -> error("ONNX 모델은 GGUF 엔진으로 실행할 수 없습니다")
+            return when (tier.runtime) {
+                ModelRuntime.GGML_BS_ROFORMER -> GgufSeparator(gpuBackend, BsRoformerNative::openEngine)
+                ModelRuntime.GGML_DEMUCS -> GgufSeparator(gpuBackend) { file, backend ->
+                    DemucsGgufNative.openEngine(file, backend, tier.segmentSamples)
+                }
+                ModelRuntime.ONNX -> error("ONNX 모델은 GGUF 엔진으로 실행할 수 없습니다")
+            }
         }
     }
 }

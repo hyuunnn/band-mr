@@ -21,7 +21,7 @@ import java.nio.FloatBuffer
  * 잡고 OS에 반환하지 않아서, 세션을 살려두면 분리 후에도 메모리가 그대로 유지된다.
  * 세션 오픈은 1초 남짓이고 분리는 곡당 수 분이므로 재사용 이득이 없다.
  *
- * [preferGpu]=true이고 기기에서 WebGPU(Vulkan) EP가 지원되면 GPU를 먼저 시도한다.
+ * [preferGpu]=true이면 WebGPU(Vulkan) EP로만 실행한다.
  * 세션 생성·추론 오류나 출력 비정상(NaN/Inf) 시 GPU 세션을 닫고 부분 파일을 지운 뒤 [GpuSeparationException]으로 끝낸다.
  * CPU로 넘기지 않으며, CPU 실행은 [separate]의 `preferGpu`가 거짓일 때만 한다.
  *

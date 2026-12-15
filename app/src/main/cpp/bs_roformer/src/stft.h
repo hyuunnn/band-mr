@@ -5,7 +5,7 @@
  * Implements:
  * - Table-based Hann window generation
  * - Table-based Radix-2 FFT (Twiddle factors & Bit-reversal)
- * - Thread-safe Memory Pooling (STFTBuffer)
+ * - Per-call scratch buffers (STFTBuffer)
  * - Center padding (reflect mode)
  * - Frame extraction
  */
@@ -28,11 +28,11 @@ namespace stft {
 using Complex = std::complex<float>;
 
 //=============================================================================
-// Memory Pooling
+// Scratch Buffers
 //=============================================================================
 
 /**
- * Thread-local buffer storage to avoid frequent allocations in STFT/ISTFT loops.
+ * Scratch buffers for one STFT/ISTFT call. Each call owns its own; nothing is shared across calls.
  */
 struct STFTBuffer {
     // FFT buffers

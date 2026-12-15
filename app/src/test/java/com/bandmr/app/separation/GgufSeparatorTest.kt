@@ -333,7 +333,7 @@ class GgufSeparatorTest {
     }
 
     @Test
-    fun `마지막 청크 추론 중 취소하면 결과를 쓰거나 CPU로 폴백하지 않는다`() {
+    fun `마지막 청크 추론 중 취소하면 결과를 쓰거나 CPU로 넘기지 않는다`() {
         val inputWav = writeStereoWav(20)
         val outDir = tmp.newFolder("out-cancel")
         val modelFile = tmp.newFile("dummy.gguf")
@@ -429,11 +429,10 @@ class GgufSeparatorTest {
     }
 
     @Test
-    fun `OpenCL 방식은 OpenCL로 실행할 수 있는 모델에만 OpenCL 엔진을 쓴다`() {
-        assertEquals(GgufBackend.OPENCL, GgufSeparator.create(Tier.BS_ROFORMER_6, GpuMethod.OPENCL).gpuBackend)
-        assertEquals(GgufBackend.VULKAN, GgufSeparator.create(Tier.BS_ROFORMER_6, GpuMethod.VULKAN).gpuBackend)
-        for (tier in listOf(Tier.DEMUCS_6_GGUF, Tier.DEMUCS_4_GGUF)) {
-            assertEquals(GgufBackend.VULKAN, GgufSeparator.create(tier, GpuMethod.OPENCL).gpuBackend)
+    fun `고른 GPU 방식을 모델에 맞춰 바꾸지 않고 그대로 GGUF 백엔드로 쓴다`() {
+        for (tier in listOf(Tier.BS_ROFORMER_6, Tier.DEMUCS_6_GGUF, Tier.DEMUCS_4_GGUF)) {
+            assertEquals(GgufBackend.VULKAN, GgufSeparator.create(tier, GpuMethod.VULKAN).gpuBackend)
+            assertEquals(GgufBackend.OPENCL, GgufSeparator.create(tier, GpuMethod.OPENCL).gpuBackend)
         }
     }
 
