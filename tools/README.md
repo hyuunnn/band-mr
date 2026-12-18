@@ -31,7 +31,7 @@ python export_scnet_roformer_onnx.py ./exported
 
 # Demucs 4·6스템 FP16 GGUF
 
-[model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)에서 `htdemucs-42M-v1.0-F16.gguf`와 `htdemucs_6s-27M-v1.0-F16.gguf`를 내려받는다. 두 파일의 출처는 [thepatch/htdemucs-GGUF](https://huggingface.co/thepatch/htdemucs-GGUF/tree/2108da44a1102a16b96046977fd4c079435a072c)이며, [ModelCatalog.kt](../app/src/main/java/com/bandmr/app/separation/ModelCatalog.kt)에 배포본 SHA-256을 핀한다. GGUF와 ONNX는 별도 ID로 등록하며, 같은 262,144프레임 청크·25% 오버랩·끝 0 패딩·스템 순서로 처리한다. GPU 가속을 켜면 Vulkan을 먼저 시도하고, 그래프 버퍼 할당 후 지원하지 않는 연산이 있거나 초기화·추론에 실패하면 CPU로 다시 실행한다.
+[model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)에서 `htdemucs-42M-v1.0-F16.gguf`와 `htdemucs_6s-27M-v1.0-F16.gguf`를 내려받는다. 두 파일의 출처는 [thepatch/htdemucs-GGUF](https://huggingface.co/thepatch/htdemucs-GGUF/tree/2108da44a1102a16b96046977fd4c079435a072c)이며, [ModelCatalog.kt](../app/src/main/java/com/bandmr/app/separation/ModelCatalog.kt)에 배포본 SHA-256을 핀한다. GGUF와 ONNX는 별도 ID로 등록하며, 같은 262,144프레임 청크·25% 오버랩·끝 0 패딩·스템 순서로 처리한다. GPU 가속을 켜면 설정의 Vulkan 방식으로 실행하며(OpenCL은 ROLL 연산 미지원으로 불가), 초기화·추론에 실패하면 CPU로 넘기지 않고 오류로 끝낸다. GPU 가속을 끄면 CPU로 실행한다.
 
 # BS-Roformer SW 6스템 GGUF
 

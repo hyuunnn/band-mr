@@ -459,8 +459,14 @@ class PlayerController(private val context: Context) {
         if (engine != null) {
             engine.seekToFrame(msToFrames(target))
         } else {
-            // 엔진이 없으면 준비 완료 후 이어갈 위치만 기억한다
-            pendingResume(currentSong?.id ?: return, pendingPlayback.value, target)
+            // 엔진이 없으면 준비 완료 후 이어갈 위치만 기억한다. 기존 카운트인 생략 의도는 유지한다.
+            val songId = currentSong?.id ?: return
+            pendingResume(
+                songId,
+                pendingPlayback.value,
+                target,
+                withCountIn = pendingCountInAfterSeek(pendingResumeSongId, songId, pendingCountIn),
+            )
         }
         // 알림 미디어 카드가 진행바를 바로 따라오게 한다(앱 → 알림 방향 반영)
         seekEpoch.value += 1
@@ -602,6 +608,16 @@ class PlayerController(private val context: Context) {
          */
         internal fun startPositionMs(songChanged: Boolean, currentPosMs: Long): Long =
             if (songChanged) 0L else currentPosMs
+
+        /**
+         * 캐시 준비 중(엔진 부재) 시크는 이어갈 위치만 바꾼다.
+         * 같은 곡의 대기 의도가 이미 있으면 카운트인 여부(예: 재생 중 AI OFF 전환의 false)를 유지한다.
+         */
+        internal fun pendingCountInAfterSeek(
+            pendingSongId: Long?,
+            targetSongId: Long,
+            currentCountIn: Boolean,
+        ): Boolean = if (pendingSongId == targetSongId) currentCountIn else true
 
         /**
          * 엔진을 다시 열어야 하는 조건.

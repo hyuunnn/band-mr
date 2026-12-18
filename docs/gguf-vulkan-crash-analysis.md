@@ -84,8 +84,8 @@ PR #34420 작성자가 확인한 바로, BDA만 KHR 경로로 우회해 고쳐�
 | `SeparationService.kt:302` | `GPU_ATTEMPT_MARKER` (`gpu_separation_in_progress`) |
 | `GgufSeparator.kt` | `GgufBackend` CPU=0 / VULKAN=1 / OPENCL=2 |
 | `CMakeLists.txt:132` | ggml 핀 `4b326040` |
-| vendored `ggml-vulkan.cpp:6225` | 로더 버전만 확인(디바이스 apiVersion 미확인) |
-| vendored `ggml-vulkan-buffers.cpp:202` | 크래시 지점 `getBufferAddress` |
+| FetchContent `ggml-vulkan.cpp:6225` | 로더 버전만 확인(디바이스 apiVersion 미확인) |
+| FetchContent `ggml-vulkan-buffers.cpp:202` | 크래시 지점 `getBufferAddress` |
 
 ## 참고 링크
 

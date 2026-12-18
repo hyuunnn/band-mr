@@ -100,6 +100,31 @@ class PlayerLoadPositionTest {
         )
     }
 
+    @Test
+    fun `캐시 준비 중 같은 곡을 시크해도 카운트인 생략 의도를 유지한다`() {
+        assertFalse(
+            PlayerController.pendingCountInAfterSeek(
+                pendingSongId = 7L,
+                targetSongId = 7L,
+                currentCountIn = false,
+            ),
+        )
+        assertTrue(
+            PlayerController.pendingCountInAfterSeek(
+                pendingSongId = 7L,
+                targetSongId = 7L,
+                currentCountIn = true,
+            ),
+        )
+        assertTrue(
+            PlayerController.pendingCountInAfterSeek(
+                pendingSongId = null,
+                targetSongId = 7L,
+                currentCountIn = false,
+            ),
+        )
+    }
+
     private fun song(
         id: Long = 1,
         tier: String? = Tier.DEMUCS_6.id,

@@ -4,8 +4,28 @@
 #include <ggml-opencl.h>
 #include <ggml-vulkan.h>
 
+#include <mutex>
 #include <stdexcept>
 #include <string>
+
+namespace {
+
+// ggml_backend_opencl_reg()는 장치 프로브 전에 내부 initialized 플래그를 먼저 세운다.
+// 프로브 중 __wrap_exit가 예외를 던지면 내부 reg.iface가 null로 남아 재호출 시 SIGSEGV가 나므로,
+// 첫 호출이 예외로 끝났다면 이후 호출은 nullptr을 돌려줘 재진입을 막는다.
+ggml_backend_reg_t OpenClRegistry() {
+    static std::mutex mutex;
+    static ggml_backend_reg_t cached = nullptr;
+    static bool probed = false;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!probed) {
+        probed = true;
+        cached = ggml_backend_opencl_reg();
+    }
+    return cached;
+}
+
+} // namespace
 
 ggml_backend_t OpenGgufBackend(int kind, int threads) {
     switch (kind) {
@@ -21,8 +41,8 @@ ggml_backend_t OpenGgufBackend(int kind, int threads) {
             return backend;
         }
         case kGgufBackendOpenCl: {
-            ggml_backend_reg_t reg = ggml_backend_opencl_reg();
-            ggml_backend_t backend = ggml_backend_reg_dev_count(reg) > 0
+            ggml_backend_reg_t reg = OpenClRegistry();
+            ggml_backend_t backend = reg && ggml_backend_reg_dev_count(reg) > 0
                 ? ggml_backend_dev_init(ggml_backend_reg_dev_get(reg, 0), nullptr)
                 : nullptr;
             if (!backend) throw std::runtime_error("ggml OpenCL backend is unavailable");
@@ -35,7 +55,8 @@ ggml_backend_t OpenGgufBackend(int kind, int threads) {
 
 bool IsGgufOpenClAvailable() {
     try {
-        return ggml_backend_reg_dev_count(ggml_backend_opencl_reg()) > 0;
+        ggml_backend_reg_t reg = OpenClRegistry();
+        return reg && ggml_backend_reg_dev_count(reg) > 0;
     } catch (...) {
         return false;
     }
