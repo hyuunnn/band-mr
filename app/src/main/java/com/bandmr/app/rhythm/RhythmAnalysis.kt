@@ -42,6 +42,14 @@ internal class RhythmAnalysis(
         mutableStatus.update { it + (songId to RhythmStatus.ModelUnavailable(model)) }
     }
 
+    /** 진행 중인 분석 상태는 보존하고 이전 오류·모델 미설치 상태만 지운다. */
+    fun clearError(songId: Long) {
+        mutableStatus.update { current ->
+            val existing = current[songId]
+            if (existing == null || existing is RhythmStatus.Analyzing) current else current - songId
+        }
+    }
+
     suspend fun measure(song: Song) {
         val songId = song.id
         val dao = database.songRhythmDao()

@@ -69,6 +69,7 @@ import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.ui.components.MetronomeVisualCanvas
 import com.bandmr.app.ui.components.StatusBadge
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -125,16 +126,25 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
     }.collectAsState(initial = RhythmLoadState.Loading)
     val rhythmLoaded = rhythmLoad is RhythmLoadState.Loaded
     val saved = (rhythmLoad as? RhythmLoadState.Loaded)?.rhythm
-    val status by Locator.rhythmAnalysis.status.collectAsState()
+    val songStatus by remember(songId) {
+        Locator.rhythmAnalysis.status.map { it[songId] }.distinctUntilChanged()
+    }.collectAsState(initial = Locator.rhythmAnalysis.status.value[songId])
     val selectedBeatModel by Locator.settings.beatModel.collectAsState(initial = BeatModel.SMALL)
     val metronomeStyle by Locator.settings.metronomeStyle.collectAsState(initial = MetronomeStyle.PENDULUM)
-    val sepState by SepBus.state.collectAsState()
+    // 서비스가 이 곡의 측정을 시작한 직후에는 분석 상태가 아직 등록되지 않았을 수 있다.
+    val measuringThisSong by remember(songId) {
+        SepBus.state.map { state ->
+            val running = state as? SepState.Running
+            running?.task == SepTask.TEMPO && running.songId == songId
+        }.distinctUntilChanged()
+    }.collectAsState(
+        initial = (SepBus.state.value as? SepState.Running)?.let {
+            it.task == SepTask.TEMPO && it.songId == songId
+        } == true,
+    )
     val analysisKey = AnalysisBytesKey(saved?.beatPositions, saved?.downbeatPositions)
     val detected = remember(analysisKey) {
         analysisKey.beats?.let { BeatGrid.fromPositions(it, analysisKey.downbeats) }
-    }
-    val analyzedModel = remember(saved?.analyzedModel, detected) {
-        if (detected == null) null else BeatModel.findById(saved?.analyzedModel)
     }
     // 빠른 ±1 BPM 연타 중 이전 Room 값이 되돌리지 않게 확정 전 수동 BPM을 유지한다.
     var pendingManualBpm by remember(songId) { mutableStateOf<Double?>(null) }
@@ -174,21 +184,16 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         SeparationService.measureTempo(Locator.context, songId)
     }
 
-    val songStatus = status[songId]
-    val runningSep = sepState as? SepState.Running
-    val sepRunning = runningSep != null
-    // 서비스가 이 곡의 측정을 시작한 직후에는 분석 상태가 아직 등록되지 않았을 수 있다.
-    val analyzingModel = (songStatus as? RhythmStatus.Analyzing)?.model
-        ?: selectedBeatModel.takeIf { runningSep?.task == SepTask.TEMPO && runningSep.songId == songId }
-    val analyzing = analyzingModel != null
+    val analyzing = songStatus is RhythmStatus.Analyzing || measuringThisSong
 
     fun startMeasure() {
-        if (analyzing || sepRunning) return
+        if (analyzing || SepBus.state.value is SepState.Running) return
         if (Locator.beatModels.states.value[selectedBeatModel] == ModelState.Checking) return
         if (!Locator.beatModels.isDownloaded(selectedBeatModel)) {
             Locator.rhythmAnalysis.reportUnavailable(songId, selectedBeatModel)
             return
         }
+        Locator.rhythmAnalysis.clearError(songId)
         measureNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
@@ -222,28 +227,28 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
 
     if (editingTempo) {
         TempoDialog(
+            songId = songId,
             currentBpm = grid.bpm,
             detected = detected,
             manualOverride = manualBpm != null,
-            analyzedModel = analyzedModel,
+            analyzedModelId = saved?.analyzedModel,
             selectedBeatModel = selectedBeatModel,
-            analyzingModel = analyzingModel,
-            runningSepTask = runningSep?.task,
             songStatus = songStatus,
             onDismiss = { editingTempo = false },
             onSave = { bpm, align ->
                 val anchor = if (align) player.audibleFrame() else grid.anchorFrame
+                Locator.rhythmAnalysis.clearError(songId)
                 pendingManualBpm = bpm
                 saveTempo { setManualTempo(songId, bpm, anchor) }
                 editingTempo = false
             },
             onRestore = {
+                Locator.rhythmAnalysis.clearError(songId)
                 pendingManualBpm = null
                 saveTempo { setManualTempo(songId, null, null) }
                 editingTempo = false
             },
             onStartMeasure = ::startMeasure,
-            onCancelMeasure = { SeparationService.cancel(Locator.context) },
         )
     }
     if (editingStyle) {
@@ -265,11 +270,12 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         volume = volume,
         subdivision = subdivision,
         analyzing = analyzing,
-        measureError = (songStatus as? RhythmStatus.Failed)?.message,
+        measureError = (songStatus as? RhythmStatus.Failed)?.message.takeUnless { analyzing },
         onToggleClick = { value -> save { setClickEnabled(songId, value) } },
         onStepBpm = { delta ->
             val next = stepBpm(grid.bpm, delta)
             if (next != grid.bpm) {
+                Locator.rhythmAnalysis.clearError(songId)
                 pendingManualBpm = next
                 val anchor = grid.anchorFrame
                 saveTempo { setManualTempo(songId, next, anchor) }
@@ -586,37 +592,41 @@ private fun formatBpm(bpm: Double): String = bpm.roundToInt().toString()
 
 @Composable
 private fun TempoDialog(
+    songId: Long,
     currentBpm: Double,
     detected: BeatGrid?,
     manualOverride: Boolean,
-    analyzedModel: BeatModel?,
+    analyzedModelId: String?,
     selectedBeatModel: BeatModel,
-    analyzingModel: BeatModel?,
-    runningSepTask: SepTask?,
     songStatus: RhythmStatus?,
     onSave: (Double, Boolean) -> Unit,
     onRestore: () -> Unit,
     onStartMeasure: () -> Unit,
-    onCancelMeasure: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val beatStates by Locator.beatModels.states.collectAsState()
+    val runningSep by remember {
+        SepBus.state.map { state ->
+            (state as? SepState.Running)?.let { it.songId to it.task }
+        }.distinctUntilChanged()
+    }.collectAsState(
+        initial = (SepBus.state.value as? SepState.Running)?.let { it.songId to it.task },
+    )
+    val analyzedModel = remember(analyzedModelId, detected) {
+        if (detected == null) null else BeatModel.findById(analyzedModelId)
+    }
     val beatState = beatStates[selectedBeatModel]
     val beatModelChecking = beatState == ModelState.Checking
     val beatModelReady = beatState == ModelState.Ready
+    val runningSepTask = runningSep?.second
+    val analyzingModel = (songStatus as? RhythmStatus.Analyzing)?.model
+        ?: selectedBeatModel.takeIf { runningSep?.second == SepTask.TEMPO && runningSep?.first == songId }
     val analyzing = analyzingModel != null
     val sepRunning = runningSepTask != null
 
     var entry by remember { mutableStateOf(formatBpm(currentBpm)) }
-    var prevAnalyzing by remember { mutableStateOf(analyzing) }
     LaunchedEffect(currentBpm, detected, manualOverride) {
         entry = formatBpm(currentBpm)
-    }
-    LaunchedEffect(analyzing, songStatus) {
-        if (prevAnalyzing && !analyzing && songStatus == null) {
-            entry = formatBpm(currentBpm)
-        }
-        prevAnalyzing = analyzing
     }
     val bpm = entry.trim().toIntOrNull()?.toDouble()?.takeIf { it in BeatGrid.bpmRange }
     val changed = bpm != null && bpm.roundToInt() != currentBpm.roundToInt()
@@ -677,7 +687,7 @@ private fun TempoDialog(
                         )
                     }
                     if (analyzing) {
-                        TextButton(onClick = onCancelMeasure) { Text("취소") }
+                        TextButton(onClick = { SeparationService.cancel(Locator.context) }) { Text("취소") }
                     } else {
                         TextButton(
                             onClick = onStartMeasure,
@@ -690,22 +700,24 @@ private fun TempoDialog(
                 if (analyzing || beatModelChecking) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
-                when (songStatus) {
-                    is RhythmStatus.ModelUnavailable -> {
-                        if (songStatus.model == selectedBeatModel && !beatModelReady) {
-                            Text(
-                                "설정에서 '${songStatus.model.label}' 모델을 다운로드해 주세요.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
+                if (!analyzing) {
+                    when (songStatus) {
+                        is RhythmStatus.ModelUnavailable -> {
+                            if (songStatus.model == selectedBeatModel && !beatModelReady) {
+                                Text(
+                                    "설정에서 '${songStatus.model.label}' 모델을 다운로드해 주세요.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
+                        is RhythmStatus.Failed -> Text(
+                            songStatus.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        is RhythmStatus.Analyzing, null -> Unit
                     }
-                    is RhythmStatus.Failed -> Text(
-                        songStatus.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    is RhythmStatus.Analyzing, null -> Unit
                 }
             }
         },
