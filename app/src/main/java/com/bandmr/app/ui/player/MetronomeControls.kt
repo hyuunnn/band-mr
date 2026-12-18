@@ -90,6 +90,7 @@ internal data class RhythmControlState(
     val volume: Int,
     val subdivision: Int,
     val analyzing: Boolean,
+    val measureError: String?,
     val onToggleClick: (Boolean) -> Unit,
     val onStepBpm: (Int) -> Unit,
     val onSetCountIn: (Int) -> Unit,
@@ -127,7 +128,6 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
     val status by Locator.rhythmAnalysis.status.collectAsState()
     val selectedBeatModel by Locator.settings.beatModel.collectAsState(initial = BeatModel.SMALL)
     val metronomeStyle by Locator.settings.metronomeStyle.collectAsState(initial = MetronomeStyle.PENDULUM)
-    val beatStates by Locator.beatModels.states.collectAsState()
     val sepState by SepBus.state.collectAsState()
     val analysisKey = AnalysisBytesKey(saved?.beatPositions, saved?.downbeatPositions)
     val detected = remember(analysisKey) {
@@ -181,10 +181,9 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
     val analyzingModel = (songStatus as? RhythmStatus.Analyzing)?.model
         ?: selectedBeatModel.takeIf { runningSep?.task == SepTask.TEMPO && runningSep.songId == songId }
     val analyzing = analyzingModel != null
-    val beatModelChecking = beatStates[selectedBeatModel] == ModelState.Checking
 
     fun startMeasure() {
-        if (analyzing || sepRunning || beatModelChecking) return
+        if (analyzing || sepRunning) return
         if (Locator.beatModels.states.value[selectedBeatModel] == ModelState.Checking) return
         if (!Locator.beatModels.isDownloaded(selectedBeatModel)) {
             Locator.rhythmAnalysis.reportUnavailable(songId, selectedBeatModel)
@@ -229,10 +228,8 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
             analyzedModel = analyzedModel,
             selectedBeatModel = selectedBeatModel,
             analyzingModel = analyzingModel,
-            beatModelChecking = beatModelChecking,
             runningSepTask = runningSep?.task,
             songStatus = songStatus,
-            beatModelReady = beatStates[selectedBeatModel] == ModelState.Ready,
             onDismiss = { editingTempo = false },
             onSave = { bpm, align ->
                 val anchor = if (align) player.audibleFrame() else grid.anchorFrame
@@ -268,6 +265,7 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         volume = volume,
         subdivision = subdivision,
         analyzing = analyzing,
+        measureError = (songStatus as? RhythmStatus.Failed)?.message,
         onToggleClick = { value -> save { setClickEnabled(songId, value) } },
         onStepBpm = { delta ->
             val next = stepBpm(grid.bpm, delta)
@@ -353,6 +351,13 @@ internal fun MetronomeToolPage(
 
         if (state.analyzing) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        state.measureError?.let { error ->
+            Text(
+                error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
 
         if (state.enabled) {
@@ -503,7 +508,7 @@ private fun SubdivisionControl(
                     contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .clip(MaterialTheme.shapes.small)
                         .selectable(
                             selected = selected,
@@ -587,26 +592,35 @@ private fun TempoDialog(
     analyzedModel: BeatModel?,
     selectedBeatModel: BeatModel,
     analyzingModel: BeatModel?,
-    beatModelChecking: Boolean,
     runningSepTask: SepTask?,
     songStatus: RhythmStatus?,
-    beatModelReady: Boolean,
     onSave: (Double, Boolean) -> Unit,
     onRestore: () -> Unit,
     onStartMeasure: () -> Unit,
     onCancelMeasure: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var entry by remember { mutableStateOf(formatBpm(currentBpm)) }
-    var editedEntry by remember { mutableStateOf(false) }
-    LaunchedEffect(currentBpm) {
-        entry = formatBpm(currentBpm)
-        editedEntry = false
-    }
-    val bpm = entry.trim().toIntOrNull()?.toDouble()?.takeIf { it in BeatGrid.bpmRange }
-    val detectedBpm = detected?.bpm.takeIf { manualOverride }
+    val beatStates by Locator.beatModels.states.collectAsState()
+    val beatState = beatStates[selectedBeatModel]
+    val beatModelChecking = beatState == ModelState.Checking
+    val beatModelReady = beatState == ModelState.Ready
     val analyzing = analyzingModel != null
     val sepRunning = runningSepTask != null
+
+    var entry by remember { mutableStateOf(formatBpm(currentBpm)) }
+    var prevAnalyzing by remember { mutableStateOf(analyzing) }
+    LaunchedEffect(currentBpm, detected, manualOverride) {
+        entry = formatBpm(currentBpm)
+    }
+    LaunchedEffect(analyzing, songStatus) {
+        if (prevAnalyzing && !analyzing && songStatus == null) {
+            entry = formatBpm(currentBpm)
+        }
+        prevAnalyzing = analyzing
+    }
+    val bpm = entry.trim().toIntOrNull()?.toDouble()?.takeIf { it in BeatGrid.bpmRange }
+    val changed = bpm != null && bpm.roundToInt() != currentBpm.roundToInt()
+    val detectedBpm = detected?.bpm.takeIf { manualOverride }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("BPM 설정") },
@@ -617,10 +631,7 @@ private fun TempoDialog(
             ) {
                 OutlinedTextField(
                     value = entry,
-                    onValueChange = {
-                        entry = it
-                        editedEntry = true
-                    },
+                    onValueChange = { entry = it },
                     label = { Text("BPM") },
                     isError = entry.isNotBlank() && bpm == null,
                     supportingText = { Text("30–300 BPM") },
@@ -700,10 +711,8 @@ private fun TempoDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = {
-                    if (editedEntry) bpm?.let { onSave(it, false) } else onDismiss()
-                },
-                enabled = bpm != null,
+                onClick = { bpm?.let { onSave(it, false) } },
+                enabled = changed,
             ) { Text("저장") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("닫기") } },

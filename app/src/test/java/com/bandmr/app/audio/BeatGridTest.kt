@@ -114,6 +114,7 @@ class BeatGridTest {
         for ((name, grid, startOffset) in listOf(
             Triple("manual", manual, -2_048L),
             Triple("detected", detected, 0L),
+            Triple("detected-negative", detected, -2_048L),
         )) {
             val frames = 95_000
             val base = ShortArray(frames * 2) { (it % 800 - 400).toShort() }
@@ -174,6 +175,61 @@ class BeatGridTest {
             assertTrue("div=$div 브레이크 구간 무음", ((ticks[3] + 800).toInt() until ticks[4].toInt()).all { pcm[it * 2] == 0.toShort() })
             assertTrue("div=$div 마지막 박 뒤 무음", ((ticks.last() + 800).toInt() until frames).all { pcm[it * 2] == 0.toShort() })
         }
+    }
+
+    @Test
+    fun `분석 박의 극단적으로 짧은 구간은 클릭이 겹치는 분할만 생략한다`() {
+        val period = 11_025L // 240 BPM
+        val fastSpan = 2_600L // 16분(4 * 678 = 2,712) 미만, 8분(2 * 678 = 1,356) 이상
+        // 한 마디(4박 = 44,100) 넘게 이어지는 빠른 구간은 pruneSubBeats가 유지한다.
+        val ticks = ArrayList<Long>()
+        var t = 1_000L
+        repeat(24) {
+            ticks += t
+            t += period
+        }
+        val fastStartIndex = ticks.size
+        repeat(20) {
+            ticks += t
+            t += fastSpan
+        }
+        val fastEndIndex = ticks.size
+        repeat(8) {
+            ticks += t
+            t += period
+        }
+        ticks += t
+        val beatArray = ticks.toLongArray()
+        val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(beatArray))!!
+        assertEquals(240.0, grid.bpm, 0.0001)
+
+        val fastStart = beatArray[fastStartIndex]
+        val fastEnd = beatArray[fastEndIndex]
+        val frames = (fastEnd - fastStart + 2_000).toInt()
+
+        // 16분 분할(div=4): fastSpan(2,600) < 4 * 678 이므로 빠른 구간에서는 정박만 울린다.
+        val sixteenthPcm = ShortArray(frames * 2)
+        grid.mixClicks(sixteenthPcm, fastStart, frames, 100, subdivision = 4)
+        val sixteenthOnsets = (0 until (fastEnd - fastStart).toInt()).filter { f ->
+            sixteenthPcm[f * 2] != 0.toShort() && (maxOf(0, f - 500) until f).all { sixteenthPcm[it * 2] == 0.toShort() }
+        }
+        val expectedBeatsOnly = (fastStartIndex until fastEndIndex).map { (beatArray[it] - fastStart).toInt() + 1 }
+        assertEquals(expectedBeatsOnly, sixteenthOnsets)
+
+        // 8분 분할(div=2): fastSpan(2,600) >= 2 * 678 이므로 빠른 구간에서도 8분 서브비트가 울린다.
+        val eighthPcm = ShortArray(frames * 2)
+        grid.mixClicks(eighthPcm, fastStart, frames, 100, subdivision = 2)
+        val eighthOnsets = (0 until (fastEnd - fastStart).toInt()).filter { f ->
+            eighthPcm[f * 2] != 0.toShort() && (maxOf(0, f - 500) until f).all { eighthPcm[it * 2] == 0.toShort() }
+        }
+        val expectedWithEighths = buildList {
+            for (i in fastStartIndex until fastEndIndex) {
+                val base = (beatArray[i] - fastStart).toInt()
+                add(base + 1)
+                add(base + (fastSpan / 2).toInt() + 1)
+            }
+        }
+        assertEquals(expectedWithEighths, eighthOnsets)
     }
 
     @Test
