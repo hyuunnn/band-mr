@@ -339,8 +339,8 @@ private class HttpDownloader : Downloader() {
                 conn.outputStream.use { it.write(data) }
             }
             val code = conn.responseCode
-            val bodyStream = conn.errorStream ?: conn.inputStream
-            val body = bodyStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val bodyStream = if (code >= 400) conn.errorStream else conn.inputStream
+            val body = bodyStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             val headers = conn.headerFields.filterKeys { it != null }
                 .mapKeysTo(mutableMapOf<String, List<String>>()) { it.key as String }
             return newPipeResponse(code, conn.responseMessage, headers, body, conn.url.toString())

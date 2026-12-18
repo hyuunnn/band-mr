@@ -2,6 +2,7 @@ package com.bandmr.app.export
 
 import com.bandmr.app.audio.AudioTrackEngine
 import com.bandmr.app.audio.DspChain
+import com.bandmr.app.audio.InvalidInputWavException
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import com.bandmr.app.audio.PitchShifter
 import com.bandmr.app.audio.SourceWavPlayer
@@ -123,6 +124,26 @@ class MixWavExportTest {
                 assertEquals(frames, reader.read(0, exported, frames))
             }
             assertArrayEquals("semitones=$semitones", played(source, mask, semitones, frames), exported)
+        }
+    }
+
+    @Test
+    fun `손상되거나 0프레임인 입력 WAV는 InvalidInputWavException으로 거부한다`() {
+        val corrupt = temp.newFile("corrupt.wav").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        try {
+            openValidInputWav(corrupt).close()
+            fail("손상된 WAV가 거부되어야 함")
+        } catch (_: InvalidInputWavException) {
+            // 기대 결과
+        }
+
+        val empty = temp.newFile("empty.wav")
+        WavWriter.create(empty, PIPELINE_SAMPLE_RATE).close()
+        try {
+            openValidInputWav(empty).close()
+            fail("0프레임 WAV가 거부되어야 함")
+        } catch (_: InvalidInputWavException) {
+            // 기대 결과
         }
     }
 

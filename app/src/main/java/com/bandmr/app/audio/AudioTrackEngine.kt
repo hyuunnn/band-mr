@@ -72,14 +72,9 @@ abstract class AudioTrackEngine(
     /** [release]가 시작됐는지. 해제 중에 생기는 정상적인 실패(닫힌 리더 읽기 등)를 구분하는 데 쓴다 */
     protected val isReleased: Boolean get() = released
 
+    // UI 스레드에서 바꿀 수 있으므로 shifter.semitones는 오디오 스레드(loop)에서 동기화한다.
     @Volatile
     var semitones: Int = 0
-        set(value) {
-            if (field != value) {
-                field = value
-                shifter.semitones = value
-            }
-        }
 
     /** 재생 속도(0.25~2.0). 키와 독립 — AudioTrack 타임스트레치 */
     @Volatile
@@ -241,6 +236,7 @@ abstract class AudioTrackEngine(
 
     /** interleaved shorts [frames]프레임 → 피치 적용해 [outShort]에 기록 */
     protected fun pitchShortToOut(src: ShortArray, frames: Int) {
+        if (!running) shifter.semitones = semitones
         shifter.renderTo(src, frames, outShort)
     }
 
@@ -254,6 +250,7 @@ abstract class AudioTrackEngine(
 
     /** interleaved floats [frames]프레임 → 피치 적용해 [outShort]에 기록 */
     protected fun pitchFloatToOut(src: FloatArray, frames: Int) {
+        if (!running) shifter.semitones = semitones
         shifter.renderTo(src, frames, outShort)
     }
 
@@ -377,8 +374,10 @@ abstract class AudioTrackEngine(
                     leadFrame = countInFrame
                 }
                 val rhythm = metronome
+                val currentSemitones = semitones
+                shifter.semitones = currentSemitones
                 // 피치 시프터를 지난 소리는 그만큼 늦게 나오므로, 클릭과 박 표시도 같은 만큼 늦춘다.
-                val heardDelay = PitchShifter.latencyFrames(semitones)
+                val heardDelay = PitchShifter.latencyFrames(currentSemitones)
                 if (lead != null) {
                     val frames = minOf(lead.endFrame - leadFrame, CHUNK.toLong()).toInt()
                     lead.render(outShort, leadFrame - heardDelay, frames, rhythm?.volume ?: 0)

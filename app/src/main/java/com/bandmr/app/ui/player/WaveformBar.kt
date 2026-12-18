@@ -52,6 +52,7 @@ fun WaveformBar(
     val latestDraggingChange by rememberUpdatedState(onDraggingChange)
     val latestDrag by rememberUpdatedState(onDrag)
     val latestDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnSeek by rememberUpdatedState(onSeek)
 
     Canvas(
         modifier
@@ -67,9 +68,7 @@ fun WaveformBar(
             }
             .pointerInput(duration) {
                 detectTapGestures { offset ->
-                    latestDraggingChange(true)
-                    latestDrag(xToMs(offset.x, size.width, duration))
-                    latestDragEnd()
+                    latestOnSeek(xToMs(offset.x, size.width, duration).toLong())
                 }
             }
             .pointerInput(duration) {
@@ -91,8 +90,8 @@ fun WaveformBar(
         val mid = h / 2f
         if (peaks.isEmpty()) return@Canvas
         if (armed && loopStartMs != null && loopEndMs != null) {
-            val x0 = (loopStartMs.toFloat() / duration) * w
-            val x1 = (loopEndMs.toFloat() / duration) * w
+            val x0 = ((loopStartMs.toFloat() / duration) * w).coerceIn(0f, w)
+            val x1 = ((loopEndMs.toFloat() / duration) * w).coerceIn(x0, w)
             drawRect(
                 color = loopFill,
                 topLeft = Offset(x0, 0f),
@@ -127,10 +126,10 @@ fun WaveformBar(
             cap = StrokeCap.Round,
         )
         if (loopStartMs != null) {
-            drawMarker(loopStartMs.toFloat() / duration * w, h, playhead)
+            drawMarker(((loopStartMs.toFloat() / duration) * w).coerceIn(0f, w), h, playhead)
         }
         if (loopEndMs != null) {
-            drawMarker(loopEndMs.toFloat() / duration * w, h, playhead)
+            drawMarker(((loopEndMs.toFloat() / duration) * w).coerceIn(0f, w), h, playhead)
         }
     }
 }
@@ -144,7 +143,7 @@ private fun DrawScope.drawMarker(
         color = color.copy(alpha = 0.85f),
         start = Offset(x, 0f),
         end = Offset(x, h),
-        strokeWidth = 2f,
+        strokeWidth = 1.5.dp.toPx(),
     )
 }
 

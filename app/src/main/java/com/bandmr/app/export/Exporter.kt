@@ -6,15 +6,16 @@ import android.provider.DocumentsContract
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import com.bandmr.app.audio.DspChain
+import com.bandmr.app.audio.InvalidInputWavException
 import com.bandmr.app.audio.MixCache
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import com.bandmr.app.audio.PitchShifter
 import com.bandmr.app.audio.StemWavSet
-import com.bandmr.app.audio.WavReader
 import com.bandmr.app.audio.WavWriter
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.Stem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -102,8 +103,14 @@ class Exporter(private val context: Context) {
         vocalStrength: Float,
         dest: Uri,
     ) = withContext(Dispatchers.IO) {
+        val exportContext = currentCoroutineContext()
         // 재생(SourceWavPlayer)과 같은 소스를 쓴다 — 캐시가 있으면 원본을 다시 디코딩하지 않는다.
-        val source = MixCache.prepare(context, song.id, song.uri.toUri())
+        val source = MixCache.prepare(
+            context,
+            song.id,
+            song.uri.toUri(),
+            checkCancelled = { exportContext.ensureActive() },
+        )
 
         val chain = DspChain(PIPELINE_SAMPLE_RATE, 2).also {
             it.muteMask = muteMask
@@ -111,7 +118,13 @@ class Exporter(private val context: Context) {
         }
         val shifter = PitchShifter().also { it.semitones = semitones }
         writeMixTo(dest) { writer ->
-            WavReader(source).use { reader -> renderOriginalMix(reader, chain, shifter, writer) }
+            val reader = try {
+                openValidInputWav(source)
+            } catch (invalid: InvalidInputWavException) {
+                MixCache.delete(context, song.id)
+                throw invalid
+            }
+            reader.use { renderOriginalMix(it, chain, shifter, writer) }
         }
     }
 

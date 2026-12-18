@@ -146,6 +146,15 @@ object Locator {
             runBlocking { settings.librarySort.first() },
         )
     }
+
+    /** AI 모드 여부도 첫 프레임부터 저장값으로 읽어 진입 직후 엔진이 잠시 AI OFF로 내려가지 않게 한다. */
+    val aiEnabledState: StateFlow<Boolean> by lazy {
+        settings.aiEnabled.stateIn(
+            appScope,
+            SharingStarted.Eagerly,
+            runBlocking { settings.aiEnabled.first() },
+        )
+    }
     val settings: SettingsStore by lazy { SettingsStore(appContext) }
     val modelManager: ModelManager by lazy {
         ModelManager(appContext, appScope) { oldId, newId ->

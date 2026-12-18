@@ -520,6 +520,24 @@ class AudioTrackEngineTest {
         }
     }
 
+    @Test(timeout = 5000)
+    fun `반음 변경은 호출 스레드에서 shifter를 직접 건드리지 않고 오디오 루프에서 동기화한다`() {
+        val output = Output(capacityFrames = 10)
+        val engine = Engine(frames = 10_000, output = output)
+        val shifter = AudioTrackEngine::class.java.getDeclaredField("shifter")
+            .apply { isAccessible = true }.get(engine) as PitchShifter
+        try {
+            engine.semitones = 4
+            assertEquals("호출 스레드는 shifter를 직접 바꾸지 않는다", 0, shifter.semitones)
+
+            engine.play()
+            await { output.frames().size == 10 }
+            assertEquals("오디오 루프가 shifter.semitones를 동기화한다", 4, shifter.semitones)
+        } finally {
+            engine.release()
+        }
+    }
+
     private fun await(condition: () -> Boolean) {
         val deadline = System.nanoTime() + 1_000_000_000L
         while (!condition() && System.nanoTime() < deadline) Thread.sleep(1)

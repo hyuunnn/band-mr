@@ -225,12 +225,14 @@ class PlayerController(private val context: Context) {
         registerNoisyReceiver()
 
         if (aiMode) {
-            loadMixer(song, lastGains, semitones, lastSpeed, wasPlaying, pos)
+            loadMixer(song, lastGains, semitones, lastSpeed, pos)
         } else {
             loadSource(song, lastMask, semitones, lastSpeed, wasPlaying, pos)
         }
         applyLoopToEngines()
         snapIntoLoopIfNeeded()
+        // 루프를 적용하고 구간 안으로 스냅한 뒤 재생을 시작한다(beginPrepare 경로와 같은 순서).
+        if (wasPlaying) active?.play(withCountIn = false)
         // 엔진 상태가 진실이고 StateFlow는 그 사영이다 — 다른 로드 경로(beginPrepare 완료·setPlaying)와
         // 같은 규칙. 여기만 빠져 있으면 새 엔진이 시작하지 않은 경우(스템이 비어 totalFrames==0 등)
         // 화면·알림이 재생 중으로 남는다. 캐시 준비 중이면 엔진이 없어 false — 실제로 무음이므로 맞다
@@ -245,7 +247,7 @@ class PlayerController(private val context: Context) {
         loadEpoch.value += 1
     }
 
-    private fun loadMixer(song: Song, gains: FloatArray, semi: Int, speed: Float, wasPlaying: Boolean, pos: Long) {
+    private fun loadMixer(song: Song, gains: FloatArray, semi: Int, speed: Float, pos: Long) {
         mixer = StemMixPlayer(onEndedCallback = ::onAutoEnded).also {
             it.load(File(song.stemsDir!!))
             it.semitones = semi
@@ -254,7 +256,6 @@ class PlayerController(private val context: Context) {
             configureMetronome(it)
             durationMs.value = framesToMs(it.durationFrames)
             it.seekToFrame(msToFrames(pos))
-            if (wasPlaying) it.play(withCountIn = false)
         }
     }
 
@@ -271,7 +272,7 @@ class PlayerController(private val context: Context) {
             durationMs.value = song.durationMs
             return
         }
-        attachSource(player, mask, semi, speed, wasPlaying, pos)
+        attachSource(player, mask, semi, speed, pos)
     }
 
     /**
@@ -305,7 +306,7 @@ class PlayerController(private val context: Context) {
     private fun newSourcePlayer(file: File): SourceWavPlayer =
         SourceWavPlayer(file, onEndedCallback = ::onAutoEnded)
 
-    private fun attachSource(player: SourceWavPlayer, mask: Int, semi: Int, speed: Float, play: Boolean, pos: Long) {
+    private fun attachSource(player: SourceWavPlayer, mask: Int, semi: Int, speed: Float, pos: Long) {
         player.muteMask = mask
         player.semitones = semi
         player.speed = speed
@@ -314,7 +315,6 @@ class PlayerController(private val context: Context) {
         source = player
         durationMs.value = framesToMs(player.durationFrames)
         player.seekToFrame(msToFrames(pos))
-        if (play) player.play(withCountIn = false)
     }
 
     // 캐시 준비 중 저장해 둔 재생 의도 (준비 완료 직후 자동 반영)
@@ -365,7 +365,6 @@ class PlayerController(private val context: Context) {
                         lastMask,
                         lastSemitones,
                         lastSpeed,
-                        false,
                         if (resume) pendingResumePosMs else 0L,
                     )
                     applyLoopToEngines()

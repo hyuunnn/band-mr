@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
@@ -36,13 +38,12 @@ class SeparationService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    // 코루틴 본체와 isCancelled 람다가 다른 스레드에서 읽으므로 가시성 보장 필요
-    @Volatile
+    // onStartCommand·mainHandler 완료 콜백·onDestroy 등 메인 스레드에서만 읽고 쓴다
     private var job: Job? = null
 
     // stopSelf(startId)는 "가장 최근 시작 요청"과 일치할 때만 서비스를 멈춘다
-    @Volatile
     private var lastStartId = 0
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val wakeLockLock = Any()
     private var destroyed = false
     private var wakeLock: PowerManager.WakeLock? = null
@@ -55,7 +56,7 @@ class SeparationService : Service() {
             ACTION_CANCEL -> {
                 val running = job
                 running?.cancel()
-                // 돌고 있는 작업이 없으면 그 작업의 finally가 멈춰 줄 수 없다 — 여기서 정리한다
+                // 돌고 있는 작업이 없으면 완료 콜백이 멈춰 줄 수 없다 — 여기서 정리한다
                 if (running == null || running.isCompleted) stopSelf(startId)
             }
             else -> {
@@ -87,6 +88,16 @@ class SeparationService : Service() {
                     if (measureOnly) measureTempo(songId) else run(songId)
                 }
                 job = next
+                // 시작 전·previous.join() 대기 중·완료/취소 어느 지점에서 끝나도 Main 스레드에서
+                // onStartCommand와 직렬화해 최신 startId로 서비스를 종료한다.
+                next.invokeOnCompletion {
+                    mainHandler.post {
+                        if (job === next) {
+                            job = null
+                            stopSelf(lastStartId)
+                        }
+                    }
+                }
                 next.start()
             }
         }
@@ -94,8 +105,11 @@ class SeparationService : Service() {
     }
 
     override fun onDestroy() {
-        job?.cancel()
+        val running = job
+        job = null
+        running?.cancel()
         scope.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
         synchronized(wakeLockLock) {
             destroyed = true
             runCatching { wakeLock?.release() }
@@ -190,13 +204,10 @@ class SeparationService : Service() {
             setState(SepState.Error(songId, t.message ?: "분리 중 오류가 발생했습니다"))
         } finally {
             releaseWakeLock()
-            // 뒤에 새 작업이 예약됐으면(job이 교체됨) 서비스를 멈추지 않는다 — 새 분리를 죽이지 않도록
-            if (job === self) stopSelf(lastStartId)
         }
     }
 
     private suspend fun measureTempo(songId: Long) {
-        val self = currentCoroutineContext()[Job]
         // 측정은 분리 시도가 아니다. 끝나면 직전 분리의 오류 표시를 되돌려 놓는다.
         val separationError = SepBus.state.value as? SepState.Error
         try {
@@ -211,7 +222,6 @@ class SeparationService : Service() {
         } finally {
             setState(separationError ?: SepState.Idle)
             releaseWakeLock()
-            if (job === self) stopSelf(lastStartId)
         }
     }
 

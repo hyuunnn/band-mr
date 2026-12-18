@@ -53,7 +53,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -112,7 +111,6 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
     val songs = remember(songId) { Locator.songDao.observe(songId) }
     val songState = rememberPlayerSongState(songId, songs)
     val song = (songState as? PlayerSongState.Ready)?.song
-    val scope = rememberCoroutineScope()
     val ctrl = remember { Locator.playerController }
     LaunchedEffect(songId, songState == PlayerSongState.Missing) {
         if (songState == PlayerSongState.Missing && ctrl.currentSongId() == songId) {
@@ -121,7 +119,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
         }
     }
 
-    val aiOn by Locator.settings.aiEnabled.collectAsState(initial = false)
+    val aiOn by Locator.aiEnabledState.collectAsState()
     val selectedTierId by Locator.settings.modelTier.collectAsState(initial = Tier.DEMUCS_6.id)
     val sepState by SepBus.state.collectAsState()
 
@@ -290,7 +288,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
     }
 
     fun persistStemLevels(packed: Long = stemGainsPacked) {
-        scope.launch {
+        Locator.appScope.launch {
             Locator.songDao.updateStemLevels(songId, packed)
         }
     }
@@ -334,7 +332,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
 
         // TransportToolDeck이 200ms posMs 갱신에서 스킵될 수 있도록 콜백 참조를 안정화한다.
         val currentSongDurationMs by rememberUpdatedState(s.durationMs)
-        val onSetLoopPoint: (Boolean) -> Unit = remember(songId, parameters, ctrl, scope) {
+        val onSetLoopPoint: (Boolean) -> Unit = remember(songId, parameters, ctrl) {
             { isStart ->
                 val mark = if (dragging) dragPosMs.toLong() else ctrl.positionMs()
                 val loaded = if (ctrl.currentSongId() == songId) ctrl.durationMs.value else 0L
@@ -349,17 +347,17 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                 parameters.loopEndMs = end
                 ctrl.setLoop(start, end)
                 posMs = ctrl.positionMs()
-                scope.launch {
+                Locator.appScope.launch {
                     Locator.songDao.updateLoop(songId, start, end)
                 }
             }
         }
-        val onClearLoop: () -> Unit = remember(songId, parameters, ctrl, scope) {
+        val onClearLoop: () -> Unit = remember(songId, parameters, ctrl) {
             {
                 parameters.loopStartMs = null
                 parameters.loopEndMs = null
                 ctrl.setLoop(null, null)
-                scope.launch {
+                Locator.appScope.launch {
                     Locator.songDao.updateLoop(songId, null, null)
                 }
             }
@@ -386,6 +384,11 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                 posMs = ctrl.positionMs()
                 lastScrubSeekAt = 0L
                 dragging = false
+            },
+            onSeek = { target ->
+                dragging = false
+                ctrl.seekTo(target)
+                posMs = ctrl.positionMs()
             },
             onSkip = { delta ->
                 dragging = false
@@ -415,7 +418,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                 stage = sepProgress?.stage,
                 progress = sepProgress?.progress,
                 error = (sepState as? SepState.Error)?.takeIf { it.songId == songId }?.message,
-                onToggleAi = { enabled -> scope.launch { Locator.settings.setAiEnabled(enabled) } },
+                onToggleAi = { enabled -> Locator.appScope.launch { Locator.settings.setAiEnabled(enabled) } },
                 onStartSeparation = {
                     if (separated) confirmReseparation = true else startSeparation()
                 },
@@ -433,7 +436,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                     ctrl.setVocalStrength(v) // 재생 중 즉시 반영
                 },
                 onVocalStrengthDone = {
-                    scope.launch { Locator.settings.setVocalStrength(vocalStrength) }
+                    Locator.appScope.launch { Locator.settings.setVocalStrength(vocalStrength) }
                 },
                 onToggle = { stem, checked ->
                     applyStemLevels(
@@ -456,7 +459,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                     if (v != semitones) {
                         semitones = v
                         ctrl.setSemitones(v)
-                        scope.launch {
+                        Locator.appScope.launch {
                             Locator.songDao.updateSemitones(songId, v)
                         }
                     }
@@ -471,7 +474,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                     if (snapped != speed) {
                         speed = snapped
                         ctrl.setSpeed(snapped)
-                        scope.launch {
+                        Locator.appScope.launch {
                             Locator.songDao.updateSpeed(songId, snapped)
                         }
                     }
@@ -551,6 +554,7 @@ private fun TransportCard(
     onDraggingChange: (Boolean) -> Unit,
     onDrag: (Float) -> Unit,
     onDragEnd: () -> Unit,
+    onSeek: (Long) -> Unit,
     onSkip: (Long) -> Unit,
     loopStartMs: Long?,
     loopEndMs: Long?,
@@ -578,7 +582,7 @@ private fun TransportCard(
                 onDraggingChange = onDraggingChange,
                 onDrag = onDrag,
                 onDragEnd = onDragEnd,
-                onSeek = { ctrl.seekTo(it) },
+                onSeek = onSeek,
             )
         } else {
             Box(Modifier.fillMaxWidth().height(112.dp), contentAlignment = Alignment.Center) {

@@ -144,7 +144,7 @@ private fun BandMrNav(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 navigationIcon = {
                     if (route != "library") {
-                        IconButton(onClick = { nav.popBackStack() }) {
+                        IconButton(onClick = { nav.navigateUp() }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
                         }
                     }
@@ -152,7 +152,7 @@ private fun BandMrNav(
                 actions = {
                     TextButton(onClick = { showDesigns = true }) { Text("테마") }
                     if (route != "settings" && route != "licenses") {
-                        IconButton(onClick = { nav.navigate("settings") }) {
+                        IconButton(onClick = { nav.navigate("settings") { launchSingleTop = true } }) {
                             Icon(Icons.Default.Settings, contentDescription = "설정")
                         }
                     }
@@ -169,7 +169,7 @@ private fun BandMrNav(
                 LibraryScreen(
                     sharedText = sharedText,
                     onSharedTextConsumed = onSharedTextConsumed,
-                    onOpenSong = { id -> nav.navigate("player/$id") },
+                    onOpenSong = { id -> nav.navigate("player/$id") { launchSingleTop = true } },
                 )
             }
             composable(
@@ -180,7 +180,7 @@ private fun BandMrNav(
                 PlayerScreen(songId = songId, onLibrary = { nav.popBackStack("library", inclusive = false) })
             }
             composable("settings") {
-                SettingsScreen(onOpenLicenses = { nav.navigate("licenses") })
+                SettingsScreen(onOpenLicenses = { nav.navigate("licenses") { launchSingleTop = true } })
             }
             composable("licenses") {
                 LicensesScreen()

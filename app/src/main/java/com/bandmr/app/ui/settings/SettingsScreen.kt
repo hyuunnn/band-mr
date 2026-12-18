@@ -35,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +67,6 @@ import java.io.File
 
 @Composable
 fun SettingsScreen(onOpenLicenses: () -> Unit) {
-    val scope = rememberCoroutineScope()
     val currentTierId by Locator.settings.modelTier.collectAsState(initial = Tier.DEMUCS_6.id)
     val currentTier = Tier.fromId(currentTierId)
     val gpuAcceleration by Locator.settings.gpuAcceleration.collectAsState(initial = true)
@@ -110,7 +108,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                     state = modelStates[tier],
                     selected = currentTier == tier,
                     busy = busyTier != null || modelStates.values.any { it is ModelState.Downloading },
-                    onSelect = { scope.launch { Locator.settings.setModelTier(tier.id) } },
+                    onSelect = { Locator.appScope.launch { Locator.settings.setModelTier(tier.id) } },
                     onDownload = {
                         busyTier = tier.id
                         val selectionVersion = Locator.settings.modelSelectionVersion
@@ -136,7 +134,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                         value = gpuAcceleration,
                         role = Role.Switch,
                         onValueChange = { enabled ->
-                            scope.launch { Locator.settings.setGpuAcceleration(enabled) }
+                            Locator.appScope.launch { Locator.settings.setGpuAcceleration(enabled) }
                         },
                     ),
                 verticalAlignment = Alignment.CenterVertically,
@@ -171,7 +169,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                     state = beatStates[model],
                     selected = currentBeatModel == model,
                     busy = busyBeatModel != null || beatStates.values.any { it is ModelState.Downloading },
-                    onSelect = { scope.launch { Locator.settings.setBeatModel(model) } },
+                    onSelect = { Locator.appScope.launch { Locator.settings.setBeatModel(model) } },
                     onDownload = {
                         busyBeatModel = model
                         val selectionVersion = Locator.settings.beatModelSelectionVersion
@@ -230,7 +228,6 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
 /** OpenCL은 고르기 전에 이 기기에서 쓸 수 있는지 확인하고, 쓸 수 없으면 선택을 바꾸지 않는다. */
 @Composable
 private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
-    val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
     var openClUnavailable by remember { mutableStateOf(false) }
     val selectable = enabled && !checking
@@ -252,7 +249,7 @@ private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
                         }
                         if (method == GpuMethod.OPENCL) {
                             checking = true
-                            scope.launch {
+                            Locator.appScope.launch {
                                 val available = try {
                                     withContext(Dispatchers.IO) { GgufNativeLibrary.openClAvailable() }
                                 } finally {
@@ -263,7 +260,7 @@ private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
                             }
                         } else {
                             openClUnavailable = false
-                            scope.launch { Locator.settings.setGpuMethod(method) }
+                            Locator.appScope.launch { Locator.settings.setGpuMethod(method) }
                         }
                     },
                 ),
@@ -395,7 +392,6 @@ private fun ModelOptionCard(
  */
 @Composable
 private fun StorageSection() {
-    val scope = rememberCoroutineScope()
     var usage by remember { mutableStateOf<StorageUsage?>(null) }
     var refreshKey by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -407,10 +403,13 @@ private fun StorageSection() {
     /** 정리 실행 → 회수량 표시 → 사용량 재조회. 두 버튼이 같은 절차를 쓴다 */
     fun runCleanup(clear: suspend () -> Long) {
         busy = true
-        scope.launch {
-            lastFreed = CacheStorage.formatBytes(clear())
-            refreshKey++
-            busy = false
+        Locator.appScope.launch {
+            try {
+                lastFreed = CacheStorage.formatBytes(clear())
+                refreshKey++
+            } finally {
+                busy = false
+            }
         }
     }
 

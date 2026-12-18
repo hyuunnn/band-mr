@@ -1,10 +1,12 @@
 package com.bandmr.app.export
 
 import com.bandmr.app.audio.DspChain
+import com.bandmr.app.audio.InvalidInputWavException
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import com.bandmr.app.audio.PitchShifter
 import com.bandmr.app.audio.WavReader
 import com.bandmr.app.audio.WavWriter
+import com.bandmr.app.audio.readInputWav
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import kotlin.coroutines.coroutineContext
@@ -60,6 +62,16 @@ internal suspend fun renderOriginalMix(
         pos += frames
     }
     chain.drain(::write)
+}
+
+/** 열 수 없거나 길이가 0인 입력 WAV를 거부한다. 호출부가 캐시를 버리고 재시도할 수 있게 [InvalidInputWavException]을 던진다. */
+internal fun openValidInputWav(file: File): WavReader = readInputWav {
+    WavReader(file).also { reader ->
+        if (reader.totalFrames <= 0) {
+            reader.close()
+            throw InvalidInputWavException("입력 WAV가 비어 있습니다 (0프레임)")
+        }
+    }
 }
 
 private const val RENDER_CHUNK = 8192
