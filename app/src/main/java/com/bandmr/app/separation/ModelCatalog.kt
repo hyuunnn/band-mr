@@ -135,7 +135,7 @@ enum class Tier(
     BS_ROFORMER_6(
         id = "bs-roformer-6s",
         label = "BS-Roformer 6스템 · GGUF",
-        description = "보컬 · 드럼 · 베이스 · 기타 · 피아노 · 그 외 반주. 가장 깔끔하게 분리하지만 휴대폰에서는 매우 느려요(기기에 따라 GPU 가속을 켜도 3분 곡에 20분 가까이 걸려요). 퀄컴 기기는 설정에서 GPU 방식을 OpenCL로 바꾸면 훨씬 빨라져요. 기타 · 피아노가 꼭 필요하지 않다면 SCNet-Roformer, 빠른 6스템 분리는 Demucs 6스템을 권장해요",
+        description = "보컬 · 드럼 · 베이스 · 기타 · 피아노 · 그 외 반주. 가장 깔끔하게 분리하지만 다른 모델보다 무거워 발열과 배터리 소모가 커요. 3분 곡 기준 기기에 따라 Vulkan은 20분 가까이 걸릴 수 있지만, 퀄컴 기기에서 GPU 방식을 OpenCL로 바꾸면 5분대까지 훨씬 빨라질 수 있어요. 기타 · 피아노가 꼭 필요하지 않다면 SCNet-Roformer, 빠른 6스템 분리는 Demucs 6스템을 권장해요",
         layout = StemLayout.SIX,
         url = MODEL_V4_URL + "BS-RoFormer-SW-6stem-fp16.gguf",
         sha256 = "f4bb0d024db4cbb1d38c043652f7277d830e25babafcf013403ee7344641a82a",
