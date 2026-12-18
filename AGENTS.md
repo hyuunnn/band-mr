@@ -91,6 +91,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 ## 메트로놈·BPM
 
 - 클릭은 `renderChunk` 뒤 출력 PCM에 섞는다. 결과는 청크 경계와 무관해야 하며, 내보내기에는 넣지 않는다.
+- 서브비트 분할(`1` 정박·`2` 8분·`3` 셋잇단·`4` 16분)은 본곡 클릭에만 적용하고 카운트인과 시각화는 정박을 유지한다. AI 분석 박은 인접 박 구간을 선형 등분하되 대표 간격 1.45배 초과(브레이크·무음)나 클릭 겹침 미만 구간은 등분을 생략한다.
 - 키가 0반음이 아니면 소리가 `PitchShifter.latencyFrames`만큼 늦게 나온다. 클릭·카운트인·`QueuedBeatClock`에 넘기는 위치를 같은 만큼 늦춰 들리는 박에 맞춘다. `framePos`와 카운트인 길이는 바꾸지 않는다.
 - 카운트인이 켜져 있으면 정지·일시정지 상태에서 재생을 시작할 때마다 카운트인을 한다(일반 일시정지→재개 포함). 재생 중 시크, A-B 반복 전환, 재생 중 엔진 교체(`play(withCountIn = false)`)에는 하지 않는다.
 - 박 바로 뒤(`countInSnapFrames` 안)에서 시작하는 카운트인은 그 박을 곡이 들어오는 박으로 보고 한 박 앞에서 센다. 그 박까지 세면 마지막 클릭이 곡 시작에 걸려 잘리거나 빠진다. 이 여유는 피치 지연과 클릭 길이를 합친 값보다 작게 줄이지 않는다.
@@ -161,7 +162,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - Song 저장은 컬럼별 UPDATE만 사용한다. `get → copy → update`는 금지한다.
 - 곡 이름 변경은 `renameSong`으로 한다. 로드된 곡이면 `PlayerController.renameCurrent`로 알림·잠금화면 제목도 바꾼다(엔진을 다시 열지 않는 `ensureLoaded`는 제목을 갱신하지 않는다).
 - 볼륨 기준은 `stemGainsPacked`. AI ON 게인과 AI OFF 체크·muteMask는 `Stem` 변환 함수로 파생한다. DB의 muteMask 컬럼은 v4 스키마 유지용이며 읽거나 쓰지 않는다.
-- 배포된 릴리스의 DB는 v4(v0.1.20 이하)와 v7(v0.1.21 이상)이며, 현재 스키마는 v7이다(4→5 `song_rhythm`, 5→6 `analyzedModel`, 6→7 `downbeatPositions`). 스키마를 바꾸면 7→8부터 마이그레이션을 추가하고 기존 단계는 지우거나 합치지 않는다. `fallbackToDestructiveMigration`이 걸려 있어 누락하면 사용자 라이브러리가 지워진다.
+- 배포된 릴리스의 DB는 v4(v0.1.20 이하)와 v7(v0.1.21 이상)이며, 현재 스키마는 v8이다(4→5 `song_rhythm`, 5→6 `analyzedModel`, 6→7 `downbeatPositions`, 7→8 `subdivision`). 스키마를 바꾸면 8→9부터 마이그레이션을 추가하고 기존 단계는 지우거나 합치지 않는다. `fallbackToDestructiveMigration`이 걸려 있어 누락하면 사용자 라이브러리가 지워진다.
 - 믹스 내보내기는 전체 곡·원곡 템포. 볼륨·키만 적용하고 배속·A-B는 제외한다. 피치는 `PitchShifter.renderTo`를 공유한다. 스템 개별 내보내기는 분리 WAV를 그대로 복사한다.
 - 저장 문서 MIME은 `Exporter.WAV_MIME`(`audio/x-wav`)을 쓴다. `audio/wav`는 `.wav`와 연결되지 않아 같은 이름 저장 시 `….wav (1)`이 되고 오디오로 인식되지 않는다.
 - `writeMixWav`는 저장마다 고유 임시 WAV를 쓰며, close·취소 확인 후 목적지로 복사한다.

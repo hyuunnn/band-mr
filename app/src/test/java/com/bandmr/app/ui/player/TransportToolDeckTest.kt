@@ -1,6 +1,8 @@
 package com.bandmr.app.ui.player
 
+import com.bandmr.app.audio.BeatGrid
 import com.bandmr.app.audio.MetronomeSettings
+import com.bandmr.app.data.SongRhythm
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,5 +34,31 @@ class TransportToolDeckTest {
         assertEquals(92.0, stepBpm(93.4, -1), 0.0)
         assertEquals(30.0, stepBpm(30.0, -1), 0.0)
         assertEquals(300.0, stepBpm(300.0, +1), 0.0)
+    }
+
+    @Test
+    fun `서브비트 분할은 허용 범위 밖 값을 정박으로 정규화하고 라벨을 반환한다`() {
+        assertEquals(1, BeatGrid.normalizeSubdivision(-1))
+        assertEquals(1, BeatGrid.normalizeSubdivision(0))
+        assertEquals(1, BeatGrid.normalizeSubdivision(1))
+        assertEquals(2, BeatGrid.normalizeSubdivision(2))
+        assertEquals(3, BeatGrid.normalizeSubdivision(3))
+        assertEquals(4, BeatGrid.normalizeSubdivision(4))
+        assertEquals(1, BeatGrid.normalizeSubdivision(5))
+
+        assertEquals("정박", subdivisionLabel(1))
+        assertEquals("8분", subdivisionLabel(2))
+        assertEquals("셋잇단", subdivisionLabel(3))
+        assertEquals("16분", subdivisionLabel(4))
+        assertEquals("정박", subdivisionLabel(99))
+
+        assertEquals("4분음표", subdivisionDescription(1))
+        assertEquals("8분음표", subdivisionDescription(2))
+        assertEquals("셋잇단음표", subdivisionDescription(3))
+        assertEquals("16분음표", subdivisionDescription(4))
+
+        val a = SongRhythm(1L, null, null, null, true, 0, 60, subdivision = 1)
+        val b = SongRhythm(1L, null, null, null, true, 0, 60, subdivision = 2)
+        assertFalse(a == b)
     }
 }

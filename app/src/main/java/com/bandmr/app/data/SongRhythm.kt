@@ -1,5 +1,6 @@
 package com.bandmr.app.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -26,6 +27,8 @@ data class SongRhythm(
     val clickVolume: Int,
     val analyzedModel: String? = null,
     val downbeatPositions: ByteArray? = null,
+    @ColumnInfo(defaultValue = "1")
+    val subdivision: Int = DEFAULT_SUBDIVISION,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -38,7 +41,8 @@ data class SongRhythm(
             countInBeats == other.countInBeats &&
             clickVolume == other.clickVolume &&
             analyzedModel == other.analyzedModel &&
-            downbeatPositions.contentEquals(other.downbeatPositions)
+            downbeatPositions.contentEquals(other.downbeatPositions) &&
+            subdivision == other.subdivision
     }
 
     override fun hashCode(): Int {
@@ -51,11 +55,13 @@ data class SongRhythm(
         result = 31 * result + clickVolume
         result = 31 * result + (analyzedModel?.hashCode() ?: 0)
         result = 31 * result + (downbeatPositions?.contentHashCode() ?: 0)
+        result = 31 * result + subdivision
         return result
     }
 
     companion object {
         const val DEFAULT_CLICK_VOLUME = 60
+        const val DEFAULT_SUBDIVISION = 1
     }
 }
 
@@ -66,8 +72,8 @@ interface SongRhythmDao {
 
     // 곡이 아직 있을 때만 만들고, 분석과 화면 조작이 겹쳐도 기존 설정을 보존한다.
     @Query("""
-        INSERT OR IGNORE INTO song_rhythm (songId, clickEnabled, countInBeats, clickVolume)
-        SELECT id, 0, 0, ${SongRhythm.DEFAULT_CLICK_VOLUME} FROM songs WHERE id = :songId
+        INSERT OR IGNORE INTO song_rhythm (songId, clickEnabled, countInBeats, clickVolume, subdivision)
+        SELECT id, 0, 0, ${SongRhythm.DEFAULT_CLICK_VOLUME}, ${SongRhythm.DEFAULT_SUBDIVISION} FROM songs WHERE id = :songId
     """)
     suspend fun ensureSong(songId: Long)
 
@@ -88,4 +94,7 @@ interface SongRhythmDao {
 
     @Query("UPDATE song_rhythm SET clickVolume = :volume WHERE songId = :songId")
     suspend fun setClickVolume(songId: Long, volume: Int)
+
+    @Query("UPDATE song_rhythm SET subdivision = :subdivision WHERE songId = :songId")
+    suspend fun setSubdivision(songId: Long, subdivision: Int)
 }

@@ -49,6 +49,134 @@ class BeatGridTest {
     }
 
     @Test
+    fun `서브비트 클릭은 수동 BPM에서 8분·셋잇단·16분 위치에 정박보다 낮고 짧은 톤으로 섞인다`() {
+        val period = 22_050L // 120 BPM
+        val anchor = 1_000L
+        val grid = BeatGrid.manual(120.0, anchor)
+        val frames = (anchor + period * 2 + 1_000).toInt()
+
+        fun detectOnsets(pcm: ShortArray): List<Int> = (0 until frames).filter { f ->
+            pcm[f * 2] != 0.toShort() && (maxOf(0, f - 1_000) until f).all { pcm[it * 2] == 0.toShort() }
+        }
+
+        fun peakAround(pcm: ShortArray, start: Int, window: Int): Int =
+            (start until minOf(frames, start + window)).maxOf { kotlin.math.abs(pcm[it * 2].toInt()) }
+
+        fun durationAround(pcm: ShortArray, start: Int, window: Int): Int {
+            val last = (start until minOf(frames, start + window)).last { pcm[it * 2] != 0.toShort() }
+            return last - start + 1
+        }
+
+        val quarterPcm = ShortArray(frames * 2)
+        grid.mixClicks(quarterPcm, 0, frames, 100, subdivision = 1)
+        assertEquals(listOf(anchor.toInt() + 1, (anchor + period).toInt() + 1, (anchor + period * 2).toInt() + 1), detectOnsets(quarterPcm))
+
+        // 허용 범위 밖 값은 정박(1)으로 정규화한다.
+        for (invalid in intArrayOf(-1, 0, 5)) {
+            val invalidPcm = ShortArray(frames * 2)
+            grid.mixClicks(invalidPcm, 0, frames, 100, subdivision = invalid)
+            assertArrayEquals("subdivision=$invalid", quarterPcm, invalidPcm)
+        }
+
+        val beatPeak = peakAround(quarterPcm, anchor.toInt(), 800)
+        val beatDuration = durationAround(quarterPcm, anchor.toInt(), 800)
+
+        for (div in intArrayOf(2, 3, 4)) {
+            val pcm = ShortArray(frames * 2)
+            grid.mixClicks(pcm, 0, frames, 100, subdivision = div)
+            val expected = buildList {
+                for (b in 0..2) {
+                    val beat = anchor + b * period
+                    add(beat.toInt() + 1)
+                    if (b < 2) {
+                        for (s in 1 until div) {
+                            add((beat + (period.toDouble() * s / div).roundToLong()).toInt() + 1)
+                        }
+                    }
+                }
+            }
+            assertEquals("div=$div", expected, detectOnsets(pcm))
+
+            val firstSub = (anchor + (period.toDouble() / div).roundToLong()).toInt()
+            val subPeak = peakAround(pcm, firstSub, 800)
+            val subDuration = durationAround(pcm, firstSub, 800)
+            assertTrue("div=$div 서브비트 음량은 정박보다 낮아야 한다 ($subPeak vs $beatPeak)", subPeak in 1 until beatPeak)
+            assertTrue("div=$div 서브비트 길이는 정박보다 짧아야 한다 ($subDuration vs $beatDuration)", subDuration in 1 until beatDuration)
+        }
+    }
+
+    @Test
+    fun `서브비트 클릭 믹스는 수동과 분석 박 모두에서 청크 경계와 무관하다`() {
+        val manual = BeatGrid.manual(120.0, 740)
+        val detectedBeats = longArrayOf(2_000L, 24_050L, 46_800L, 68_100L, 90_150L)
+        val detected = BeatGrid.fromPositions(BeatGrid.encodePositions(detectedBeats))!!
+
+        for ((name, grid, startOffset) in listOf(
+            Triple("manual", manual, -2_048L),
+            Triple("detected", detected, 0L),
+        )) {
+            val frames = 95_000
+            val base = ShortArray(frames * 2) { (it % 800 - 400).toShort() }
+            for (div in intArrayOf(1, 2, 3, 4)) {
+                val whole = base.copyOf()
+                grid.mixClicks(whole, startOffset, frames, 75, subdivision = div)
+                for (chunkSize in intArrayOf(1024, 333)) {
+                    val segmented = base.copyOf()
+                    for (offset in 0 until frames step chunkSize) {
+                        val end = minOf(offset + chunkSize, frames)
+                        val chunk = base.copyOfRange(offset * 2, end * 2)
+                        grid.mixClicks(chunk, startOffset + offset, end - offset, 75, subdivision = div)
+                        chunk.copyInto(segmented, offset * 2)
+                    }
+                    assertArrayEquals("$name div=$div chunk=$chunkSize", whole, segmented)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `분석 박의 서브비트는 인접 박 구간을 선형 등분하고 긴 브레이크 구간과 범위 밖에서는 생략한다`() {
+        val period = 22_050L // 120 BPM
+        // 0..1 정상(22050), 1..2 느린 박(24000, 1.09배), 2..3 빠른 박(20000, 0.91배),
+        // 3..4 긴 브레이크(44100, 2.0배 > 1.45배), 4..5 정상(22050)
+        val ticks = longArrayOf(
+            5_000L,
+            5_000L + period,
+            5_000L + period + 24_000L,
+            5_000L + period + 24_000L + 20_000L,
+            5_000L + period + 24_000L + 20_000L + period * 2,
+            5_000L + period + 24_000L + 20_000L + period * 3,
+        )
+        val grid = BeatGrid.fromPositions(BeatGrid.encodePositions(ticks))!!
+        val frames = (ticks.last() + period).toInt()
+
+        for (div in intArrayOf(2, 3, 4)) {
+            val pcm = ShortArray(frames * 2)
+            grid.mixClicks(pcm, 0, frames, 100, subdivision = div)
+            val onsets = (0 until frames).filter { f ->
+                pcm[f * 2] != 0.toShort() && (maxOf(0, f - 1_000) until f).all { pcm[it * 2] == 0.toShort() }
+            }
+            val expected = buildList {
+                for (i in ticks.indices) {
+                    add(ticks[i].toInt() + 1)
+                    if (i + 1 < ticks.size && i != 3) {
+                        val span = ticks[i + 1] - ticks[i]
+                        for (s in 1 until div) {
+                            add((ticks[i] + (span.toDouble() * s / div).roundToLong()).toInt() + 1)
+                        }
+                    }
+                }
+            }
+            assertEquals("div=$div", expected, onsets)
+
+            // 첫 박 앞과 긴 브레이크 내부, 마지막 박 뒤에는 서브비트가 생기지 않는다.
+            assertTrue("div=$div 첫 박 앞 무음", (0 until ticks[0].toInt()).all { pcm[it * 2] == 0.toShort() })
+            assertTrue("div=$div 브레이크 구간 무음", ((ticks[3] + 800).toInt() until ticks[4].toInt()).all { pcm[it * 2] == 0.toShort() })
+            assertTrue("div=$div 마지막 박 뒤 무음", ((ticks.last() + 800).toInt() until frames).all { pcm[it * 2] == 0.toShort() })
+        }
+    }
+
+    @Test
     fun `카운트인 표시가 큐의 재생 헤드에 맞고 A B 랩 뒤에는 위치를 다시 매핑한다`() {
         val grid = BeatGrid.manual(120.0, 100)
         val plan = grid.countIn(100, 4)

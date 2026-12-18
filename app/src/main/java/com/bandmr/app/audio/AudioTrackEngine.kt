@@ -413,7 +413,7 @@ abstract class AudioTrackEngine(
                     continue
                 }
                 if (rhythm?.clickEnabled == true && rhythm.volume > 0) {
-                    rhythm.grid.mixClicks(outShort, pos - heardDelay, produced, rhythm.volume)
+                    rhythm.grid.mixClicks(outShort, pos - heardDelay, produced, rhythm.volume, rhythm.subdivision)
                 }
                 if (!writeChunk(epoch, sink, produced, pos - heardDelay)) {
                     closedAfterError = true

@@ -392,6 +392,50 @@ class AudioTrackEngineTest {
     }
 
     @Test(timeout = 5000)
+    fun `카운트인은 정박만 치고 본곡 클릭에만 서브비트를 적용한다`() {
+        val period = PIPELINE_SAMPLE_RATE / 5 // 300 BPM (8,820프레임)
+        val countInBeats = 2
+        val leadFrames = countInBeats * period
+        for (semitones in intArrayOf(0, 2)) {
+            val shift = PitchShifter.latencyFrames(semitones)
+            val totalOut = leadFrames + period * 2 + shift + 1_000
+            val output = Output(capacityFrames = totalOut, chunkFrames = 777)
+            val engine = Engine(frames = 100_000, output = output)
+            try {
+                engine.semitones = semitones
+                engine.metronome = MetronomeSettings(
+                    grid = BeatGrid.manual(300.0, 0),
+                    clickEnabled = true,
+                    countInBeats = countInBeats,
+                    volume = 100,
+                    subdivision = 2,
+                )
+                engine.play()
+                await { output.frames().size == totalOut }
+
+                val frames = output.frames()
+                val click = frames.mapIndexed { i, sample -> if (i < leadFrames) sample else sample - (i - leadFrames) }
+                val onsets = click.indices.filter { i ->
+                    click[i] != 0 && click.subList(maxOf(0, i - 1_000), i).all { it == 0 }
+                }
+                // 카운트인 2박(정박만) + 본곡 2박(정박 3회 + 8분 서브비트 2회)
+                val expected = listOf(
+                    shift + 1,
+                    shift + period + 1,
+                    shift + leadFrames + 1,
+                    shift + leadFrames + period / 2 + 1,
+                    shift + leadFrames + period + 1,
+                    shift + leadFrames + period + period / 2 + 1,
+                    shift + leadFrames + period * 2 + 1,
+                )
+                assertEquals("semitones=$semitones", expected, onsets)
+            } finally {
+                engine.release()
+            }
+        }
+    }
+
+    @Test(timeout = 5000)
     fun `끝을 재생하는 동안 반복을 걸면 종료하지 않고 A부터 이어 쓴다`() {
         val output = Output(capacityFrames = 10)
         val engine = Engine(frames = 5, output = output)

@@ -62,22 +62,52 @@ internal class BeatGrid private constructor(
         return if (count > 0) (sum.toDouble() / count).roundToLong() else period
     }
 
-    fun mixClicks(pcm: ShortArray, start: Long, frames: Int, volume: Int) {
+    fun mixClicks(pcm: ShortArray, start: Long, frames: Int, volume: Int, subdivision: Int = DEFAULT_SUBDIVISION) {
+        if (frames <= 0 || volume <= 0) return
+        val div = normalizeSubdivision(subdivision)
         val ticks = detected
         val earliest = start - clickSamples.size + 1
         val end = start + frames
         if (ticks == null) {
-            var tick = earliest + Math.floorMod(anchorFrame - earliest, period)
-            while (tick < end) {
-                mixClick(pcm, start, end, tick, volume)
-                tick += period
+            var beat = anchorFrame + Math.floorDiv(earliest - anchorFrame, period) * period
+            while (beat < end) {
+                mixClick(pcm, start, end, beat, volume, clickSamples)
+                if (div > 1) {
+                    mixSubBeatClicks(pcm, start, end, beat, period, div, volume)
+                }
+                beat += period
             }
         } else {
-            var i = ticks.lowerBound(earliest)
+            val maxSubdivideSpan = (period * SUBDIVISION_MAX_SPAN_RATIO).toLong()
+            val minSubdivideSpan = clickSamples.size.toLong() * div
+            var i = (ticks.lowerBound(earliest) - 1).coerceAtLeast(0)
             while (i < ticks.size && ticks[i] < end) {
-                mixClick(pcm, start, end, ticks[i], volume)
+                val beat = ticks[i]
+                mixClick(pcm, start, end, beat, volume, clickSamples)
+                if (div > 1 && i + 1 < ticks.size) {
+                    val span = ticks[i + 1] - beat
+                    if (span in minSubdivideSpan..maxSubdivideSpan) {
+                        mixSubBeatClicks(pcm, start, end, beat, span, div, volume)
+                    }
+                }
                 i++
             }
+        }
+    }
+
+    private fun mixSubBeatClicks(
+        pcm: ShortArray,
+        start: Long,
+        end: Long,
+        beatStart: Long,
+        span: Long,
+        div: Int,
+        volume: Int,
+    ) {
+        for (step in 1 until div) {
+            val subTick = beatStart + (span.toDouble() * step / div).roundToLong()
+            if (subTick >= end) break
+            mixClick(pcm, start, end, subTick, volume, subBeatClickSamples)
         }
     }
 
@@ -125,6 +155,7 @@ internal class BeatGrid private constructor(
     companion object {
         const val DEFAULT_BPM = 120.0
         const val BAR_BEATS = 4
+        const val DEFAULT_SUBDIVISION = 1
         const val SCROLL_BEATS_AHEAD = 3.4f
         const val SCROLL_BEATS_BEHIND = 0.45f
         val bpmRange = 30.0..300.0
@@ -138,8 +169,12 @@ internal class BeatGrid private constructor(
         // 정리 뒤에 남는 이보다 긴 짧은 간격은 실제로 빠른 구간이므로 카운트인이 따라간다.
         private const val LOCAL_PERIOD_MIN_RATIO = (1 + SPLIT_PAIR_TOLERANCE) / 2
         private const val LOCAL_PERIOD_MAX_RATIO = 1.45
+        // 브레이크·무음 등으로 박 간격이 대표 간격의 이 비율을 넘으면 서브비트 등분을 생략한다.
+        private const val SUBDIVISION_MAX_SPAN_RATIO = LOCAL_PERIOD_MAX_RATIO
         private const val DP_SMOOTH_MAX_RATIO = 1.35
         private const val DP_PHASE_MAX_RATIO = 3.5
+
+        fun normalizeSubdivision(value: Int): Int = if (value in 1..4) value else DEFAULT_SUBDIVISION
 
         fun manual(bpm: Double, anchorFrame: Long): BeatGrid {
             val safeBpm = if (bpm.isFinite()) bpm.coerceIn(bpmRange) else DEFAULT_BPM
@@ -359,6 +394,7 @@ internal data class MetronomeSettings(
     val clickEnabled: Boolean,
     val countInBeats: Int,
     val volume: Int,
+    val subdivision: Int = BeatGrid.DEFAULT_SUBDIVISION,
 ) {
     companion object {
         const val MAX_COUNT_IN_BEATS = 16
@@ -410,11 +446,25 @@ private val clickSamples = IntArray(PIPELINE_SAMPLE_RATE / 65) { i ->
     (12_000 * envelope * sin(2 * PI * 1_750 * i / PIPELINE_SAMPLE_RATE)).roundToInt()
 }
 
-private fun mixClick(pcm: ShortArray, start: Long, end: Long, tick: Long, volume: Int) {
+// 정박보다 짧고 낮은 톤·음량의 보조 클릭. 정박을 덮지 않으면서 서브비트를 또렷하게 구분한다.
+private val subBeatClickSamples = IntArray(PIPELINE_SAMPLE_RATE / 110) { i ->
+    val phase = i.toDouble() / (PIPELINE_SAMPLE_RATE / 110 - 1)
+    val envelope = sin(PI * phase) * (1.0 - phase)
+    (6_200 * envelope * sin(2 * PI * 1_150 * i / PIPELINE_SAMPLE_RATE)).roundToInt()
+}
+
+private fun mixClick(
+    pcm: ShortArray,
+    start: Long,
+    end: Long,
+    tick: Long,
+    volume: Int,
+    samples: IntArray = clickSamples,
+) {
     val from = maxOf(start, tick)
-    val to = minOf(end, tick + clickSamples.size)
+    val to = minOf(end, tick + samples.size)
     for (frame in from until to) {
-        val sample = clickSamples[(frame - tick).toInt()] * volume / 100
+        val sample = samples[(frame - tick).toInt()] * volume / 100
         val i = ((frame - start) * 2).toInt()
         pcm[i] = (pcm[i] + sample).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         pcm[i + 1] = (pcm[i + 1] + sample).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()

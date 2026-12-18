@@ -90,6 +90,7 @@ internal data class RhythmControlState(
     val enabled: Boolean,
     val count: Int,
     val volume: Int,
+    val subdivision: Int,
     val analyzingModel: BeatModel?,
     val beatModelChecking: Boolean,
     val runningSepTask: SepTask?,
@@ -98,6 +99,7 @@ internal data class RhythmControlState(
     val onToggleClick: (Boolean) -> Unit,
     val onStepBpm: (Int) -> Unit,
     val onSetCountIn: (Int) -> Unit,
+    val onSetSubdivision: (Int) -> Unit,
     val onVolumeChange: (Int) -> Unit,
     val onVolumeCommit: () -> Unit,
     val onEditTempo: () -> Unit,
@@ -167,11 +169,13 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         }
     }
     val enabled = saved?.clickEnabled ?: false
-    // 이 화면만 카운트인·볼륨을 바꾸므로 한 번 조절한 뒤에는 화면의 값을 쓴다. 늦게 도착한 저장값이 빠른 탭·드래그를 되돌리지 않는다.
+    // 이 화면만 카운트인·볼륨·분할을 바꾸므로 한 번 조절한 뒤에는 화면의 값을 쓴다. 늦게 도착한 저장값이 빠른 탭·드래그를 되돌리지 않는다.
     var editedCount by remember(songId) { mutableStateOf<Int?>(null) }
     val count = clampCountInBeats(editedCount ?: saved?.countInBeats ?: 0)
     var editedVolume by remember(songId) { mutableStateOf<Int?>(null) }
     val volume = editedVolume ?: saved?.clickVolume ?: SongRhythm.DEFAULT_CLICK_VOLUME
+    var editedSubdivision by remember(songId) { mutableStateOf<Int?>(null) }
+    val subdivision = BeatGrid.normalizeSubdivision(editedSubdivision ?: saved?.subdivision ?: SongRhythm.DEFAULT_SUBDIVISION)
     var editingTempo by remember(songId) { mutableStateOf(false) }
     var editingStyle by remember(songId) { mutableStateOf(false) }
 
@@ -223,9 +227,9 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         }
     }
 
-    LaunchedEffect(songId, rhythmLoaded, grid, enabled, count, volume) {
+    LaunchedEffect(songId, rhythmLoaded, grid, enabled, count, volume, subdivision) {
         if (!rhythmLoaded) return@LaunchedEffect
-        player.setMetronome(songId, MetronomeSettings(grid, enabled, count, volume))
+        player.setMetronome(songId, MetronomeSettings(grid, enabled, count, volume, subdivision))
     }
 
     if (editingTempo) {
@@ -266,6 +270,7 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         enabled = enabled,
         count = count,
         volume = volume,
+        subdivision = subdivision,
         analyzingModel = analyzingModel,
         beatModelChecking = beatModelChecking,
         runningSepTask = runningSep?.task,
@@ -285,6 +290,13 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
             if (clamped != count) {
                 editedCount = clamped
                 save { setCountIn(songId, clamped) }
+            }
+        },
+        onSetSubdivision = { value ->
+            val normalized = BeatGrid.normalizeSubdivision(value)
+            if (normalized != subdivision) {
+                editedSubdivision = normalized
+                save { setSubdivision(songId, normalized) }
             }
         },
         onVolumeChange = { editedVolume = it.coerceIn(0, 100) },
@@ -344,6 +356,10 @@ internal fun MetronomeToolPage(
         )
 
         if (state.enabled) {
+            SubdivisionControl(
+                subdivision = state.subdivision,
+                onSelect = state.onSetSubdivision,
+            )
             ClickVolumeControl(
                 volume = state.volume,
                 onVolumeChange = state.onVolumeChange,
@@ -520,6 +536,58 @@ internal fun CountInToolPage(
 }
 
 @Composable
+private fun SubdivisionControl(
+    subdivision: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val active = BeatGrid.normalizeSubdivision(subdivision)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("박자 분할", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+            Text(
+                subdivisionDescription(active),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SUBDIVISION_PRESETS.forEach { preset ->
+                val selected = active == preset
+                val description = subdivisionDescription(preset)
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .selectable(
+                            selected = selected,
+                            role = Role.RadioButton,
+                            onClick = { onSelect(preset) },
+                        )
+                        .semantics { contentDescription = description },
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
+                        Text(
+                            subdivisionLabel(preset),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ClickVolumeControl(
     volume: Int,
     onVolumeChange: (Int) -> Unit,
@@ -545,6 +613,7 @@ private fun ClickVolumeControl(
 }
 
 private val COUNT_IN_PRESETS = listOf(0, 2, 4, 8)
+private val SUBDIVISION_PRESETS = listOf(1, 2, 3, 4)
 private const val COUNT_IN_POLL_MS = 33L
 
 internal fun clampCountInBeats(beats: Int): Int = beats.coerceIn(0, MetronomeSettings.MAX_COUNT_IN_BEATS)
@@ -553,6 +622,20 @@ internal fun stepBpm(currentBpm: Double, delta: Int): Double =
     (currentBpm.roundToInt() + delta).toDouble().coerceIn(BeatGrid.bpmRange)
 
 internal fun countInLabel(beats: Int): String = if (beats <= 0) "끄기" else "${beats}박"
+
+internal fun subdivisionLabel(subdivision: Int): String = when (BeatGrid.normalizeSubdivision(subdivision)) {
+    2 -> "8분"
+    3 -> "셋잇단"
+    4 -> "16분"
+    else -> "정박"
+}
+
+internal fun subdivisionDescription(subdivision: Int): String = when (BeatGrid.normalizeSubdivision(subdivision)) {
+    2 -> "8분음표"
+    3 -> "셋잇단음표"
+    4 -> "16분음표"
+    else -> "4분음표"
+}
 
 private fun formatBpm(bpm: Double): String = bpm.roundToInt().toString()
 
