@@ -285,22 +285,22 @@ class BeatGridTest {
     }
 
     @Test
-    fun `계단식 재생 헤드 사이를 배속만큼 외삽하고 뒤로 가지 않는다`() {
+    fun `계단식 재생 헤드 사이를 배속만큼 외삽하고 외삽 중에는 뒤로 가지 않는다`() {
         val clock = QueuedBeatClock()
         clock.record(0u, 0, 1000, 100_000, null)
         val ms = 1_000_000L
         val fps = 44_100.0 * 2 // 2배속: 10ms에 882프레임
         // 첫 움직임 전에는 외삽하지 않는다.
-        assertEquals(1000L, clock.displayAt(0u, 0, fps)!!.frame)
+        assertEquals(1000L, clock.displayAt(0u, 50 * ms, fps)!!.frame)
         // 헤드가 오른 것을 본 시각에는 그 헤드 위치다.
         assertEquals(1000L + 1764, clock.displayAt(1764u, 100 * ms, fps)!!.frame)
         // 계단 사이를 배속만큼 채운다.
         assertEquals(1000L + 1764 + 882, clock.displayAt(1764u, 110 * ms, fps)!!.frame)
-        // 헤드가 멈추면 직전 계단 폭(1764)까지만 나아간다.
+        // 헤드가 멈추면 직전 관측 증가분(1764)까지만 나아간다.
         assertEquals(1000L + 3528, clock.displayAt(1764u, 300 * ms, fps)!!.frame)
         // 실제 헤드가 외삽보다 뒤에 와도 표시가 뒤로 가지 않는다.
         assertEquals(1000L + 3528, clock.displayAt(2646u, 301 * ms, fps)!!.frame)
-        // 출력 속도가 없으면(트랙 정지) 실제 헤드 위치다.
+        // 출력 속도가 없으면(트랙 정지 시 엔진이 넘기는 값) 외삽하지 않은 실제 헤드 위치다.
         assertEquals(1000L + 2646, clock.displayAt(2646u, 302 * ms, 0.0)!!.frame)
         // 일시정지 처리 등 정확한 위치는 외삽하지 않는다.
         assertEquals(1000L + 2646, clock.at(2646u)!!.frame)
