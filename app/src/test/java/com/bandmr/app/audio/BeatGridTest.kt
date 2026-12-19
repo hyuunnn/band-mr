@@ -289,24 +289,44 @@ class BeatGridTest {
         val clock = QueuedBeatClock()
         clock.record(0u, 0, 1000, 100_000, null)
         val ms = 1_000_000L
-        val fps = 44_100.0 * 2 // 2배속: 1ms에 88.2프레임
+        val fps = 44_100.0 * 2 // 2배속: 10ms에 882프레임
         // 첫 움직임 전에는 외삽하지 않는다.
-        assertEquals(1000L, clock.at(0u, 119 * ms, fps)!!.frame)
-        // 헤드가 오른 시각은 직전 관측(119ms)과 이번 관측(120ms)의 가운데로 본다.
-        assertEquals(1000L + 1764 + 44, clock.at(1764u, 120 * ms, fps)!!.frame)
-        // 계단 사이를 배속만큼 채운다(19.5ms × 88.2).
-        assertEquals(1000L + 1764 + 1719, clock.at(1764u, 139 * ms, fps)!!.frame)
-        // 20ms 주기로 다음 계단(1764프레임 = 20ms × 44.1kHz × 2)이 오른다.
-        assertEquals(1000L + 3528 + 44, clock.at(3528u, 140 * ms, fps)!!.frame)
-        assertEquals(1000L + 3528 + 926, clock.at(3528u, 150 * ms, fps)!!.frame)
-        // 헤드가 멈추면 직전 계단 간격(20ms)의 1.5배까지만 외삽한다.
-        assertEquals(1000L + 3528 + 2646, clock.at(3528u, 300 * ms, fps)!!.frame)
+        assertEquals(1000L, clock.displayAt(0u, 0, fps)!!.frame)
+        // 헤드가 오른 것을 본 시각에는 그 헤드 위치다.
+        assertEquals(1000L + 1764, clock.displayAt(1764u, 100 * ms, fps)!!.frame)
+        // 계단 사이를 배속만큼 채운다.
+        assertEquals(1000L + 1764 + 882, clock.displayAt(1764u, 110 * ms, fps)!!.frame)
+        // 헤드가 멈추면 직전 계단 폭(1764)까지만 나아간다.
+        assertEquals(1000L + 3528, clock.displayAt(1764u, 300 * ms, fps)!!.frame)
         // 실제 헤드가 외삽보다 뒤에 와도 표시가 뒤로 가지 않는다.
-        assertEquals(1000L + 3528 + 2646, clock.at(5292u, 301 * ms, fps)!!.frame)
-        // 일시정지 처리 등 정확한 위치는 그대로다.
-        assertEquals(1000L + 5292, clock.at(5292u)!!.frame)
+        assertEquals(1000L + 3528, clock.displayAt(2646u, 301 * ms, fps)!!.frame)
+        // 출력 속도가 없으면(트랙 정지) 실제 헤드 위치다.
+        assertEquals(1000L + 2646, clock.displayAt(2646u, 302 * ms, 0.0)!!.frame)
+        // 일시정지 처리 등 정확한 위치는 외삽하지 않는다.
+        assertEquals(1000L + 2646, clock.at(2646u)!!.frame)
+
+        // 비운 뒤에는 이전 외삽 위치에 머물지 않는다.
         clock.clear()
-        assertNull(clock.at(0u, 400 * ms, fps))
+        assertNull(clock.displayAt(0u, 400 * ms, fps))
+        clock.record(0u, 0, 500, 10_000, null)
+        assertEquals(500L, clock.displayAt(0u, 500 * ms, fps)!!.frame)
+        assertEquals(600L, clock.displayAt(100u, 510 * ms, fps)!!.frame)
+    }
+
+    @Test
+    fun `외삽한 표시 위치가 카운트인을 넘으면 본곡 위치로 매핑한다`() {
+        val plan = BeatGrid.manual(120.0, 100).countIn(100, 4)
+        val leadFrames = (plan.endFrame - plan.firstFrame).toInt()
+        val clock = QueuedBeatClock()
+        clock.record(0u, 0, plan.firstFrame, leadFrames, plan)
+        clock.record(0u, leadFrames.toLong(), 100, 300, null)
+        val fps = 44_100.0
+        val head = (leadFrames - 10).toUInt()
+        assertEquals(plan, clock.displayAt(head, 0, fps)!!.countIn)
+        // 1ms(44프레임) 뒤에는 카운트인 끝을 34프레임 지나 본곡이다.
+        val song = clock.displayAt(head, 1_000_000, fps)!!
+        assertNull(song.countIn)
+        assertEquals(134L, song.frame)
     }
 
     @Test

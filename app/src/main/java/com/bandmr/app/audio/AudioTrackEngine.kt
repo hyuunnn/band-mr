@@ -340,10 +340,8 @@ abstract class AudioTrackEngine(
     /** 화면용 들리는 위치. 계단식 재생 헤드를 출력 속도(샘플레이트 × 배속)로 외삽한다. stateLock 안에서 부른다. */
     private fun heardPosition(sink: PlaybackOutput): QueuedBeatClock.Position? {
         val framesPerSecond = if (sink.playing) sampleRate.toDouble() * speed else 0.0
-        return beatClock.at(sink.playbackHead, nanoTime(), framesPerSecond)
+        return beatClock.displayAt(sink.playbackHead, System.nanoTime(), framesPerSecond)
     }
-
-    internal open fun nanoTime(): Long = System.nanoTime()
 
     private fun BeatPhase.visual(count: Int?, scrollBeats: List<ScrollBeat>? = null) =
         MetronomeVisual(beatInBar, beatProgress, count, scrollBeats, oddBeat)
