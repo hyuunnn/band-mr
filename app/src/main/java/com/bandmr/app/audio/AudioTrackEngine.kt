@@ -123,7 +123,7 @@ abstract class AudioTrackEngine(
 
     /** 지금 들리는 곡 위치. 재생 중에는 [framePos]가 출력 큐에 쌓인 만큼 앞서 있고, 카운트인 중에는 시작할 위치다. */
     internal fun audibleFrame(): Long = synchronized(stateLock) {
-        val heard = output?.let { beatClock.at(it.playbackHead) } ?: return@synchronized framePos
+        val heard = output?.let { heardPosition(it) } ?: return@synchronized framePos
         (heard.countIn?.endFrame ?: heard.frame).coerceAtLeast(0)
     }
 
@@ -312,7 +312,7 @@ abstract class AudioTrackEngine(
         if (!isPlaying) return@synchronized null
         val sink = output ?: return@synchronized null
         val rhythm = metronome ?: return@synchronized null
-        val beat = beatClock.at(sink.playbackHead) ?: return@synchronized null
+        val beat = heardPosition(sink) ?: return@synchronized null
         val lead = beat.countIn
         if (lead != null) {
             lead.phase(beat.frame).visual(lead.beatNumber(beat.frame))
@@ -328,7 +328,7 @@ abstract class AudioTrackEngine(
      */
     internal fun countInBeat(): Int? = synchronized(stateLock) {
         if (!isPlaying) return@synchronized null
-        val beat = output?.let { beatClock.at(it.playbackHead) }
+        val beat = output?.let { heardPosition(it) }
         val lead = beat?.countIn
         when {
             lead != null -> lead.beatNumber(beat.frame)
@@ -336,6 +336,14 @@ abstract class AudioTrackEngine(
             else -> null
         }
     }
+
+    /** 화면용 들리는 위치. 계단식 재생 헤드를 출력 속도(샘플레이트 × 배속)로 외삽한다. stateLock 안에서 부른다. */
+    private fun heardPosition(sink: PlaybackOutput): QueuedBeatClock.Position? {
+        val framesPerSecond = if (sink.playing) sampleRate.toDouble() * speed else 0.0
+        return beatClock.at(sink.playbackHead, nanoTime(), framesPerSecond)
+    }
+
+    internal open fun nanoTime(): Long = System.nanoTime()
 
     private fun BeatPhase.visual(count: Int?, scrollBeats: List<ScrollBeat>? = null) =
         MetronomeVisual(beatInBar, beatProgress, count, scrollBeats, oddBeat)

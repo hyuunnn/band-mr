@@ -285,6 +285,31 @@ class BeatGridTest {
     }
 
     @Test
+    fun `계단식 재생 헤드 사이를 배속만큼 외삽하고 뒤로 가지 않는다`() {
+        val clock = QueuedBeatClock()
+        clock.record(0u, 0, 1000, 100_000, null)
+        val ms = 1_000_000L
+        val fps = 44_100.0 * 2 // 2배속: 1ms에 88.2프레임
+        // 첫 움직임 전에는 외삽하지 않는다.
+        assertEquals(1000L, clock.at(0u, 119 * ms, fps)!!.frame)
+        // 헤드가 오른 시각은 직전 관측(119ms)과 이번 관측(120ms)의 가운데로 본다.
+        assertEquals(1000L + 1764 + 44, clock.at(1764u, 120 * ms, fps)!!.frame)
+        // 계단 사이를 배속만큼 채운다(19.5ms × 88.2).
+        assertEquals(1000L + 1764 + 1719, clock.at(1764u, 139 * ms, fps)!!.frame)
+        // 20ms 주기로 다음 계단(1764프레임 = 20ms × 44.1kHz × 2)이 오른다.
+        assertEquals(1000L + 3528 + 44, clock.at(3528u, 140 * ms, fps)!!.frame)
+        assertEquals(1000L + 3528 + 926, clock.at(3528u, 150 * ms, fps)!!.frame)
+        // 헤드가 멈추면 직전 계단 간격(20ms)의 1.5배까지만 외삽한다.
+        assertEquals(1000L + 3528 + 2646, clock.at(3528u, 300 * ms, fps)!!.frame)
+        // 실제 헤드가 외삽보다 뒤에 와도 표시가 뒤로 가지 않는다.
+        assertEquals(1000L + 3528 + 2646, clock.at(5292u, 301 * ms, fps)!!.frame)
+        // 일시정지 처리 등 정확한 위치는 그대로다.
+        assertEquals(1000L + 5292, clock.at(5292u)!!.frame)
+        clock.clear()
+        assertNull(clock.at(0u, 400 * ms, fps))
+    }
+
+    @Test
     fun `잘못된 박 위치 배열은 거부하고 수동 BPM은 안전 범위로 고정한다`() {
         assertNull(BeatGrid.fromPositions(ByteArray(Long.SIZE_BYTES * 2)))
         assertNull(BeatGrid.fromPositions(ByteArray(Long.SIZE_BYTES * 3 + 1)))
