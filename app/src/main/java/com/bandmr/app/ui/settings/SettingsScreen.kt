@@ -201,14 +201,16 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     }
 
     pendingDelete?.let { tier ->
-        val activeNotice = if (tier == currentTier) {
-            "현재 사용 중인 모델입니다. 삭제하면 다시 다운로드하거나 다른 모델을 선택해야 합니다.\n\n"
-        } else ""
+        val keptNotice = if (tier == currentTier) {
+            "현재 사용 중인 모델입니다. 삭제하면 다른 모델을 선택하거나 약 ${tier.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
+                "원본 음원과 이미 분리한 결과는 유지됩니다."
+        } else {
+            "이 모델로 다시 분리하려면 약 ${tier.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
+                "원본 음원과 이미 분리한 결과는 유지됩니다."
+        }
         ConfirmModelDeleteDialog(
             label = tier.label,
-            keptNotice = activeNotice +
-                "이 모델로 다시 분리하려면 약 ${tier.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
-                "원본 음원과 이미 분리한 결과는 유지됩니다.",
+            keptNotice = keptNotice,
             onDismiss = { pendingDelete = null },
             onConfirm = {
                 pendingDelete = null
@@ -218,14 +220,16 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     }
 
     pendingDeleteBeat?.let { model ->
-        val activeNotice = if (model == currentBeatModel) {
-            "현재 사용 중인 모델입니다. 삭제하면 다시 다운로드하거나 다른 모델을 선택해야 합니다.\n\n"
-        } else ""
+        val keptNotice = if (model == currentBeatModel) {
+            "현재 사용 중인 모델입니다. 삭제하면 다른 모델을 선택하거나 약 ${model.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
+                "이미 측정한 BPM과 박 위치는 유지됩니다."
+        } else {
+            "이 모델로 다시 측정하려면 약 ${model.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
+                "이미 측정한 BPM과 박 위치는 유지됩니다."
+        }
         ConfirmModelDeleteDialog(
             label = model.label,
-            keptNotice = activeNotice +
-                "이 모델로 다시 측정하려면 약 ${model.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
-                "이미 측정한 BPM과 박 위치는 유지됩니다.",
+            keptNotice = keptNotice,
             onDismiss = { pendingDeleteBeat = null },
             onConfirm = {
                 pendingDeleteBeat = null

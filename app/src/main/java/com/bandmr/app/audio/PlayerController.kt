@@ -208,7 +208,6 @@ class PlayerController(private val context: Context) {
                 song, newAiMode,
             ) && active != null
         ) {
-            currentSong = song
             applyParams(semitones, lastSpeed)
             applyLoopToEngines()
             snapIntoLoopIfNeeded()
