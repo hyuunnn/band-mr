@@ -46,8 +46,10 @@ internal class RhythmAnalysis(
     // 자동 측정 저장(manualBpm = NULL)과 수동 BPM 저장을 직렬화해 커밋 순서와 완료 에포크를 일치시킨다.
     private val writeMutex = Mutex()
 
-    suspend fun withWriteLock(songId: Long, write: suspend () -> Unit): Long = writeMutex.withLock {
-        write()
+    suspend fun saveManualTempo(songId: Long, bpm: Double?, anchor: Long?): Long = writeMutex.withLock {
+        val dao = database.songRhythmDao()
+        dao.ensureSong(songId)
+        dao.setManualTempo(songId, bpm, anchor)
         mutableCompletedEpoch.value[songId] ?: 0L
     }
 

@@ -35,7 +35,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +68,7 @@ import com.bandmr.app.separation.SepTask
 import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.ui.components.MetronomeVisualCanvas
 import com.bandmr.app.ui.components.StatusBadge
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -117,23 +117,23 @@ private class AnalysisBytesKey(val beats: ByteArray?, val downbeats: ByteArray?)
         31 * (beats?.contentHashCode() ?: 0) + (downbeats?.contentHashCode() ?: 0)
 }
 
-internal fun shouldClearPendingManualBpm(
-    pendingManualBpm: Double?,
-    pendingEditEpoch: Long,
+internal data class ManualTempoEdit(val bpm: Double?, val committedEpoch: Long?)
+
+internal fun resolveManualBpm(
+    edit: ManualTempoEdit?,
     completedEpoch: Long,
     savedManualBpm: Double?,
-    inFlightTempoSaves: Int,
-): Boolean {
-    if (pendingManualBpm == null || inFlightTempoSaves > 0) return false
-    if (savedManualBpm == pendingManualBpm) return true
-    return savedManualBpm == null && completedEpoch > pendingEditEpoch
+): Double? {
+    val superseded = edit?.committedEpoch != null &&
+        completedEpoch > edit.committedEpoch &&
+        savedManualBpm == null
+    return if (edit != null && !superseded) edit.bpm else savedManualBpm
 }
 
 @Composable
 internal fun rememberRhythmControlState(songId: Long, player: PlayerController): RhythmControlState {
     val dao = remember { Locator.database.songRhythmDao() }
     val saveMutex = remember(songId) { Mutex() }
-    var inFlightTempoSaves by remember(songId) { mutableIntStateOf(0) }
     val rhythmLoad by remember(songId) {
         dao.observe(songId).map<SongRhythm?, RhythmLoadState> { RhythmLoadState.Loaded(it) }
     }.collectAsState(initial = RhythmLoadState.Loading)
@@ -163,21 +163,9 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         analysisKey.beats?.let { BeatGrid.fromPositions(it, analysisKey.downbeats) }
     }
     // 빠른 ±1 BPM 연타 중 이전 Room 값이 되돌리지 않게 확정 전 수동 BPM을 유지한다.
-    var pendingManualBpm by remember(songId) { mutableStateOf<Double?>(null) }
-    var pendingEditEpoch by remember(songId) { mutableLongStateOf(completedEpoch) }
-    LaunchedEffect(saved?.manualBpm, pendingManualBpm, pendingEditEpoch, completedEpoch, inFlightTempoSaves) {
-        if (shouldClearPendingManualBpm(
-                pendingManualBpm = pendingManualBpm,
-                pendingEditEpoch = pendingEditEpoch,
-                completedEpoch = completedEpoch,
-                savedManualBpm = saved?.manualBpm,
-                inFlightTempoSaves = inFlightTempoSaves,
-            )
-        ) {
-            pendingManualBpm = null
-        }
-    }
-    val manualBpm = pendingManualBpm ?: saved?.manualBpm
+    var manualEdit by remember(songId) { mutableStateOf<ManualTempoEdit?>(null) }
+    var manualEditToken by remember(songId) { mutableLongStateOf(0L) }
+    val manualBpm = resolveManualBpm(manualEdit, completedEpoch, saved?.manualBpm)
     val grid = remember(detected, manualBpm, saved?.anchorFrame) {
         if (manualBpm == null && detected != null) detected else {
             BeatGrid.manual(
@@ -226,19 +214,20 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         }
     }
 
-    fun saveTempo(edit: suspend SongRhythmDao.() -> Unit) {
-        inFlightTempoSaves++
+    fun editManualTempo(bpm: Double?, anchor: Long?) {
+        val token = ++manualEditToken
+        manualEdit = ManualTempoEdit(bpm, committedEpoch = null)
         Locator.appScope.launch {
+            var committedEpoch: Long? = null
             try {
-                saveMutex.withLock {
-                    val committedEpoch = Locator.rhythmAnalysis.withWriteLock(songId) {
-                        dao.ensureSong(songId)
-                        dao.edit()
-                    }
-                    pendingEditEpoch = committedEpoch
-                }
+                committedEpoch = Locator.rhythmAnalysis.saveManualTempo(songId, bpm, anchor)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
             } finally {
-                inFlightTempoSaves--
+                if (manualEditToken == token) {
+                    manualEdit = committedEpoch?.let { ManualTempoEdit(bpm, it) }
+                }
             }
         }
     }
@@ -265,15 +254,12 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
             onSave = { bpm, align ->
                 val anchor = if (align) player.audibleFrame() else grid.anchorFrame
                 Locator.rhythmAnalysis.clearError(songId)
-                pendingManualBpm = bpm
-                pendingEditEpoch = completedEpoch
-                saveTempo { setManualTempo(songId, bpm, anchor) }
+                editManualTempo(bpm, anchor)
                 editingTempo = false
             },
             onRestore = {
                 Locator.rhythmAnalysis.clearError(songId)
-                pendingManualBpm = null
-                saveTempo { setManualTempo(songId, null, null) }
+                editManualTempo(null, null)
                 editingTempo = false
             },
             onStartMeasure = ::startMeasure,
@@ -304,10 +290,7 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
             val next = stepBpm(grid.bpm, delta)
             if (next != grid.bpm) {
                 Locator.rhythmAnalysis.clearError(songId)
-                pendingManualBpm = next
-                pendingEditEpoch = completedEpoch
-                val anchor = grid.anchorFrame
-                saveTempo { setManualTempo(songId, next, anchor) }
+                editManualTempo(next, grid.anchorFrame)
             }
         },
         onSetCountIn = { beats ->

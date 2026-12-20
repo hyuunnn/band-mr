@@ -5,6 +5,7 @@ import com.bandmr.app.audio.MetronomeSettings
 import com.bandmr.app.data.SongRhythm
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -63,60 +64,30 @@ class TransportToolDeckTest {
     }
 
     @Test
-    fun `수동 BPM 확정 전 값은 저장이 끝나고 반영되거나 이후 측정이 완료된 경우에만 비운다`() {
-        assertFalse(
-            shouldClearPendingManualBpm(
-                pendingManualBpm = 125.0,
-                pendingEditEpoch = 0L,
-                completedEpoch = 0L,
-                savedManualBpm = null,
-                inFlightTempoSaves = 1,
-            ),
-        )
-        assertFalse(
-            shouldClearPendingManualBpm(
-                pendingManualBpm = 125.0,
-                pendingEditEpoch = 0L,
-                completedEpoch = 0L,
-                savedManualBpm = null,
-                inFlightTempoSaves = 0,
-            ),
-        )
-        assertTrue(
-            shouldClearPendingManualBpm(
-                pendingManualBpm = 125.0,
-                pendingEditEpoch = 0L,
-                completedEpoch = 0L,
-                savedManualBpm = 125.0,
-                inFlightTempoSaves = 0,
-            ),
-        )
-        assertFalse(
-            shouldClearPendingManualBpm(
-                pendingManualBpm = 125.0,
-                pendingEditEpoch = 0L,
-                completedEpoch = 1L,
-                savedManualBpm = null,
-                inFlightTempoSaves = 1,
-            ),
-        )
-        assertTrue(
-            shouldClearPendingManualBpm(
-                pendingManualBpm = 125.0,
-                pendingEditEpoch = 0L,
-                completedEpoch = 1L,
-                savedManualBpm = null,
-                inFlightTempoSaves = 0,
-            ),
-        )
-        assertFalse(
-            shouldClearPendingManualBpm(
-                pendingManualBpm = 125.0,
-                pendingEditEpoch = 1L,
-                completedEpoch = 1L,
-                savedManualBpm = null,
-                inFlightTempoSaves = 0,
-            ),
-        )
+    fun `수동 BPM 편집은 저장 완료 후 새 자동 측정이 반영될 때만 해제된다`() {
+        assertEquals(118.0, resolveManualBpm(null, completedEpoch = 0L, savedManualBpm = 118.0))
+        assertNull(resolveManualBpm(null, completedEpoch = 0L, savedManualBpm = null))
+
+        // 저장 진행 중에는 이전 Room 값이나 자동 측정의 null 방출에 덮이지 않는다.
+        val inFlight = ManualTempoEdit(bpm = 125.0, committedEpoch = null)
+        assertEquals(125.0, resolveManualBpm(inFlight, completedEpoch = 0L, savedManualBpm = 120.0))
+        assertEquals(125.0, resolveManualBpm(inFlight, completedEpoch = 1L, savedManualBpm = null))
+
+        // 같은 에포크나 더 앞선 에포크에 커밋된 수동 편집은 늦게 도착한 이전 null 방출을 이긴다.
+        val committedAt1 = ManualTempoEdit(bpm = 125.0, committedEpoch = 1L)
+        assertEquals(125.0, resolveManualBpm(committedAt1, completedEpoch = 0L, savedManualBpm = null))
+        assertEquals(125.0, resolveManualBpm(committedAt1, completedEpoch = 1L, savedManualBpm = null))
+        assertEquals(125.0, resolveManualBpm(committedAt1, completedEpoch = 1L, savedManualBpm = 125.0))
+
+        // 이후 자동 측정이 완료됐더라도 Room이 이전 수동값을 들고 있는 찰나에는 되돌아가지 않고,
+        // Room이 null을 방출하면 자동 측정값으로 전환한다.
+        val committedAt0 = ManualTempoEdit(bpm = 125.0, committedEpoch = 0L)
+        assertEquals(125.0, resolveManualBpm(committedAt0, completedEpoch = 1L, savedManualBpm = 120.0))
+        assertNull(resolveManualBpm(committedAt0, completedEpoch = 1L, savedManualBpm = null))
+
+        // 자동 측정값 복원(bpm = null)은 Room 반영 전에도 이전 수동값을 되살리지 않으며 이후 측정 완료 뒤에도 null을 유지한다.
+        val restore = ManualTempoEdit(bpm = null, committedEpoch = null)
+        assertNull(resolveManualBpm(restore, completedEpoch = 0L, savedManualBpm = 125.0))
+        assertNull(resolveManualBpm(ManualTempoEdit(bpm = null, committedEpoch = 0L), completedEpoch = 1L, savedManualBpm = null))
     }
 }
