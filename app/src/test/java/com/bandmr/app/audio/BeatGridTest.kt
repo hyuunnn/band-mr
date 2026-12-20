@@ -294,23 +294,31 @@ class BeatGridTest {
         assertEquals(1000L, clock.displayAt(0u, 50 * ms, fps)!!.frame)
         // 헤드가 오른 것을 본 시각에는 그 헤드 위치다.
         assertEquals(1000L + 1764, clock.displayAt(1764u, 100 * ms, fps)!!.frame)
-        // 계단 사이를 배속만큼 채운다.
-        assertEquals(1000L + 1764 + 882, clock.displayAt(1764u, 110 * ms, fps)!!.frame)
-        // 헤드가 멈추면 직전 관측 증가분(1764)까지만 나아간다.
-        assertEquals(1000L + 3528, clock.displayAt(1764u, 300 * ms, fps)!!.frame)
+        // 계단 사이를 배속만큼 채운다(1차 보정이 살짝 걸려도 10ms 기대치 882 근처로 매끄럽게 진행).
+        val after10ms = clock.displayAt(1764u, 110 * ms, fps)!!.frame
+        assertTrue("10ms 외삽이 기대 범위여야 한다: $after10ms", after10ms in (1000L + 1764 + 750)..(1000L + 1764 + 882))
+        // 헤드가 멈춘 채 시간이 흐르면 정체 상한에 도달해 무한 폭주하지 않는다.
+        var stalled = after10ms
+        for (t in 120..500 step 10) {
+            val next = clock.displayAt(1764u, t * ms, fps)!!.frame
+            assertTrue("외삽 중 뒤로 가지 않는다", next >= stalled)
+            stalled = next
+        }
+        val afterMoreStall = clock.displayAt(1764u, 600 * ms, fps)!!.frame
+        assertEquals("정체 상한 도달 뒤에는 더 앞서 나가지 않는다", stalled, afterMoreStall)
         // 실제 헤드가 외삽보다 뒤에 와도 표시가 뒤로 가지 않는다.
-        assertEquals(1000L + 3528, clock.displayAt(2646u, 301 * ms, fps)!!.frame)
+        assertTrue(clock.displayAt(2646u, 610 * ms, fps)!!.frame >= stalled)
         // 출력 속도가 없으면(트랙 정지 시 엔진이 넘기는 값) 외삽하지 않은 실제 헤드 위치다.
-        assertEquals(1000L + 2646, clock.displayAt(2646u, 302 * ms, 0.0)!!.frame)
+        assertEquals(1000L + 2646, clock.displayAt(2646u, 611 * ms, 0.0)!!.frame)
         // 일시정지 처리 등 정확한 위치는 외삽하지 않는다.
         assertEquals(1000L + 2646, clock.at(2646u)!!.frame)
 
         // 비운 뒤에는 이전 외삽 위치에 머물지 않는다.
         clock.clear()
-        assertNull(clock.displayAt(0u, 400 * ms, fps))
+        assertNull(clock.displayAt(0u, 700 * ms, fps))
         clock.record(0u, 0, 500, 10_000, null)
-        assertEquals(500L, clock.displayAt(0u, 500 * ms, fps)!!.frame)
-        assertEquals(600L, clock.displayAt(100u, 510 * ms, fps)!!.frame)
+        assertEquals(500L, clock.displayAt(0u, 800 * ms, fps)!!.frame)
+        assertEquals(600L, clock.displayAt(100u, 810 * ms, fps)!!.frame)
     }
 
     @Test
@@ -335,18 +343,199 @@ class BeatGridTest {
         clock.record(0u, 0, 0, 1000, null)
         val ms = 1_000_000L
         val fps = 44_100.0
-        // stepFrames = 600, 남은 큐는 400프레임(stepFrames 미만)
         assertEquals(600L, clock.displayAt(600u, 10 * ms, fps)!!.frame)
-        assertEquals(952L, clock.displayAt(600u, 18 * ms, fps)!!.frame)
-        // elapsed = 529프레임이면 600 + 529 = 1129 >= 1000이지만 뒤로 튀지 않고 큐 끝(999)에 멈춘다.
+        val mid = clock.displayAt(600u, 18 * ms, fps)!!.frame
+        assertTrue("큐 끝 전에는 부드럽게 전진한다: $mid", mid in 900L..960L)
+        // 큐 끝(999)에 닿으면 뒤로 튀지 않고 클램프된다.
         assertEquals(999L, clock.displayAt(600u, 22 * ms, fps)!!.frame)
         // 헤드가 올라도 큐 끝에 고정된 채 뒤로 가지 않는다.
         assertEquals(999L, clock.displayAt(800u, 25 * ms, fps)!!.frame)
         // 새 청크가 이어지면 외삽이 멈추지 않고 계속 나아간다.
         clock.record(800u, 1000, 1000, 1000, null)
-        assertEquals(1000L, clock.displayAt(800u, 30 * ms, fps)!!.frame)
-        assertEquals(1000L, clock.displayAt(1000u, 35 * ms, fps)!!.frame)
-        assertEquals(1200L, clock.displayAt(1000u, 40 * ms, fps)!!.frame)
+        val resumed = clock.displayAt(800u, 30 * ms, fps)!!.frame
+        assertTrue("새 청크 진입 뒤 끊기지 않고 진행한다: $resumed", resumed > 1000L)
+        val next = clock.displayAt(1000u, 35 * ms, fps)!!.frame
+        assertTrue("계속 단조 진행한다: $next", next > resumed)
+    }
+
+    @Test
+    fun `원곡 속도가 아닌 배속의 불규칙한 헤드 버스트에서도 멈춤이나 급점프 없이 매끄럽게 진행한다`() {
+        // 타임스트레처(Sonic)의 불규칙한 소비: 작은 보충 풀(+400) 뒤 긴 공백, 이어 큰 버스트(+3600) 반복
+        val burstSteps = longArrayOf(400L, 3_600L, 600L, 2_400L, 1_800L, 3_200L)
+        for (speed in doubleArrayOf(0.25, 0.5, 0.95, 1.05, 1.5, 2.0)) {
+            for (frameMs in doubleArrayOf(16.6667, 8.3333)) {
+                val fps = PIPELINE_SAMPLE_RATE * speed
+                val clock = QueuedBeatClock()
+                clock.record(0u, 0, 0, 500_000, null)
+
+                var head = 0L
+                var nextBurstAt = 0.0
+                var burstIndex = 0
+                var nowNs = 0L
+                val frameNs = (frameMs * 1_000_000.0).roundToLong()
+                val expectedStep = fps * frameMs / 1000.0
+
+                // 첫 헤드 상승으로 시계 시작
+                head = burstSteps[0]
+                nextBurstAt = head / fps
+                burstIndex = 1
+                var prev = clock.displayAt(head.toUInt(), nowNs, fps)!!.frame
+
+                val frames = (3_000.0 / frameMs).toInt()
+                for (i in 1..frames) {
+                    nowNs += frameNs
+                    val nowSec = nowNs / 1_000_000_000.0
+                    while (nowSec >= nextBurstAt) {
+                        val step = burstSteps[burstIndex % burstSteps.size]
+                        burstIndex++
+                        head += step
+                        nextBurstAt = head / fps
+                    }
+                    val cur = clock.displayAt(head.toUInt(), nowNs, fps)!!.frame
+                    val delta = cur - prev
+                    assertTrue(
+                        "speed=$speed frameMs=$frameMs i=$i 멈춤/역행 발생: delta=$delta",
+                        delta > 0,
+                    )
+                    assertTrue(
+                        "speed=$speed frameMs=$frameMs i=$i 변위가 허용 속도 범위를 벗어남: delta=$delta expected=$expectedStep",
+                        delta >= (expectedStep * 0.80).toLong() && delta <= (expectedStep * 1.20).toLong() + 1,
+                    )
+                    prev = cur
+                }
+                // 3초 후 드리프트가 누적되지 않고 실제 헤드 근처에 머문다.
+                assertTrue(
+                    "speed=$speed frameMs=$frameMs 드리프트 과다: prev=$prev head=$head",
+                    kotlin.math.abs(prev - head) <= 4_096L,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `재생 중 배속이 바뀌어도 소급 점프나 멈춤 없이 새 속도로 이어진다`() {
+        val clock = QueuedBeatClock()
+        clock.record(0u, 0, 0, 500_000, null)
+        val ms = 1_000_000L
+
+        // 1) 헤드가 멈춰 있는 계단 중간에 0.5x → 2.0x로 급증해도 이전 경과 시간에 소급 적용되지 않는다.
+        var nowNs = 0L
+        assertEquals(2_000L, clock.displayAt(2_000u, nowNs, PIPELINE_SAMPLE_RATE * 0.5)!!.frame)
+        var prev = 2_000L
+        repeat(4) {
+            nowNs += 16 * ms
+            val cur = clock.displayAt(2_000u, nowNs, PIPELINE_SAMPLE_RATE * 0.5)!!.frame
+            assertTrue(cur > prev)
+            prev = cur
+        }
+        // 계단 중간(head=2000 고정)에서 2.0x로 전환: 1프레임 기대 전진 = 16ms * 88.2 = 1411프레임
+        nowNs += 16 * ms
+        val jumped = clock.displayAt(2_000u, nowNs, PIPELINE_SAMPLE_RATE * 2.0)!!.frame
+        val switchDelta = jumped - prev
+        assertTrue("계단 중간 배속 급증에 소급 점프가 없어야 한다: delta=$switchDelta", switchDelta in 1_000L..1_500L)
+
+        // 2) 2.0x에서 정체 상한까지 앞선 뒤 0.25x로 급감해 상한이 줄어들어도 크래시나 역행이 없다.
+        var stalled = jumped
+        repeat(20) {
+            nowNs += 16 * ms
+            val cur = clock.displayAt(2_000u, nowNs, PIPELINE_SAMPLE_RATE * 2.0)!!.frame
+            assertTrue(cur >= stalled)
+            stalled = cur
+        }
+        nowNs += 16 * ms
+        val slowed = clock.displayAt(2_000u, nowNs, PIPELINE_SAMPLE_RATE * 0.25)!!.frame
+        assertEquals("정체 중 감속으로 상한이 줄어들어도 뒤로 가지 않는다", stalled, slowed)
+    }
+
+    @Test
+    fun `실제 헤드가 먼저 카운트인이나 A B 랩 경계를 넘어도 표시 시계가 경계를 부드럽게 통과한다`() {
+        val grid = BeatGrid.manual(120.0, 1_000)
+        val plan = grid.countIn(1_000, 2)
+        val leadFrames = (plan.endFrame - plan.firstFrame).toInt()
+        val loopLen = 20_000
+        val clock = QueuedBeatClock()
+        clock.record(0u, 0, plan.firstFrame, leadFrames, plan)
+        clock.record(0u, leadFrames.toLong(), 1_000, loopLen, null)
+        clock.record(0u, leadFrames + loopLen.toLong(), 1_000, loopLen, null) // A-B 랩 스팬
+
+        val fps = PIPELINE_SAMPLE_RATE * 0.5
+        val ms = 1_000_000L
+        // 1) 카운트인 끝 1,000프레임 앞에서 시계 시작
+        val beforeCountInEnd = (leadFrames - 1_000).toUInt()
+        assertEquals(plan, clock.displayAt(beforeCountInEnd, 0, fps)!!.countIn)
+
+        // 버스트로 실제 헤드가 먼저 본곡(경계 +1,000)에 진입
+        val afterCountInEnd = (leadFrames + 1_000).toUInt()
+        val exactCountIn = clock.at(afterCountInEnd)!!
+        assertNull(exactCountIn.countIn)
+        assertEquals(2_000L, exactCountIn.frame)
+
+        // displayAt()은 카운트인 스팬이 조기 삭제되어 점프하지 않고 부드럽게 경계를 지난다.
+        val midCountIn = clock.displayAt(afterCountInEnd, 16 * ms, fps)!!
+        assertEquals("아직 카운트인 스팬을 부드럽게 통과 중이어야 한다", plan, midCountIn.countIn)
+        assertTrue(midCountIn.frame > plan.endFrame - 1_000 && midCountIn.frame < plan.endFrame)
+
+        var pos = midCountIn
+        var t = 16L
+        while (pos.countIn != null && t < 200L) {
+            t += 16
+            pos = clock.displayAt(afterCountInEnd, t * ms, fps)!!
+        }
+        assertNull("카운트인 경계를 지나 본곡으로 전환되어야 한다", pos.countIn)
+        assertTrue(pos.frame in 1_000L..1_500L)
+
+        // 2) A-B 랩 경계 직전(-1,000프레임)으로 이동한 뒤 실제 헤드가 먼저 다음 루프(+1,000프레임)로 진입
+        val wrapOutput = leadFrames + loopLen
+        t += 500 // 긴 공백으로 A-B 경계 직전에 동기화
+        assertEquals(1_000L + loopLen - 1_000, clock.displayAt((wrapOutput - 1_000).toUInt(), t * ms, fps)!!.frame)
+
+        val afterWrap = (wrapOutput + 1_000).toUInt()
+        // 정확한 at()은 즉시 새 루프의 A+1000을 반환한다.
+        assertEquals(2_000L, clock.at(afterWrap)!!.frame)
+
+        // displayAt()은 첫 루프 끝(20_000..20_999)을 부드럽게 지나 새 루프(1_000..)로 랩한다.
+        t += 16
+        val stillInFirstLoop = clock.displayAt(afterWrap, t * ms, fps)!!
+        assertTrue("아직 첫 루프 끝부분을 부드럽게 지나는 중이어야 한다: ${stillInFirstLoop.frame}", stillInFirstLoop.frame > 20_000L)
+
+        var wrapPos = stillInFirstLoop
+        val wrapDeadline = t + 200L
+        while (wrapPos.frame >= 20_000L && t < wrapDeadline) {
+            t += 16
+            wrapPos = clock.displayAt(afterWrap, t * ms, fps)!!
+        }
+        assertTrue("A-B 랩 경계를 지나 새 루프 시작 부근으로 넘어가야 한다: ${wrapPos.frame}", wrapPos.frame in 1_000L..1_600L)
+    }
+
+    @Test
+    fun `폴링 공백·대폭 점프·역전 타임스탬프·출력 정지 재개에도 시계가 깨지지 않는다`() {
+        val clock = QueuedBeatClock()
+        clock.record(0u, 0, 0, 200_000, null)
+        val ms = 1_000_000L
+        val fps = PIPELINE_SAMPLE_RATE.toDouble()
+        assertEquals(1_000L, clock.displayAt(1_000u, 100 * ms, fps)!!.frame)
+
+        // 역전 타임스탬프(nowNanos < lastNanos)는 0 경과로 무시하고 lastNanos를 후퇴시키지 않는다.
+        assertEquals(1_000L, clock.displayAt(1_000u, 50 * ms, fps)!!.frame)
+        val afterNormal = clock.displayAt(1_000u, 110 * ms, fps)!!.frame
+        assertTrue("역전 타임스탬프 뒤 정상 프레임이 과도 전진하지 않아야 한다: $afterNormal", afterNormal in 1_350L..1_460L)
+
+        // 짧은 간격에서도 실제 헤드가 budget보다 크게 앞서면 즉시 스냅한다.
+        assertEquals(20_000L, clock.displayAt(20_000u, 120 * ms, fps)!!.frame)
+
+        // 500ms 공백 뒤 실제 헤드가 앞서면 즉시 동기화한다.
+        assertEquals(42_050L, clock.displayAt(42_050u, 620 * ms, fps)!!.frame)
+
+        // 외삽으로 앞선 뒤 500ms 공백이 와도 실제 헤드가 뒤에 있으면 뒤로 튀지 않는다.
+        val advanced = clock.displayAt(42_050u, 640 * ms, fps)!!.frame
+        assertTrue(advanced > 42_050L)
+        assertEquals(advanced, clock.displayAt(42_050u, 1_140 * ms, fps)!!.frame)
+
+        // 출력 정지(fps=0)는 실제 헤드를 반환하고, clear 없이 재개하면 새 헤드에서 깨끗하게 이어진다.
+        assertEquals(42_050L, clock.displayAt(42_050u, 1_150 * ms, 0.0)!!.frame)
+        assertEquals(45_000L, clock.displayAt(45_000u, 1_200 * ms, fps)!!.frame)
+        val resumed = clock.displayAt(45_000u, 1_210 * ms, fps)!!.frame
+        assertTrue("정지 후 재개 시 부드럽게 외삽이 다시 시작된다: $resumed", resumed in 45_350L..45_460L)
     }
 
     @Test
