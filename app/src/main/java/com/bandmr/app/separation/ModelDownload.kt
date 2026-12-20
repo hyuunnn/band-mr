@@ -1,9 +1,11 @@
 package com.bandmr.app.separation
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.EmptyCoroutineContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -44,7 +46,11 @@ internal suspend fun downloadPinnedModel(
         setRequestProperty("Accept-Encoding", "identity")
     }
     val cancelHandle = context[Job]?.invokeOnCompletion { cause ->
-        if (cause is CancellationException) runCatching { conn.disconnect() }
+        if (cause is CancellationException) {
+            runCatching {
+                Dispatchers.IO.dispatch(EmptyCoroutineContext) { runCatching { conn.disconnect() } }
+            }
+        }
     }
     try {
         context.ensureActive()
