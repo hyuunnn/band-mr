@@ -1,6 +1,5 @@
 CL_FN(clBuildProgram)
 CL_FN(clCreateBuffer)
-CL_FN_OPTIONAL(clCreateBufferWithProperties)
 CL_FN(clCreateCommandQueue)
 CL_FN(clCreateContext)
 CL_FN(clCreateImage)

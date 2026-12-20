@@ -250,13 +250,15 @@ private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
                         if (method == GpuMethod.OPENCL) {
                             checking = true
                             Locator.appScope.launch {
-                                val available = try {
-                                    withContext(Dispatchers.IO) { GgufNativeLibrary.openClAvailable() }
+                                try {
+                                    val available = withContext(Dispatchers.IO) {
+                                        GgufNativeLibrary.openClAvailable()
+                                    }
+                                    openClUnavailable = !available
+                                    if (available) Locator.settings.setGpuMethod(method)
                                 } finally {
                                     checking = false
                                 }
-                                openClUnavailable = !available
-                                if (available) Locator.settings.setGpuMethod(method)
                             }
                         } else {
                             openClUnavailable = false

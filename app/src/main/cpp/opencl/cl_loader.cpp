@@ -27,9 +27,14 @@ namespace {
 constexpr const char* kTag = "BandMrOpenCl";
 
 using GetPlatformIds = cl_int (*)(cl_uint, cl_platform_id*, cl_uint*);
+using CreateBufferWithProperties = cl_mem (*)(
+    cl_context, const cl_mem_properties*, cl_mem_flags, size_t, void*, cl_int*
+);
 
-// CL_FN_OPTIONAL은 OpenCL 2.1·3.0에 추가된 함수다. ggml은 이를 지원하는 드라이버에서만 부르거나
-// 오류 반환을 처리하므로, 구형 드라이버에 없어도 나머지로 실행할 수 있다.
+CreateBufferWithProperties realCreateBufferWithProperties = nullptr;
+
+// CL_FN_OPTIONAL은 OpenCL 2.1 이상에 추가된 cl_int 반환 함수다. ggml은 이를 지원하는 드라이버에서만
+// 부르거나 오류 반환을 처리하므로, 구형 드라이버에 없어도 나머지로 실행할 수 있다.
 struct Slot {
     const char* name;
     void** pointer;
@@ -71,6 +76,9 @@ GetPlatformIds LoadOpenCl() {
         dlclose(library);
         return nullptr;
     }
+    realCreateBufferWithProperties = reinterpret_cast<CreateBufferWithProperties>(
+        dlsym(library, "clCreateBufferWithProperties")
+    );
     for (std::size_t i = 0; i < std::size(kSlots); ++i) {
         if (resolved[i]) *kSlots[i].pointer = resolved[i];
     }
@@ -82,4 +90,21 @@ GetPlatformIds LoadOpenCl() {
 extern "C" cl_int clGetPlatformIDs(cl_uint num_entries, cl_platform_id* platforms, cl_uint* num_platforms) {
     static const GetPlatformIds real = LoadOpenCl();
     return real ? real(num_entries, platforms, num_platforms) : CL_DEVICE_NOT_FOUND;
+}
+
+// clCreateBufferWithProperties는 포인터(cl_mem)를 반환하고 오류를 errcode_ret로 알리므로
+// 음수 오류 코드를 반환하는 공통 폴백(bandmr_cl_unavailable) 대신 직접 처리한다.
+extern "C" cl_mem clCreateBufferWithProperties(
+    cl_context context,
+    const cl_mem_properties* properties,
+    cl_mem_flags flags,
+    size_t size,
+    void* host_ptr,
+    cl_int* errcode_ret
+) {
+    if (realCreateBufferWithProperties) {
+        return realCreateBufferWithProperties(context, properties, flags, size, host_ptr, errcode_ret);
+    }
+    if (errcode_ret) *errcode_ret = CL_INVALID_OPERATION;
+    return nullptr;
 }
