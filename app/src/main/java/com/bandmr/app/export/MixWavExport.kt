@@ -53,8 +53,11 @@ internal suspend fun renderOriginalMix(
     var pos = 0L
     while (pos < totalFrames) {
         coroutineContext.ensureActive()
-        val frames = reader.read(pos, buf, RENDER_CHUNK)
-        if (frames == 0) break
+        val want = minOf(RENDER_CHUNK.toLong(), totalFrames - pos).toInt()
+        val frames = readInputWav { reader.read(pos, buf, want) }
+        if (frames != want) {
+            throw InvalidInputWavException("입력 WAV가 헤더 길이보다 짧습니다 ($pos/$totalFrames 프레임)")
+        }
         // 재생 경로(SourceWavPlayer)와 동일한 순서: 피치시프트 → 제거 체인
         shifter.renderTo(buf, frames, buf)
         chain.processInPlace(buf, frames * 2)
@@ -64,12 +67,14 @@ internal suspend fun renderOriginalMix(
     chain.drain(::write)
 }
 
-/** 열 수 없거나 길이가 0인 입력 WAV를 거부한다. 호출부가 캐시를 버리고 재시도할 수 있게 [InvalidInputWavException]을 던진다. */
+/** 열 수 없거나 형식이 맞지 않거나 길이가 0인 입력 WAV를 거부한다. 호출부가 캐시를 버리고 재시도할 수 있게 [InvalidInputWavException]을 던진다. */
 internal fun openValidInputWav(file: File): WavReader = readInputWav {
     WavReader(file).also { reader ->
-        if (reader.totalFrames <= 0) {
+        if (reader.totalFrames <= 0 || reader.sampleRate != PIPELINE_SAMPLE_RATE || reader.channels != 2) {
             reader.close()
-            throw InvalidInputWavException("입력 WAV가 비어 있습니다 (0프레임)")
+            throw InvalidInputWavException(
+                "입력 WAV 형식이 올바르지 않습니다 (${reader.sampleRate}Hz, ${reader.channels}ch, ${reader.totalFrames}프레임)",
+            )
         }
     }
 }

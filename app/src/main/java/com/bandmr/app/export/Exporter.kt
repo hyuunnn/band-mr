@@ -118,13 +118,12 @@ class Exporter(private val context: Context) {
         }
         val shifter = PitchShifter().also { it.semitones = semitones }
         writeMixTo(dest) { writer ->
-            val reader = try {
-                openValidInputWav(source)
+            try {
+                openValidInputWav(source).use { renderOriginalMix(it, chain, shifter, writer) }
             } catch (invalid: InvalidInputWavException) {
                 MixCache.delete(context, song.id)
                 throw invalid
             }
-            reader.use { renderOriginalMix(it, chain, shifter, writer) }
         }
     }
 

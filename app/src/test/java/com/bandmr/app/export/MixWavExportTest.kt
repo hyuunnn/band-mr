@@ -145,6 +145,45 @@ class MixWavExportTest {
         } catch (_: InvalidInputWavException) {
             // 기대 결과
         }
+
+        val wrongRate = temp.newFile("wrong_rate.wav")
+        WavWriter.create(wrongRate, 48_000).use { it.writeShorts(ShortArray(200), 200) }
+        try {
+            openValidInputWav(wrongRate).close()
+            fail("44.1kHz가 아닌 WAV가 거부되어야 함")
+        } catch (_: InvalidInputWavException) {
+            // 기대 결과
+        }
+    }
+
+    @Test
+    fun `본문이 헤더 길이보다 잘린 입력 WAV는 렌더 중 InvalidInputWavException으로 거부한다`() = runBlocking {
+        val full = temp.newFile("full.wav")
+        val frames = 10_000
+        WavWriter.create(full, PIPELINE_SAMPLE_RATE).use {
+            it.writeShorts(ShortArray(frames * 2), frames * 2)
+        }
+        val truncated = temp.newFile("truncated.wav")
+        val fullBytes = full.readBytes()
+        // 헤더(44바이트)는 10,000프레임을 선언하지만 실제 본문은 절반만 남긴다.
+        truncated.writeBytes(fullBytes.copyOf(44 + (frames / 2) * 4))
+
+        val dest = temp.newFile("out_truncated.wav")
+        try {
+            WavWriter.create(dest, PIPELINE_SAMPLE_RATE).use { writer ->
+                openValidInputWav(truncated).use { reader ->
+                    renderOriginalMix(
+                        reader,
+                        DspChain(PIPELINE_SAMPLE_RATE, 2),
+                        PitchShifter(),
+                        writer,
+                    )
+                }
+            }
+            fail("본문이 잘린 WAV는 거부되어야 함")
+        } catch (_: InvalidInputWavException) {
+            // 기대 결과
+        }
     }
 
     /** 재생기([SourceWavPlayer])가 처음부터 끝까지 오디오 트랙에 넘기는 PCM */

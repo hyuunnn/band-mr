@@ -125,6 +125,45 @@ class PlayerLoadPositionTest {
         )
     }
 
+    @Test
+    fun `캐시 준비 중 정지 상태에서 재생을 기다리다 엔진을 바꾸면 카운트인 의도를 유지한다`() {
+        assertTrue(
+            PlayerController.resumeWithCountIn(
+                wasActivePlaying = false,
+                waitingToPlay = true,
+                songChanged = false,
+                pendingCountIn = true,
+            ),
+        )
+        // 이미 재생 중이던 엔진 교체는 카운트인을 생략한다.
+        assertFalse(
+            PlayerController.resumeWithCountIn(
+                wasActivePlaying = true,
+                waitingToPlay = true,
+                songChanged = false,
+                pendingCountIn = true,
+            ),
+        )
+        // 재생 중 AI OFF 전환으로 준비 대기하던 경우에는 카운트인을 생략한다.
+        assertFalse(
+            PlayerController.resumeWithCountIn(
+                wasActivePlaying = false,
+                waitingToPlay = true,
+                songChanged = false,
+                pendingCountIn = false,
+            ),
+        )
+        // 다른 곡으로 바뀐 경우에는 이전 곡의 대기를 이어받지 않는다.
+        assertFalse(
+            PlayerController.resumeWithCountIn(
+                wasActivePlaying = false,
+                waitingToPlay = true,
+                songChanged = true,
+                pendingCountIn = true,
+            ),
+        )
+    }
+
     private fun song(
         id: Long = 1,
         tier: String? = Tier.DEMUCS_6.id,

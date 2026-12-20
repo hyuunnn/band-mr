@@ -188,7 +188,8 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
 
     fun startMeasure() {
         if (analyzing || SepBus.state.value is SepState.Running) return
-        if (Locator.beatModels.states.value[selectedBeatModel] == ModelState.Checking) return
+        val beatState = Locator.beatModels.states.value[selectedBeatModel]
+        if (beatState == ModelState.Checking || beatState is ModelState.Downloading) return
         if (!Locator.beatModels.isDownloaded(selectedBeatModel)) {
             Locator.rhythmAnalysis.reportUnavailable(songId, selectedBeatModel)
             return
@@ -234,7 +235,10 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
             analyzedModelId = saved?.analyzedModel,
             selectedBeatModel = selectedBeatModel,
             songStatus = songStatus,
-            onDismiss = { editingTempo = false },
+            onDismiss = {
+                if (songStatus is RhythmStatus.ModelUnavailable) Locator.rhythmAnalysis.clearError(songId)
+                editingTempo = false
+            },
             onSave = { bpm, align ->
                 val anchor = if (align) player.audibleFrame() else grid.anchorFrame
                 Locator.rhythmAnalysis.clearError(songId)
@@ -604,7 +608,9 @@ private fun TempoDialog(
     onStartMeasure: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val beatStates by Locator.beatModels.states.collectAsState()
+    val beatState by remember(selectedBeatModel) {
+        Locator.beatModels.states.map { it[selectedBeatModel] }.distinctUntilChanged()
+    }.collectAsState(initial = Locator.beatModels.states.value[selectedBeatModel])
     val runningSep by remember {
         SepBus.state.map { state ->
             (state as? SepState.Running)?.let { it.songId to it.task }
@@ -615,8 +621,8 @@ private fun TempoDialog(
     val analyzedModel = remember(analyzedModelId, detected) {
         if (detected == null) null else BeatModel.findById(analyzedModelId)
     }
-    val beatState = beatStates[selectedBeatModel]
     val beatModelChecking = beatState == ModelState.Checking
+    val beatModelDownloading = beatState as? ModelState.Downloading
     val beatModelReady = beatState == ModelState.Ready
     val runningSepTask = runningSep?.second
     val analyzingModel = (songStatus as? RhythmStatus.Analyzing)?.model
@@ -669,6 +675,8 @@ private fun TempoDialog(
                             when {
                                 analyzingModel != null -> "${analyzingModel.label}로 원곡의 박자를 분석하고 있어요."
                                 beatModelChecking -> "BPM 모델 파일을 확인하고 있어요…"
+                                beatModelDownloading != null ->
+                                    "${selectedBeatModel.label} 모델을 다운로드하고 있어요 · ${(beatModelDownloading.progress * 100).toInt()}%"
                                 runningSepTask == SepTask.SEPARATION ->
                                     "AI 분리가 끝나면 측정할 수 있어요"
                                 sepRunning ->
@@ -691,19 +699,23 @@ private fun TempoDialog(
                     } else {
                         TextButton(
                             onClick = onStartMeasure,
-                            enabled = !sepRunning && !beatModelChecking,
+                            enabled = !sepRunning && !beatModelChecking && beatModelDownloading == null,
                         ) {
                             Text(if (detected != null) "다시 측정" else "측정")
                         }
                     }
                 }
-                if (analyzing || beatModelChecking) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                when {
+                    analyzing || beatModelChecking -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    beatModelDownloading != null -> LinearProgressIndicator(
+                        progress = { beatModelDownloading.progress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
                 if (!analyzing) {
                     when (songStatus) {
                         is RhythmStatus.ModelUnavailable -> {
-                            if (songStatus.model == selectedBeatModel && !beatModelReady) {
+                            if (songStatus.model == selectedBeatModel && !beatModelReady && beatModelDownloading == null) {
                                 Text(
                                     "설정에서 '${songStatus.model.label}' 모델을 다운로드해 주세요.",
                                     style = MaterialTheme.typography.bodySmall,

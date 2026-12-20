@@ -213,8 +213,10 @@ class PlayerController(private val context: Context) {
             snapIntoLoopIfNeeded()
             return
         }
+        val wasActivePlaying = activeIsPlaying()
         val waitingToPlay = pendingPlayback.value && pendingResumeSongId == currentSong?.id
-        val wasPlaying = activeIsPlaying() || (waitingToPlay && !songChanged)
+        val wasPlaying = wasActivePlaying || (waitingToPlay && !songChanged)
+        val playWithCountIn = resumeWithCountIn(wasActivePlaying, waitingToPlay, songChanged, pendingCountIn)
         val pos = startPositionMs(songChanged, positionMs())
 
         releaseEngines()
@@ -232,7 +234,7 @@ class PlayerController(private val context: Context) {
         applyLoopToEngines()
         snapIntoLoopIfNeeded()
         // 루프를 적용하고 구간 안으로 스냅한 뒤 재생을 시작한다(beginPrepare 경로와 같은 순서).
-        if (wasPlaying) active?.play(withCountIn = false)
+        if (wasPlaying) active?.play(withCountIn = playWithCountIn)
         // 엔진 상태가 진실이고 StateFlow는 그 사영이다 — 다른 로드 경로(beginPrepare 완료·setPlaying)와
         // 같은 규칙. 여기만 빠져 있으면 새 엔진이 시작하지 않은 경우(스템이 비어 totalFrames==0 등)
         // 화면·알림이 재생 중으로 남는다. 캐시 준비 중이면 엔진이 없어 false — 실제로 무음이므로 맞다
@@ -607,6 +609,18 @@ class PlayerController(private val context: Context) {
          */
         internal fun startPositionMs(songChanged: Boolean, currentPosMs: Long): Long =
             if (songChanged) 0L else currentPosMs
+
+        /**
+         * 엔진을 다시 열 때 카운트인을 살릴지 결정한다.
+         * 이미 재생 중이던 엔진을 교체할 때는 카운트인을 생략하고, 캐시 준비를 기다리며
+         * 정지 상태에서 재생을 요청해 둔 경우에만 대기 중이던 카운트인 의도를 유지한다.
+         */
+        internal fun resumeWithCountIn(
+            wasActivePlaying: Boolean,
+            waitingToPlay: Boolean,
+            songChanged: Boolean,
+            pendingCountIn: Boolean,
+        ): Boolean = !wasActivePlaying && waitingToPlay && !songChanged && pendingCountIn
 
         /**
          * 캐시 준비 중(엔진 부재) 시크는 이어갈 위치만 바꾼다.
