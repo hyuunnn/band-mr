@@ -316,7 +316,7 @@ internal suspend fun downloadAudioSource(
  * 유튜브 스트림 추출은 innertube API(/player 등)에 JSON 본문을 POST로 보내므로
  * [Request.dataToSend]가 있으면 반드시 함께 전송한다.
  */
-private class HttpDownloader : Downloader() {
+internal class HttpDownloader : Downloader() {
 
     override fun execute(request: Request): Response {
         val conn = (URL(request.url()).openConnection() as HttpURLConnection).apply {
@@ -326,11 +326,12 @@ private class HttpDownloader : Downloader() {
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", USER_AGENT)
             request.headers().forEach { (name, values) ->
-                if (!name.equals("user-agent", ignoreCase = true)) {
+                if (!name.equals("user-agent", ignoreCase = true) &&
+                    !name.equals("accept-encoding", ignoreCase = true)
+                ) {
                     setRequestProperty(name, values.joinToString(", "))
                 }
             }
-            setRequestProperty("Accept-Encoding", "identity")
         }
         try {
             val data = request.dataToSend()

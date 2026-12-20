@@ -9,11 +9,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.schabi.newpipe.extractor.downloader.Request
+import java.io.BufferedReader
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.SocketException
+import kotlin.concurrent.thread
 
 class YouTubeDownloadTest {
 
@@ -163,6 +169,55 @@ class YouTubeDownloadTest {
         assertTrue(shouldKeepDownload(0, null, 200, copyReturned = true))
         assertTrue(shouldKeepDownload(200, 200, 200, copyReturned = false))
         assertFalse(shouldKeepDownload(50, 200, 50, copyReturned = false))
+    }
+
+    @Test(timeout = 10_000)
+    fun `HttpDownloader는 요청 헤더의 Accept-Encoding과 User-Agent를 덮지 않고 일반 헤더만 전달한다`() {
+        val receivedHeaders = mutableListOf<String>()
+        ServerSocket(0, 4, InetAddress.getLoopbackAddress()).use { server ->
+            val worker = thread(isDaemon = true) {
+                server.accept().use { socket ->
+                    val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                        receivedHeaders += line
+                    }
+                    val body = """{"ok":true}"""
+                    val out = socket.getOutputStream()
+                    out.write(
+                        (
+                            "HTTP/1.1 200 OK\r\n" +
+                                "Content-Length: ${body.toByteArray().size}\r\n" +
+                                "Connection: close\r\n\r\n" +
+                                body
+                            ).toByteArray()
+                    )
+                    out.flush()
+                }
+            }
+            try {
+                val request = Request.Builder()
+                    .get("http://127.0.0.1:${server.localPort}/player")
+                    .headers(
+                        mapOf(
+                            "Accept-Encoding" to listOf("gzip"),
+                            "User-Agent" to listOf("CustomAgent"),
+                            "X-YouTube-Client-Name" to listOf("1"),
+                        )
+                    )
+                    .build()
+                val response = HttpDownloader().execute(request)
+                assertEquals(200, response.responseCode())
+                assertEquals("""{"ok":true}""", response.responseBody())
+            } finally {
+                worker.join(2_000)
+            }
+        }
+        assertFalse(receivedHeaders.any { it.startsWith("Accept-Encoding:", ignoreCase = true) })
+        assertFalse(receivedHeaders.any { it.contains("CustomAgent") })
+        assertTrue(receivedHeaders.any { it.startsWith("User-Agent:", ignoreCase = true) && it.contains("Chrome/126.0") })
+        assertTrue(receivedHeaders.any { it.equals("X-YouTube-Client-Name: 1", ignoreCase = true) })
     }
 }
 
