@@ -55,8 +55,8 @@ internal class QueuedBeatClock {
 
     /**
      * 화면 표시용 위치. 헤드가 오른 것을 본 시각부터 [framesPerSecond](샘플레이트 × 배속)로 외삽하되
-     * 직전에 관측한 헤드 증가분까지만 나아간다. 외삽하는 동안 결과는 뒤로 가지 않으며, 출력 속도가
-     * 없거나 큐에 쓴 구간을 벗어나면 외삽하지 않은 실제 헤드 위치([at])를 쓴다.
+     * 직전에 관측한 헤드 증가분과 큐에 쓴 구간 끝까지만 나아간다. 외삽하는 동안 결과는 뒤로 가지 않으며,
+     * 출력 속도가 없거나 외삽할 구간을 찾지 못하면 실제 헤드 위치([at])를 쓴다.
      * 일시정지 처리처럼 정확한 값이 필요한 곳은 [at]을 쓴다.
      */
     fun displayAt(playbackHead: UInt, nowNanos: Long, framesPerSecond: Double): Position? {
@@ -68,8 +68,10 @@ internal class QueuedBeatClock {
         }
         if (stepFrames == 0L || framesPerSecond <= 0.0) return real
         val elapsed = ((nowNanos - anchorNanos).coerceAtLeast(0) * framesPerSecond / NANOS_PER_SECOND).toLong()
-        smoothHead = maxOf(smoothHead, anchorHead + minOf(elapsed, stepFrames))
-        val span = spans.firstOrNull { smoothHead >= it.outputStart && smoothHead < it.outputEnd } ?: return real
+        val maxHead = spans.last().outputEnd - 1
+        val candidate = maxOf(smoothHead, minOf(anchorHead + minOf(elapsed, stepFrames), maxHead))
+        val span = spans.firstOrNull { candidate >= it.outputStart && candidate < it.outputEnd } ?: return real
+        smoothHead = candidate
         return Position(span.songStart + smoothHead - span.outputStart, span.countIn)
     }
 

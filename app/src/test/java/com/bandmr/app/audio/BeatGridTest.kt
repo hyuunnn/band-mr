@@ -330,6 +330,26 @@ class BeatGridTest {
     }
 
     @Test
+    fun `외삽은 큐 끝을 넘겨 뒤로 튀지 않고 새 청크가 들어오면 이어서 진행한다`() {
+        val clock = QueuedBeatClock()
+        clock.record(0u, 0, 0, 1000, null)
+        val ms = 1_000_000L
+        val fps = 44_100.0
+        // stepFrames = 600, 남은 큐는 400프레임(stepFrames 미만)
+        assertEquals(600L, clock.displayAt(600u, 10 * ms, fps)!!.frame)
+        assertEquals(952L, clock.displayAt(600u, 18 * ms, fps)!!.frame)
+        // elapsed = 529프레임이면 600 + 529 = 1129 >= 1000이지만 뒤로 튀지 않고 큐 끝(999)에 멈춘다.
+        assertEquals(999L, clock.displayAt(600u, 22 * ms, fps)!!.frame)
+        // 헤드가 올라도 큐 끝에 고정된 채 뒤로 가지 않는다.
+        assertEquals(999L, clock.displayAt(800u, 25 * ms, fps)!!.frame)
+        // 새 청크가 이어지면 외삽이 멈추지 않고 계속 나아간다.
+        clock.record(800u, 1000, 1000, 1000, null)
+        assertEquals(1000L, clock.displayAt(800u, 30 * ms, fps)!!.frame)
+        assertEquals(1000L, clock.displayAt(1000u, 35 * ms, fps)!!.frame)
+        assertEquals(1200L, clock.displayAt(1000u, 40 * ms, fps)!!.frame)
+    }
+
+    @Test
     fun `잘못된 박 위치 배열은 거부하고 수동 BPM은 안전 범위로 고정한다`() {
         assertNull(BeatGrid.fromPositions(ByteArray(Long.SIZE_BYTES * 2)))
         assertNull(BeatGrid.fromPositions(ByteArray(Long.SIZE_BYTES * 3 + 1)))
