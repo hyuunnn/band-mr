@@ -450,11 +450,8 @@ abstract class AudioTrackEngine(
             }
             synchronized(stateLock) {
                 if (thread === Thread.currentThread()) {
-                    processorsDirty = true
-                    if (output === sink) output = null
-                    runCatching { sink.release() }
+                    closeOutputOnError(sink)
                     closedAfterError = true
-                    onOutputError()
                 }
             }
         } finally {
@@ -475,10 +472,7 @@ abstract class AudioTrackEngine(
             while (offset < samples && isCurrentOutput(epoch)) {
                 val written = sink.write(outShort, offset, samples - offset)
                 if (written < 0) {
-                    processorsDirty = true // 다음 트랙에서 실제로 쓴 위치부터 다시 렌더한다.
-                    output = null
-                    sink.release()
-                    onOutputError()
+                    closeOutputOnError(sink)
                     return false
                 }
                 if (written == 0) {
@@ -502,6 +496,17 @@ abstract class AudioTrackEngine(
             }
             true
         }
+
+    private fun closeOutputOnError(sink: PlaybackOutput) {
+        if (output === sink) {
+            val lead = runCatching { beatClock.at(sink.playbackHead)?.countIn }.getOrNull() ?: countIn
+            if (lead != null) framePos = lead.endFrame
+            output = null
+        }
+        processorsDirty = true
+        runCatching { sink.release() }
+        onOutputError()
+    }
 
     /** 실패한 트랙을 닫은 뒤 호출한다. 곡 끝의 DSP flush 없이 위치를 보존해 재시도할 수 있다. */
     private fun onOutputError() {

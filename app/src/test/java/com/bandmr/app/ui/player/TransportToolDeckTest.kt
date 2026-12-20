@@ -61,4 +61,62 @@ class TransportToolDeckTest {
         val b = SongRhythm(1L, null, null, null, true, 0, 60, subdivision = 2)
         assertFalse(a == b)
     }
+
+    @Test
+    fun `수동 BPM 확정 전 값은 저장이 끝나고 반영되거나 이후 측정이 완료된 경우에만 비운다`() {
+        assertFalse(
+            shouldClearPendingManualBpm(
+                pendingManualBpm = 125.0,
+                pendingEditEpoch = 0L,
+                completedEpoch = 0L,
+                savedManualBpm = null,
+                inFlightTempoSaves = 1,
+            ),
+        )
+        assertFalse(
+            shouldClearPendingManualBpm(
+                pendingManualBpm = 125.0,
+                pendingEditEpoch = 0L,
+                completedEpoch = 0L,
+                savedManualBpm = null,
+                inFlightTempoSaves = 0,
+            ),
+        )
+        assertTrue(
+            shouldClearPendingManualBpm(
+                pendingManualBpm = 125.0,
+                pendingEditEpoch = 0L,
+                completedEpoch = 0L,
+                savedManualBpm = 125.0,
+                inFlightTempoSaves = 0,
+            ),
+        )
+        assertFalse(
+            shouldClearPendingManualBpm(
+                pendingManualBpm = 125.0,
+                pendingEditEpoch = 0L,
+                completedEpoch = 1L,
+                savedManualBpm = null,
+                inFlightTempoSaves = 1,
+            ),
+        )
+        assertTrue(
+            shouldClearPendingManualBpm(
+                pendingManualBpm = 125.0,
+                pendingEditEpoch = 0L,
+                completedEpoch = 1L,
+                savedManualBpm = null,
+                inFlightTempoSaves = 0,
+            ),
+        )
+        assertFalse(
+            shouldClearPendingManualBpm(
+                pendingManualBpm = 125.0,
+                pendingEditEpoch = 1L,
+                completedEpoch = 1L,
+                savedManualBpm = null,
+                inFlightTempoSaves = 0,
+            ),
+        )
+    }
 }

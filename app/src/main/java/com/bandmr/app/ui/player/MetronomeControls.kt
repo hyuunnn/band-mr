@@ -36,6 +36,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -116,6 +117,18 @@ private class AnalysisBytesKey(val beats: ByteArray?, val downbeats: ByteArray?)
         31 * (beats?.contentHashCode() ?: 0) + (downbeats?.contentHashCode() ?: 0)
 }
 
+internal fun shouldClearPendingManualBpm(
+    pendingManualBpm: Double?,
+    pendingEditEpoch: Long,
+    completedEpoch: Long,
+    savedManualBpm: Double?,
+    inFlightTempoSaves: Int,
+): Boolean {
+    if (pendingManualBpm == null || inFlightTempoSaves > 0) return false
+    if (savedManualBpm == pendingManualBpm) return true
+    return savedManualBpm == null && completedEpoch > pendingEditEpoch
+}
+
 @Composable
 internal fun rememberRhythmControlState(songId: Long, player: PlayerController): RhythmControlState {
     val dao = remember { Locator.database.songRhythmDao() }
@@ -151,15 +164,18 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
     }
     // 빠른 ±1 BPM 연타 중 이전 Room 값이 되돌리지 않게 확정 전 수동 BPM을 유지한다.
     var pendingManualBpm by remember(songId) { mutableStateOf<Double?>(null) }
-    LaunchedEffect(saved?.manualBpm, pendingManualBpm, inFlightTempoSaves) {
-        if (inFlightTempoSaves == 0 && saved?.manualBpm == pendingManualBpm) {
+    var pendingEditEpoch by remember(songId) { mutableLongStateOf(completedEpoch) }
+    LaunchedEffect(saved?.manualBpm, pendingManualBpm, pendingEditEpoch, completedEpoch, inFlightTempoSaves) {
+        if (shouldClearPendingManualBpm(
+                pendingManualBpm = pendingManualBpm,
+                pendingEditEpoch = pendingEditEpoch,
+                completedEpoch = completedEpoch,
+                savedManualBpm = saved?.manualBpm,
+                inFlightTempoSaves = inFlightTempoSaves,
+            )
+        ) {
             pendingManualBpm = null
         }
-    }
-    // 측정 성공은 수동 BPM을 지운다. Room이 manualBpm=null을 반영한 시점에만 확정 전 값을 비워
-    // 방출 전 1프레임 되돌림을 막고, 동일 바이트 재측정의 병합 방출에서도 고착되지 않게 한다.
-    LaunchedEffect(songId, analysisKey, completedEpoch, saved?.manualBpm) {
-        if (inFlightTempoSaves == 0 && saved?.manualBpm == null) pendingManualBpm = null
     }
     val manualBpm = pendingManualBpm ?: saved?.manualBpm
     val grid = remember(detected, manualBpm, saved?.anchorFrame) {
@@ -247,6 +263,7 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
                 val anchor = if (align) player.audibleFrame() else grid.anchorFrame
                 Locator.rhythmAnalysis.clearError(songId)
                 pendingManualBpm = bpm
+                pendingEditEpoch = completedEpoch
                 saveTempo { setManualTempo(songId, bpm, anchor) }
                 editingTempo = false
             },
@@ -285,6 +302,7 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
             if (next != grid.bpm) {
                 Locator.rhythmAnalysis.clearError(songId)
                 pendingManualBpm = next
+                pendingEditEpoch = completedEpoch
                 val anchor = grid.anchorFrame
                 saveTempo { setManualTempo(songId, next, anchor) }
             }

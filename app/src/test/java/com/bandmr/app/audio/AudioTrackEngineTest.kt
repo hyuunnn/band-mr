@@ -697,6 +697,30 @@ class AudioTrackEngineTest {
         }
     }
 
+    @Test(timeout = 5000)
+    fun `카운트인이 들리는 동안 출력 오류가 나면 선버퍼링된 위치 대신 카운트인 시작 위치로 되돌린다`() {
+        val period = PIPELINE_SAMPLE_RATE / 5 // 300 BPM (8,820프레임)
+        val output = Output(capacityFrames = period + 1_000, chunkFrames = 500)
+        val engine = Engine(frames = 100_000, output = output)
+        try {
+            engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 0), true, 1, 100)
+            engine.seekToFrame(5_000)
+            engine.play()
+            await { output.frames().size == period + 1_000 }
+            assertTrue(engine.currentFrame > 5_000)
+
+            output.head = 100u
+            output.failNextWrite = true
+            output.capacityFrames = period + 1_500
+            await { engine.hasCallback() }
+
+            assertFalse(engine.isPlaying)
+            assertEquals(5_000L, engine.currentFrame)
+        } finally {
+            engine.release()
+        }
+    }
+
     private fun await(condition: () -> Boolean) {
         val deadline = System.nanoTime() + 1_000_000_000L
         while (!condition() && System.nanoTime() < deadline) Thread.sleep(1)
@@ -719,11 +743,13 @@ class AudioTrackEngineTest {
         @Volatile override var playing = false
         @Volatile var stopped = false
         @Volatile var flushes = 0
+        @Volatile var failNextWrite = false
 
         override val playbackHead: UInt get() = head
 
         @Synchronized
         override fun write(pcm: ShortArray, offset: Int, samples: Int): Int {
+            if (failNextWrite) return -1
             val frames = minOf(chunkFrames, samples / 2, capacityFrames - written.size)
             repeat(frames) { written += pcm[offset + it * 2].toInt() }
             return frames * 2
