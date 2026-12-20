@@ -42,13 +42,21 @@ class ModelManager internal constructor(
     scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val downloader: suspend (File, String, String, (Float) -> Unit) -> Unit = ::downloadPinnedModel,
+    private val onModelReady: (Tier) -> Unit = {},
     private val onLegacyTierMigrated: suspend (oldId: String, newId: String) -> Unit = { _, _ -> },
 ) {
     constructor(
         context: Context,
         scope: CoroutineScope,
+        onModelReady: (Tier) -> Unit = {},
         onLegacyTierMigrated: suspend (oldId: String, newId: String) -> Unit = { _, _ -> },
-    ) : this(context.filesDir, context.cacheDir, scope, onLegacyTierMigrated = onLegacyTierMigrated)
+    ) : this(
+        context.filesDir,
+        context.cacheDir,
+        scope,
+        onModelReady = onModelReady,
+        onLegacyTierMigrated = onLegacyTierMigrated,
+    )
 
     // 티어마다 모델 경로와 임시 파일이 독립적이라 티어별 락으로 다운로드·삭제를 직렬화한다.
     private val locks = Tier.entries.associateWith { Mutex() }
@@ -211,7 +219,7 @@ class ModelManager internal constructor(
     private fun setState(tier: Tier, state: ModelState) {
         _states.update { it + (tier to state) }
         if (state == ModelState.Ready) {
-            SepBus.clearMissingModelError(tier)
+            onModelReady(tier)
         }
     }
 

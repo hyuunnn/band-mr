@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal sealed interface RhythmStatus {
@@ -40,6 +42,14 @@ internal class RhythmAnalysis(
      */
     private val mutableCompletedEpoch = MutableStateFlow<Map<Long, Long>>(emptyMap())
     val completedEpoch = mutableCompletedEpoch.asStateFlow()
+
+    // 자동 측정 저장(manualBpm = NULL)과 수동 BPM 저장을 직렬화해 커밋 순서와 완료 에포크를 일치시킨다.
+    private val writeMutex = Mutex()
+
+    suspend fun withWriteLock(songId: Long, write: suspend () -> Unit): Long = writeMutex.withLock {
+        write()
+        mutableCompletedEpoch.value[songId] ?: 0L
+    }
 
     fun reportFailure(songId: Long, message: String) {
         mutableStatus.update { it + (songId to RhythmStatus.Failed(message)) }
@@ -73,9 +83,11 @@ internal class RhythmAnalysis(
             if (beats == null) {
                 failure = RhythmStatus.Failed("자동 측정이 어려워요. BPM을 직접 설정할 수 있어요.")
             } else {
-                dao.ensureSong(songId)
-                dao.saveAnalysis(songId, beats.positions, beats.downbeats, model.id)
-                mutableCompletedEpoch.update { it + (songId to ((it[songId] ?: 0L) + 1L)) }
+                writeMutex.withLock {
+                    dao.ensureSong(songId)
+                    dao.saveAnalysis(songId, beats.positions, beats.downbeats, model.id)
+                    mutableCompletedEpoch.update { it + (songId to ((it[songId] ?: 0L) + 1L)) }
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

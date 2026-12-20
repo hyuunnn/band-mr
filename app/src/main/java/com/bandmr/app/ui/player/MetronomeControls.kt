@@ -231,8 +231,11 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         Locator.appScope.launch {
             try {
                 saveMutex.withLock {
-                    dao.ensureSong(songId)
-                    dao.edit()
+                    val committedEpoch = Locator.rhythmAnalysis.withWriteLock(songId) {
+                        dao.ensureSong(songId)
+                        dao.edit()
+                    }
+                    pendingEditEpoch = committedEpoch
                 }
             } finally {
                 inFlightTempoSaves--

@@ -433,6 +433,7 @@ class ModelManagerTest {
                 if (failNext) error("network error")
                 partial.writeText("verified")
             },
+            onModelReady = SepBus::clearMissingModelError,
         )
         runCurrent()
 

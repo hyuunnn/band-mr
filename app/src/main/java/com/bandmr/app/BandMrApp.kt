@@ -20,6 +20,7 @@ import com.bandmr.app.io.SourceFiles
 import com.bandmr.app.rhythm.BeatModelManager
 import com.bandmr.app.rhythm.RhythmAnalysis
 import com.bandmr.app.separation.ModelManager
+import com.bandmr.app.separation.SepBus
 import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.gpuAttemptMarkerFile
 import com.bandmr.app.separation.gpuCrashedLastTime
@@ -169,9 +170,12 @@ object Locator {
     }
     val settings: SettingsStore by lazy { SettingsStore(appContext) }
     val modelManager: ModelManager by lazy {
-        ModelManager(appContext, appScope) { oldId, newId ->
-            settings.migrateModelTier(oldId, newId)
-        }
+        ModelManager(
+            appContext,
+            appScope,
+            onLegacyTierMigrated = { oldId, newId -> settings.migrateModelTier(oldId, newId) },
+            onModelReady = SepBus::clearMissingModelError,
+        )
     }
     val playerController: PlayerController by lazy { PlayerController(appContext) }
     internal val beatModels by lazy { BeatModelManager(appContext, appScope) }
