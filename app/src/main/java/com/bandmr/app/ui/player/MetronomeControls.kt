@@ -156,14 +156,10 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
             pendingManualBpm = null
         }
     }
-    // 측정 성공은 수동 BPM을 지운다. 분석 결과가 바뀌었을 때만 확정 전 값을 버린다.
-    // 저장 완료를 키로 두면 Room이 새 값을 내보내기 전에 지워져 BPM이 잠깐 되돌아간다.
-    LaunchedEffect(analysisKey) {
+    // 측정 성공은 수동 BPM을 지운다. Room이 manualBpm=null을 반영한 시점에만 확정 전 값을 비워
+    // 방출 전 1프레임 되돌림을 막고, 동일 바이트 재측정의 병합 방출에서도 고착되지 않게 한다.
+    LaunchedEffect(songId, analysisKey, completedEpoch, saved?.manualBpm) {
         if (saved?.manualBpm == null) pendingManualBpm = null
-    }
-    // 동일 바이트 결과로 재측정이 끝나 Room이 manualBpm=null과 병합 방출해도 확정 전 값이 고착되지 않게 비운다.
-    LaunchedEffect(songId, completedEpoch) {
-        pendingManualBpm = null
     }
     val manualBpm = pendingManualBpm ?: saved?.manualBpm
     val grid = remember(detected, manualBpm, saved?.anchorFrame) {

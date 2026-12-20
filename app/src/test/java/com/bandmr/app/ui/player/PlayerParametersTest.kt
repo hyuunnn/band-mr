@@ -68,26 +68,37 @@ class PlayerParametersTest {
     }
 
     @Test
-    fun `플레이어의 분리 잠금은 선택 모델의 Checking 완료에 맞춰 해제된다`() = runTest {
+    fun `선택 모델의 확인·다운로드 상태 변화를 반영하고 다른 모델 진행률에는 재구성하지 않는다`() = runTest {
         withPlayer { player ->
             val first = Tier.DEMUCS_6
             val second = Tier.DEMUCS_4
             player.modelStates.value = mapOf(first to ModelState.Checking, second to ModelState.Checking)
             player.selectedTier.value = first
             player.recompose()
-            assertTrue(player.modelChecking)
+            assertEquals(ModelState.Checking, player.selectedModelState)
+
+            player.modelStates.value = mapOf(first to ModelState.Downloading(0.25f), second to ModelState.Checking)
+            player.recompose()
+            assertEquals(ModelState.Downloading(0.25f), player.selectedModelState)
 
             player.modelStates.value = mapOf(first to ModelState.Ready, second to ModelState.Checking)
             player.recompose()
-            assertFalse(player.modelChecking)
+            assertEquals(ModelState.Ready, player.selectedModelState)
+
+            // 다른 모델 다운로드 진행률 변경은 선택 모델 관찰자를 다시 구성하지 않는다.
+            val recompositionsBefore = player.modelStateRecompositions
+            player.modelStates.value = mapOf(first to ModelState.Ready, second to ModelState.Downloading(0.5f))
+            player.recompose()
+            assertEquals(ModelState.Ready, player.selectedModelState)
+            assertEquals(recompositionsBefore, player.modelStateRecompositions)
 
             player.selectedTier.value = second
             player.recompose()
-            assertTrue(player.modelChecking)
+            assertEquals(ModelState.Downloading(0.5f), player.selectedModelState)
 
             player.modelStates.value = mapOf(first to ModelState.Ready, second to ModelState.NotDownloaded)
             player.recompose()
-            assertFalse(player.modelChecking)
+            assertEquals(ModelState.NotDownloaded, player.selectedModelState)
         }
     }
 
@@ -282,7 +293,8 @@ class PlayerParametersTest {
         try {
             composition.setContent {
                 player.songState = rememberPlayerSongState(player.observedSongId.longValue, player.incoming(player.observedSongId.longValue))
-                player.modelChecking = isModelChecking(player.modelStates, player.selectedTier.value)
+                player.modelStateRecompositions++
+                player.selectedModelState = observeSelectedModelState(player.modelStates, player.selectedTier.value)
                 player.parameters = rememberPlayerParameters(
                     player.song.value, player.aiOn.value, player.releaseEpoch.intValue,
                 ) { song, current ->
@@ -329,7 +341,8 @@ class PlayerParametersTest {
         fun incoming(id: Long) = incomingSongs.getOrPut(id) { MutableSharedFlow(replay = 1) }
         val modelStates = MutableStateFlow<Map<Tier, ModelState>>(emptyMap())
         val selectedTier = mutableStateOf(Tier.DEMUCS_6)
-        var modelChecking = false
+        var selectedModelState: ModelState? = null
+        var modelStateRecompositions = 0
         lateinit var parameters: PlayerParameters
         val loads = mutableListOf<Load>()
 

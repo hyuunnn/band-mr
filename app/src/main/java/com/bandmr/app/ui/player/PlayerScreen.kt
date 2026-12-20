@@ -554,11 +554,6 @@ internal fun observeSelectedModelState(
     state
 }
 
-/** 선택한 모델의 검증 완료를 관찰해 분리 버튼을 다시 활성화한다. */
-@Composable
-internal fun isModelChecking(states: StateFlow<Map<Tier, ModelState>>, tier: Tier): Boolean =
-    observeSelectedModelState(states, tier) == ModelState.Checking
-
 /**
  * 화면에 표시할 분리 오류. 모델 미다운로드 안내([SepState.Error.missingModelTier])는
  * 해당 모델이 다운로드·확인 중이거나 준비 완료되거나 다른 모델로 바뀌면 숨기고,
