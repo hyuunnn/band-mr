@@ -36,6 +36,18 @@ abstract class AudioTrackEngine(
 
     @Volatile
     internal var metronome: MetronomeSettings? = null
+        set(value) {
+            synchronized(stateLock) {
+                field = value
+                if (value == null || value.countInBeats <= 0) {
+                    val lead = activeCountIn()
+                    if (lead != null) {
+                        framePos = lead.endFrame
+                        discardQueuedOutput()
+                    }
+                }
+            }
+        }
 
     // wait/notify가 필요한 모니터 객체 — kotlin.Any에는 이 메서드가 없어 java.lang.Object를 쓴다
     protected val stateLock = Object()
@@ -150,7 +162,7 @@ abstract class AudioTrackEngine(
     fun pause() {
         synchronized(stateLock) {
             if (!isPlaying) return
-            val lead = output?.let { beatClock.at(it.playbackHead)?.countIn } ?: countIn
+            val lead = activeCountIn()
             if (lead != null) {
                 framePos = lead.endFrame
             }
@@ -158,6 +170,9 @@ abstract class AudioTrackEngine(
             discardQueuedOutput()
         }
     }
+
+    private fun activeCountIn(): CountIn? =
+        output?.let { beatClock.at(it.playbackHead)?.countIn } ?: countIn
 
     fun seekToFrame(frame: Long) {
         synchronized(stateLock) {
@@ -378,7 +393,6 @@ abstract class AudioTrackEngine(
                     pos = framePos
                     limit = PlaybackLoop.limitFrames(totalFrames, loopStartFrame, loopEndFrame)
                     rhythm = metronome
-                    if (rhythm == null || rhythm.countInBeats <= 0) countIn = null
                     lead = countIn
                     leadFrame = countInFrame
                 }

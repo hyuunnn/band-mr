@@ -150,7 +150,19 @@ class SeparationService : Service() {
             }
             val preferGpu = !gpuCrashed && Locator.settings.gpuAcceleration.first()
             val gpuMethod = Locator.settings.gpuMethod.first()
-            val modelFile = Locator.modelManager.requireModel(tier)
+            val modelFile = try {
+                Locator.modelManager.requireModel(tier)
+            } catch (e: IllegalStateException) {
+                self?.ensureActive()
+                setState(
+                    SepState.Error(
+                        songId,
+                        e.message ?: "먼저 설정에서 '${tier.label}' 모델을 다운로드하세요",
+                        missingModelTier = tier,
+                    ),
+                )
+                return
+            }
             if (preferGpu) gpuMethodBlocker(tier, gpuMethod)?.let { error(it) }
 
             setState(SepState.Running(songId, "입력 준비 중…", 0f))

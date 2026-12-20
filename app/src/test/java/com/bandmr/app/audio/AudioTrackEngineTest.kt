@@ -606,9 +606,7 @@ class AudioTrackEngineTest {
     }
 
     @Test(timeout = 5000)
-    fun `카운트인 도중 메트로놈이 해제되면 남은 무음 카운트인을 버리고 본곡으로 진행한다`() {
-        val period = PIPELINE_SAMPLE_RATE / 5 // 300 BPM (8,820프레임)
-        val leadFrames = 2 * period
+    fun `카운트인 도중 메트로놈이 해제되면 큐의 카운트인을 비우고 본곡으로 진행한다`() {
         val output = Output(capacityFrames = 500, chunkFrames = 500)
         val engine = Engine(frames = 100_000, output = output)
         try {
@@ -617,14 +615,14 @@ class AudioTrackEngineTest {
             engine.play()
             await { output.frames().size == 500 }
 
-            // 카운트인이 아직 많이 남아 있는 시점에 메트로놈을 해제하고 진행 중인 1청크(2048프레임) 이후 여유를 연다.
+            val flushesBefore = output.flushes
             engine.metronome = null
-            output.capacityFrames = 2_500
-            await { output.frames().size == 2_500 }
+            assertEquals(flushesBefore + 1, output.flushes)
+            assertNull(engine.countInBeat())
 
-            val tail = output.frames().drop(500)
-            assertTrue("남은 ${leadFrames - 2048}프레임 카운트인을 기다리지 않고 바로 본곡(5000)부터 써야 한다", tail.contains(5_000))
-            output.head = 2_100u
+            output.capacityFrames = 1_000
+            await { output.frames().size == 1_000 }
+            assertEquals(5_000, output.frames()[500])
             assertNull(engine.countInBeat())
         } finally {
             engine.release()
@@ -632,9 +630,7 @@ class AudioTrackEngineTest {
     }
 
     @Test(timeout = 5000)
-    fun `카운트인 도중 카운트인을 끄면 남은 카운트인을 버리고 본곡으로 진행한다`() {
-        val period = PIPELINE_SAMPLE_RATE / 5
-        val leadFrames = 2 * period
+    fun `카운트인 도중 카운트인을 끄면 큐의 카운트인을 비우고 본곡으로 진행한다`() {
         val output = Output(capacityFrames = 500, chunkFrames = 500)
         val engine = Engine(frames = 100_000, output = output)
         try {
@@ -643,14 +639,59 @@ class AudioTrackEngineTest {
             engine.play()
             await { output.frames().size == 500 }
 
+            val flushesBefore = output.flushes
             engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 0), true, 0, 100)
-            output.capacityFrames = 2_500
-            await { output.frames().size == 2_500 }
-
-            val tail = output.frames().drop(500)
-            assertTrue("남은 ${leadFrames - 2048}프레임 카운트인을 기다리지 않고 바로 본곡(5000)부터 써야 한다", tail.contains(5_000))
-            output.head = 2_100u
+            assertEquals(flushesBefore + 1, output.flushes)
             assertNull(engine.countInBeat())
+
+            output.capacityFrames = 1_000
+            await { output.frames().size == 1_000 }
+            assertEquals(5_000, output.frames()[500])
+            assertNull(engine.countInBeat())
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun `본곡 재생 중 카운트인을 끄면 출력 큐를 비우지 않는다`() {
+        val output = Output(capacityFrames = 500, chunkFrames = 500)
+        val engine = Engine(frames = 100_000, output = output)
+        try {
+            engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 0), true, 2, 100)
+            engine.seekToFrame(5_000)
+            engine.play(withCountIn = false)
+            await { output.frames().size == 500 }
+
+            val flushesBefore = output.flushes
+            engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 0), true, 0, 100)
+            assertEquals(flushesBefore, output.flushes)
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun `카운트인이 들리는 동안 본곡이 미리 큐에 쌓였어도 카운트인을 끄면 시작 위치부터 다시 재생한다`() {
+        val period = PIPELINE_SAMPLE_RATE / 5 // 300 BPM (8,820프레임)
+        val output = Output(capacityFrames = period + 1_000, chunkFrames = 500)
+        val engine = Engine(frames = 100_000, output = output)
+        try {
+            engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 0), true, 1, 100)
+            engine.seekToFrame(5_000)
+            engine.play()
+            await { output.frames().size == period + 1_000 }
+            assertTrue(engine.currentFrame > 5_000)
+
+            output.head = 100u
+            val flushesBefore = output.flushes
+            engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 0), true, 0, 100)
+            assertEquals(flushesBefore + 1, output.flushes)
+            assertEquals(5_000L, engine.currentFrame)
+
+            output.capacityFrames = period + 1_500
+            await { output.frames().size == period + 1_500 }
+            assertEquals(5_000, output.frames()[period + 1_000])
         } finally {
             engine.release()
         }
