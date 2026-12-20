@@ -6,6 +6,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -170,6 +171,54 @@ class ModelDownloadTest {
                 assertTrue("취소 후 이어받기용 부분 파일이 남아야 한다", partial.exists() && partial.length() > 0L)
             } finally {
                 releaseServer.countDown()
+                worker.join(2_000)
+            }
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun `이어받기 시작 시 다음 퍼센트 경계 전에도 기존 진행률을 즉시 알린다`() = runBlocking {
+        val payload = ByteArray(1_000) { (it * 17 + 3).toByte() }
+        val offset = 995
+        val sha = sha256(payload)
+        val partial = File(tmp.root, "resume_progress.tmp").apply {
+            writeBytes(payload.copyOfRange(0, offset))
+        }
+        val resumedReported = CountDownLatch(1)
+        val reported = mutableListOf<Float>()
+
+        ServerSocket(0, 4, InetAddress.getLoopbackAddress()).use { server ->
+            val worker = thread(isDaemon = true) {
+                server.accept().use { socket ->
+                    readRequestHeaders(socket.getInputStream())
+                    val remaining = payload.size - offset
+                    val out = socket.getOutputStream()
+                    out.write(
+                        (
+                            "HTTP/1.1 206 Partial Content\r\n" +
+                                "Content-Length: $remaining\r\n" +
+                                "Content-Range: bytes $offset-${payload.size - 1}/${payload.size}\r\n" +
+                                "Connection: close\r\n\r\n"
+                            ).toByteArray()
+                    )
+                    out.flush()
+                    resumedReported.await(5, TimeUnit.SECONDS)
+                    out.write(payload, offset, remaining)
+                    out.flush()
+                }
+            }
+            try {
+                val url = "http://127.0.0.1:${server.localPort}/resume.bin"
+                downloadPinnedModel(partial, url, sha) { progress ->
+                    reported += progress
+                    if (progress >= 0.99f) resumedReported.countDown()
+                }
+                assertTrue("206 수신 직후 이어받기 진행률이 보고되어야 한다: $reported", reported.size >= 2)
+                assertEquals(offset.toFloat() / payload.size, reported.first(), 1e-4f)
+                assertEquals(1f, reported.last(), 1e-4f)
+                assertArrayEquals(payload, partial.readBytes())
+            } finally {
+                resumedReported.countDown()
                 worker.join(2_000)
             }
         }

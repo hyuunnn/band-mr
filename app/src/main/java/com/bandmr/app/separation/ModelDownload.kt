@@ -60,6 +60,7 @@ internal suspend fun downloadPinnedModel(
             // 부분 파일이 이미 전체 크기 — 해시가 맞으면 그대로 승격, 아니면 폐기
             // (그냥 던지면 완전한 tmp가 계속 남아 영원히 416으로 실패한다)
             if (hex(digest.digest()).equals(sha256, ignoreCase = true)) {
+                onProgress(1f)
                 return
             }
             tmp.delete()
@@ -83,6 +84,10 @@ internal suspend fun downloadPinnedModel(
         }
 
         var done = offset
+        var lastPct = if (totalBytes > 0) ((done * 100) / totalBytes).toInt() else -1
+        if (resuming && totalBytes > 0) {
+            onProgress(done.toFloat() / totalBytes)
+        }
         conn.inputStream.use { input ->
             val output = if (resuming) {
                 FileOutputStream(tmp, true)
@@ -92,7 +97,6 @@ internal suspend fun downloadPinnedModel(
             output.use { out ->
                 val buf = ByteArray(MODEL_DOWNLOAD_BUFFER)
                 var read: Int
-                var lastPct = if (totalBytes > 0) ((done * 100) / totalBytes).toInt() else -1
                 while (input.read(buf).also { read = it } >= 0) {
                     context.ensureActive()
                     if (read > 0) {
