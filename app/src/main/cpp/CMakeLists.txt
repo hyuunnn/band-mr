@@ -142,7 +142,7 @@ target_include_directories(gguf_backend
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     PRIVATE ${Vulkan_INCLUDE_DIR}
 )
-target_link_libraries(gguf_backend PUBLIC ggml)
+target_link_libraries(gguf_backend PUBLIC ggml PRIVATE log)
 
 # Vendored BSRoformer.cpp core library
 add_library(bs_roformer STATIC

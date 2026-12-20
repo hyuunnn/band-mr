@@ -449,8 +449,9 @@ class PlayerController(private val context: Context) {
         // 실패 후라면 beginPrepare가 재시도 진입점이 된다 (준비 중이면 no-op)
         val song = currentSong ?: run { abandonFocus(); return }
         val keepPos = if (pendingResumeSongId == song.id) pendingResumePosMs else 0L
+        val keepCountIn = pendingCountInOnPlay(pendingResumeSongId, song.id, pendingPlayback.value, pendingCountIn)
         if (startService) PlaybackService.start(context)
-        pendingResume(song.id, true, keepPos)
+        pendingResume(song.id, true, keepPos, withCountIn = keepCountIn)
         beginPrepare(song.id, song.uri.toUri())
     }
 
@@ -631,6 +632,18 @@ class PlayerController(private val context: Context) {
             targetSongId: Long,
             currentCountIn: Boolean,
         ): Boolean = if (pendingSongId == targetSongId) currentCountIn else true
+
+        /**
+         * 캐시 준비 중(엔진 부재)에 재생 명령이 다시 들어왔을 때 카운트인 여부를 정한다.
+         * 이미 같은 곡이 재생 대기 중이면(예: 재생 중 AI OFF 전환의 false) 기존 의도를 유지하고,
+         * 정지·일시정지 상태에서 새로 재생을 요청한 경우에만 카운트인을 켠다.
+         */
+        internal fun pendingCountInOnPlay(
+            pendingSongId: Long?,
+            targetSongId: Long,
+            pendingPlayback: Boolean,
+            currentCountIn: Boolean,
+        ): Boolean = if (pendingSongId == targetSongId && pendingPlayback) currentCountIn else true
 
         /**
          * 엔진을 다시 열어야 하는 조건.

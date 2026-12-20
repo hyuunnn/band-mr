@@ -11,6 +11,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.Stem
 import com.bandmr.app.separation.ModelState
+import com.bandmr.app.separation.SepState
 import com.bandmr.app.separation.Tier
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -231,6 +232,37 @@ class PlayerParametersTest {
         assertEquals(195_000L, displayDurationMs(songId = 3L, loadedSongId = 5L, loadedDurationMs = 251_000L, fallbackDurationMs = 195_000L))
         assertEquals(194_800L, displayDurationMs(songId = 3L, loadedSongId = 3L, loadedDurationMs = 194_800L, fallbackDurationMs = 195_000L))
         assertEquals(195_000L, displayDurationMs(songId = 3L, loadedSongId = 3L, loadedDurationMs = 0L, fallbackDurationMs = 195_000L))
+    }
+
+    @Test
+    fun `미다운로드 오류는 모델 다운로드 시작·완료·변경 시 숨기고 실행 오류는 유지한다`() {
+        val missingErr = SepState.Error(
+            songId = 3L,
+            message = "먼저 설정에서 모델을 다운로드하세요",
+            missingModelTier = Tier.DEMUCS_6,
+        )
+        assertEquals(
+            missingErr.message,
+            visibleSeparationError(missingErr, songId = 3L, selectedTier = Tier.DEMUCS_6, modelState = ModelState.NotDownloaded),
+        )
+        assertNull(
+            visibleSeparationError(missingErr, songId = 3L, selectedTier = Tier.DEMUCS_6, modelState = ModelState.Downloading(0.4f)),
+        )
+        assertNull(
+            visibleSeparationError(missingErr, songId = 3L, selectedTier = Tier.DEMUCS_6, modelState = ModelState.Ready),
+        )
+        assertNull(
+            visibleSeparationError(missingErr, songId = 3L, selectedTier = Tier.DEMUCS_4, modelState = ModelState.NotDownloaded),
+        )
+
+        val runtimeErr = SepState.Error(songId = 3L, message = "GPU로 분리하지 못했습니다")
+        assertEquals(
+            runtimeErr.message,
+            visibleSeparationError(runtimeErr, songId = 3L, selectedTier = Tier.DEMUCS_6, modelState = ModelState.Ready),
+        )
+        assertNull(
+            visibleSeparationError(runtimeErr, songId = 4L, selectedTier = Tier.DEMUCS_6, modelState = ModelState.Ready),
+        )
     }
 
     private suspend fun TestScope.withPlayer(initial: Song? = song(), test: suspend (Player) -> Unit) {

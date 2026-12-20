@@ -126,6 +126,43 @@ class PlayerLoadPositionTest {
     }
 
     @Test
+    fun `캐시 준비 중 재생 대기 중인 곡에 재생을 다시 눌러도 카운트인 생략 의도를 유지한다`() {
+        assertFalse(
+            PlayerController.pendingCountInOnPlay(
+                pendingSongId = 7L,
+                targetSongId = 7L,
+                pendingPlayback = true,
+                currentCountIn = false,
+            ),
+        )
+        assertTrue(
+            PlayerController.pendingCountInOnPlay(
+                pendingSongId = 7L,
+                targetSongId = 7L,
+                pendingPlayback = true,
+                currentCountIn = true,
+            ),
+        )
+        // 정지·일시정지 상태에서 준비 중 재생을 누르면 카운트인을 켠다.
+        assertTrue(
+            PlayerController.pendingCountInOnPlay(
+                pendingSongId = 7L,
+                targetSongId = 7L,
+                pendingPlayback = false,
+                currentCountIn = false,
+            ),
+        )
+        assertTrue(
+            PlayerController.pendingCountInOnPlay(
+                pendingSongId = 5L,
+                targetSongId = 7L,
+                pendingPlayback = true,
+                currentCountIn = false,
+            ),
+        )
+    }
+
+    @Test
     fun `캐시 준비 중 정지 상태에서 재생을 기다리다 엔진을 바꾸면 카운트인 의도를 유지한다`() {
         assertTrue(
             PlayerController.resumeWithCountIn(

@@ -142,6 +142,9 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
             it.task == SepTask.TEMPO && it.songId == songId
         } == true,
     )
+    val completedEpoch by remember(songId) {
+        Locator.rhythmAnalysis.completedEpoch.map { it[songId] ?: 0L }.distinctUntilChanged()
+    }.collectAsState(initial = Locator.rhythmAnalysis.completedEpoch.value[songId] ?: 0L)
     val analysisKey = AnalysisBytesKey(saved?.beatPositions, saved?.downbeatPositions)
     val detected = remember(analysisKey) {
         analysisKey.beats?.let { BeatGrid.fromPositions(it, analysisKey.downbeats) }
@@ -157,6 +160,10 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
     // 저장 완료를 키로 두면 Room이 새 값을 내보내기 전에 지워져 BPM이 잠깐 되돌아간다.
     LaunchedEffect(analysisKey) {
         if (saved?.manualBpm == null) pendingManualBpm = null
+    }
+    // 동일 바이트 결과로 재측정이 끝나 Room이 manualBpm=null과 병합 방출해도 확정 전 값이 고착되지 않게 비운다.
+    LaunchedEffect(songId, completedEpoch) {
+        pendingManualBpm = null
     }
     val manualBpm = pendingManualBpm ?: saved?.manualBpm
     val grid = remember(detected, manualBpm, saved?.anchorFrame) {
@@ -235,6 +242,7 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
             analyzedModelId = saved?.analyzedModel,
             selectedBeatModel = selectedBeatModel,
             songStatus = songStatus,
+            completedEpoch = completedEpoch,
             onDismiss = {
                 if (songStatus is RhythmStatus.ModelUnavailable) Locator.rhythmAnalysis.clearError(songId)
                 editingTempo = false
@@ -603,6 +611,7 @@ private fun TempoDialog(
     analyzedModelId: String?,
     selectedBeatModel: BeatModel,
     songStatus: RhythmStatus?,
+    completedEpoch: Long,
     onSave: (Double, Boolean) -> Unit,
     onRestore: () -> Unit,
     onStartMeasure: () -> Unit,
@@ -631,7 +640,7 @@ private fun TempoDialog(
     val sepRunning = runningSepTask != null
 
     var entry by remember { mutableStateOf(formatBpm(currentBpm)) }
-    LaunchedEffect(currentBpm, detected, manualOverride) {
+    LaunchedEffect(currentBpm, detected, manualOverride, completedEpoch) {
         entry = formatBpm(currentBpm)
     }
     val bpm = entry.trim().toIntOrNull()?.toDouble()?.takeIf { it in BeatGrid.bpmRange }

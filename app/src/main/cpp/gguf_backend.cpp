@@ -1,5 +1,7 @@
 #include "gguf_backend.h"
 
+#include <android/log.h>
+#include <ggml.h>
 #include <ggml-cpu.h>
 #include <ggml-opencl.h>
 #include <ggml-vulkan.h>
@@ -12,6 +14,31 @@
 #include <vector>
 
 namespace {
+
+constexpr const char* kTag = "BandMrGgml";
+
+void LogGgml(ggml_log_level level, const char* text, void*) {
+    if (!text || !*text) return;
+    if (level == GGML_LOG_LEVEL_ERROR) {
+        __android_log_print(ANDROID_LOG_ERROR, kTag, "%s", text);
+    } else if (level == GGML_LOG_LEVEL_WARN) {
+        __android_log_print(ANDROID_LOG_WARN, kTag, "%s", text);
+    }
+}
+
+void LogGgmlAbort(const char* message) {
+    __android_log_print(ANDROID_LOG_FATAL, kTag, "%s", message ? message : "ggml_abort");
+}
+
+// Android에서는 stderr가 버려지므로 ggml의 WARN/ERROR와 abort 원인을 logcat에 남긴다.
+// abort 콜백을 등록하면 기본 ggml_print_backtrace()의 멀티스레드 fork()도 건너뛴다.
+void EnsureGgmlLogging() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        ggml_log_set(LogGgml, nullptr);
+        ggml_set_abort_callback(LogGgmlAbort);
+    });
+}
 
 // ggml-vulkan(4b326040)은 로더 버전만 보고 물리 디바이스의 apiVersion을 보지 않아,
 // 로더는 1.3이지만 디바이스 드라이버가 1.1인 기기(예: Adreno 650)에서
@@ -103,6 +130,7 @@ ggml_backend_reg_t OpenClRegistry() {
 } // namespace
 
 ggml_backend_t OpenGgufBackend(int kind, int threads) {
+    EnsureGgmlLogging();
     switch (kind) {
         case kGgufBackendCpu: {
             ggml_backend_t backend = ggml_backend_cpu_init();
@@ -133,6 +161,7 @@ ggml_backend_t OpenGgufBackend(int kind, int threads) {
 }
 
 bool IsGgufOpenClAvailable() {
+    EnsureGgmlLogging();
     try {
         ggml_backend_reg_t reg = OpenClRegistry();
         return reg && ggml_backend_reg_dev_count(reg) > 0;

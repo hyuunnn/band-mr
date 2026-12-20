@@ -34,6 +34,13 @@ internal class RhythmAnalysis(
     private val mutableStatus = MutableStateFlow<Map<Long, RhythmStatus>>(emptyMap())
     val status = mutableStatus.asStateFlow()
 
+    /**
+     * 곡별 자동 측정 성공 회수. 동일 바이트 결과로 재측정이 완료됐을 때도 UI가 취소·실패와
+     * 구분해 입력창과 확정 전 수동 BPM을 동기화할 수 있게 한다.
+     */
+    private val mutableCompletedEpoch = MutableStateFlow<Map<Long, Long>>(emptyMap())
+    val completedEpoch = mutableCompletedEpoch.asStateFlow()
+
     fun reportFailure(songId: Long, message: String) {
         mutableStatus.update { it + (songId to RhythmStatus.Failed(message)) }
     }
@@ -68,6 +75,7 @@ internal class RhythmAnalysis(
             } else {
                 dao.ensureSong(songId)
                 dao.saveAnalysis(songId, beats.positions, beats.downbeats, model.id)
+                mutableCompletedEpoch.update { it + (songId to ((it[songId] ?: 0L) + 1L)) }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

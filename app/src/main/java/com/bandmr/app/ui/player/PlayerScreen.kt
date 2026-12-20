@@ -98,9 +98,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -237,7 +238,10 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
     }
     val separated = s.isSeparated
     val selectedTier = Tier.fromId(selectedTierId)
-    val modelChecking = if (aiOn) isModelChecking(Locator.modelManager.states, selectedTier) else false
+    val selectedModelState = if (aiOn) observeSelectedModelState(Locator.modelManager.states, selectedTier) else null
+    val modelChecking = selectedModelState == ModelState.Checking
+    val modelDownloadProgress = (selectedModelState as? ModelState.Downloading)?.progress
+    val modelBusy = modelChecking || modelDownloadProgress != null
     val separatedTier = if (separated) Tier.findById(s.separatedTier) else null
     val legacyLayout by produceState<StemLayout?>(
         initialValue = null,
@@ -272,14 +276,16 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
     }
 
     fun startSeparation() {
-        if (running || otherRunning || modelChecking) return
-        // 확인 중은 미다운로드가 아니다.
-        if (Locator.modelManager.states.value[selectedTier] == ModelState.Checking) return
+        if (running || otherRunning || modelBusy) return
+        // 확인 중·다운로드 중은 미다운로드가 아니다.
+        val currentModelState = Locator.modelManager.states.value[selectedTier]
+        if (currentModelState == ModelState.Checking || currentModelState is ModelState.Downloading) return
         // 파일이 없으면 서비스가 곧바로 실패한다.
         if (!Locator.modelManager.isDownloaded(selectedTier)) {
             SepBus.state.value = SepState.Error(
                 songId,
                 "먼저 설정에서 '${selectedTier.label}' 모델을 다운로드하세요",
+                missingModelTier = selectedTier,
             )
             return
         }
@@ -412,12 +418,13 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                 selectedLabel = selectedTier.label,
                 canReseparate = separated && selectedTier.id != s.separatedTier,
                 modelChecking = modelChecking,
+                modelDownloadProgress = modelDownloadProgress,
                 running = running,
                 otherRunning = otherRunning,
                 busyLabel = busyLabel,
                 stage = sepProgress?.stage,
                 progress = sepProgress?.progress,
-                error = (sepState as? SepState.Error)?.takeIf { it.songId == songId }?.message,
+                error = visibleSeparationError(sepState, songId, selectedTier, selectedModelState),
                 onToggleAi = { enabled -> Locator.appScope.launch { Locator.settings.setAiEnabled(enabled) } },
                 onStartSeparation = {
                     if (separated) confirmReseparation = true else startSeparation()
@@ -536,11 +543,45 @@ internal suspend fun prepareWaveformPeaks(
     return WaveformPeaks.fromWavCached(file, peaksFile)
 }
 
+/** 선택한 모델의 상태만 관찰해 다른 모델의 다운로드 진행률로 화면 전체가 재구성되지 않게 한다. */
+@Composable
+internal fun observeSelectedModelState(
+    states: StateFlow<Map<Tier, ModelState>>,
+    tier: Tier,
+): ModelState? = key(states, tier) {
+    val flow = remember(states, tier) { states.map { it[tier] }.distinctUntilChanged() }
+    val state by flow.collectAsState(initial = states.value[tier])
+    state
+}
+
 /** 선택한 모델의 검증 완료를 관찰해 분리 버튼을 다시 활성화한다. */
 @Composable
-internal fun isModelChecking(states: StateFlow<Map<Tier, ModelState>>, tier: Tier): Boolean {
-    val models by states.collectAsState()
-    return models[tier] == ModelState.Checking
+internal fun isModelChecking(states: StateFlow<Map<Tier, ModelState>>, tier: Tier): Boolean =
+    observeSelectedModelState(states, tier) == ModelState.Checking
+
+/**
+ * 화면에 표시할 분리 오류. 모델 미다운로드 안내([SepState.Error.missingModelTier])는
+ * 해당 모델이 다운로드·확인 중이거나 준비 완료되거나 다른 모델로 바뀌면 숨기고,
+ * 실제 실행 중 발생한 오류(`missingModelTier == null`)는 그대로 유지한다.
+ */
+internal fun visibleSeparationError(
+    sepState: SepState,
+    songId: Long,
+    selectedTier: Tier,
+    modelState: ModelState?,
+): String? {
+    val error = (sepState as? SepState.Error)?.takeIf { it.songId == songId } ?: return null
+    val missing = error.missingModelTier
+    if (missing != null && (
+            missing != selectedTier ||
+                modelState == ModelState.Ready ||
+                modelState == ModelState.Checking ||
+                modelState is ModelState.Downloading
+            )
+    ) {
+        return null
+    }
+    return error.message
 }
 
 @Composable
@@ -729,6 +770,7 @@ private fun ModeCard(
     selectedLabel: String,
     canReseparate: Boolean,
     modelChecking: Boolean,
+    modelDownloadProgress: Float?,
     running: Boolean,
     otherRunning: Boolean,
     busyLabel: String?,
@@ -739,6 +781,7 @@ private fun ModeCard(
     onStartSeparation: () -> Unit,
     onCancelSeparation: () -> Unit,
 ) {
+    val modelBusy = modelChecking || modelDownloadProgress != null
     StudioPanel(highlighted = aiOn) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -751,9 +794,18 @@ private fun ModeCard(
             }
             Switch(checked = aiOn, onCheckedChange = onToggleAi, enabled = !running, modifier = Modifier.semantics { contentDescription = "AI 악기 분리" })
         }
-        if (aiOn && modelChecking && !running && (!separated || canReseparate)) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            Text("모델 파일 확인 중…", style = MaterialTheme.typography.bodySmall)
+        if (aiOn && !running && (!separated || canReseparate)) {
+            if (modelChecking) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text("모델 파일 확인 중…", style = MaterialTheme.typography.bodySmall)
+            } else if (modelDownloadProgress != null) {
+                LinearProgressIndicator(progress = { modelDownloadProgress }, modifier = Modifier.fillMaxWidth())
+                Text(
+                    "선택한 모델 다운로드 중… ${(modelDownloadProgress * 100).toInt()}%",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
         if (aiOn && running) {
             LinearProgressIndicator(progress = { progress ?: 0f }, modifier = Modifier.fillMaxWidth())
@@ -763,7 +815,7 @@ private fun ModeCard(
             }
         } else if (aiOn && !separated) {
             Text("$selectedLabel · 처음 한 번만 분리하면 돼요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = onStartSeparation, enabled = !otherRunning && !modelChecking, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = MaterialTheme.shapes.small) {
+            Button(onClick = onStartSeparation, enabled = !otherRunning && !modelBusy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = MaterialTheme.shapes.small) {
                 Text(busyLabel ?: "이 곡 분리하기")
             }
         } else if (aiOn && separated) {
@@ -771,7 +823,7 @@ private fun ModeCard(
             if (canReseparate) {
                 OutlinedButton(
                     onClick = onStartSeparation,
-                    enabled = !otherRunning && !modelChecking,
+                    enabled = !otherRunning && !modelBusy,
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),

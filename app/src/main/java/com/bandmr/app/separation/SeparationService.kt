@@ -44,7 +44,9 @@ class SeparationService : Service() {
     private var lastStartId = 0
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val wakeLockLock = Any()
+    private val notificationLock = Any()
     private var destroyed = false
+    private var notificationsStopped = false
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?) = null
@@ -103,12 +105,24 @@ class SeparationService : Service() {
         return START_NOT_STICKY
     }
 
+    /** Android 15+ dataSync 일일 한도 소진. 진행 중인 작업을 취소하고 서비스를 즉시 내린다. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        job?.cancel()
+        stopSelf()
+    }
+
     override fun onDestroy() {
         val running = job
         job = null
         running?.cancel()
         scope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
+        synchronized(notificationLock) {
+            notificationsStopped = true
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_ID)
+        }
         synchronized(wakeLockLock) {
             destroyed = true
             runCatching { wakeLock?.release() }
@@ -269,8 +283,11 @@ class SeparationService : Service() {
     }
 
     private fun updateNotification(title: String, text: String, pct: Int, indeterminate: Boolean = false) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIF_ID, buildNotification(title, text, pct, indeterminate))
+        synchronized(notificationLock) {
+            if (notificationsStopped) return
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIF_ID, buildNotification(title, text, pct, indeterminate))
+        }
     }
 
     private fun createChannel() {

@@ -12,7 +12,11 @@ sealed interface SepState {
         val progress: Float,
         val task: SepTask = SepTask.SEPARATION,
     ) : SepState
-    data class Error(val songId: Long, val message: String) : SepState
+    data class Error(
+        val songId: Long,
+        val message: String,
+        val missingModelTier: Tier? = null,
+    ) : SepState
 }
 
 /**
