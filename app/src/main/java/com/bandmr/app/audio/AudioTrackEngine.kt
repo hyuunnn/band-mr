@@ -350,7 +350,7 @@ abstract class AudioTrackEngine(
         val sink = try {
             openOutput()
         } catch (failure: Exception) {
-            android.util.Log.e(threadName, "오디오 출력 열기 실패", failure)
+            runCatching { android.util.Log.e(threadName, "오디오 출력 열기 실패", failure) }
             synchronized(stateLock) {
                 if (thread === Thread.currentThread()) onOutputError()
             }
@@ -369,6 +369,7 @@ abstract class AudioTrackEngine(
                 val epoch: Long
                 val lead: CountIn?
                 val leadFrame: Long
+                val rhythm: MetronomeSettings?
                 synchronized(stateLock) {
                     epoch = outputEpoch
                     if (!running || thread !== Thread.currentThread()) break
@@ -376,10 +377,11 @@ abstract class AudioTrackEngine(
                     consumeResetRequest()
                     pos = framePos
                     limit = PlaybackLoop.limitFrames(totalFrames, loopStartFrame, loopEndFrame)
+                    rhythm = metronome
+                    if (rhythm == null) countIn = null
                     lead = countIn
                     leadFrame = countInFrame
                 }
-                val rhythm = metronome
                 val currentSemitones = semitones
                 shifter.semitones = currentSemitones
                 // 피치 시프터를 지난 소리는 그만큼 늦게 나오므로, 클릭과 박 표시도 같은 만큼 늦춘다.
@@ -426,11 +428,24 @@ abstract class AudioTrackEngine(
                     break
                 }
             }
+        } catch (interrupted: InterruptedException) {
+            throw interrupted
+        } catch (failure: Exception) {
+            runCatching { android.util.Log.e(threadName, "오디오 재생 루프 오류", failure) }
+            synchronized(stateLock) {
+                if (thread === Thread.currentThread()) {
+                    processorsDirty = true
+                    if (output === sink) output = null
+                    runCatching { sink.release() }
+                    closedAfterError = true
+                    onOutputError()
+                }
+            }
         } finally {
             if (!closedAfterError) {
                 synchronized(stateLock) {
                     if (output === sink) output = null
-                    sink.release()
+                    runCatching { sink.release() }
                 }
             }
         }

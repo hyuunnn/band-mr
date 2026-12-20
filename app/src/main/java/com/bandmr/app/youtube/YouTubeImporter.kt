@@ -330,6 +330,7 @@ private class HttpDownloader : Downloader() {
                     setRequestProperty(name, values.joinToString(", "))
                 }
             }
+            setRequestProperty("Accept-Encoding", "identity")
         }
         try {
             val data = request.dataToSend()

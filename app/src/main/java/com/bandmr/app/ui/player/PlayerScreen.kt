@@ -86,6 +86,7 @@ import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.StemLayout
 import com.bandmr.app.separation.Tier
+import com.bandmr.app.transfer.BackgroundTransfers
 import com.bandmr.app.ui.components.DesignBackdrop
 import com.bandmr.app.ui.components.PlayerHeading
 import com.bandmr.app.ui.components.SectionHeading
@@ -1070,8 +1071,10 @@ private fun ExportCard(
     ) { uri ->
         if (uri != null) {
             val started = tasks.start(song.id) {
-                exporter.exportMix(song, stemGainsPacked, semitones, aiOn, uri, vocalStrength)
-                "저장 완료"
+                BackgroundTransfers.keepAlive {
+                    exporter.exportMix(song, stemGainsPacked, semitones, aiOn, uri, vocalStrength)
+                    "저장 완료"
+                }
             }
             if (!started) {
                 // 다른 화면에서 같은 곡의 저장이 먼저 시작됐으면 새 빈 목적지를 정리한다.
@@ -1098,8 +1101,10 @@ private fun ExportCard(
     ) { uri ->
         if (uri != null) {
             tasks.start(song.id) {
-                val n = exporter.exportStems(song, uri)
-                "스템 ${n}개 저장 완료"
+                BackgroundTransfers.keepAlive {
+                    val n = exporter.exportStems(song, uri)
+                    "스템 ${n}개 저장 완료"
+                }
             }
         }
     }

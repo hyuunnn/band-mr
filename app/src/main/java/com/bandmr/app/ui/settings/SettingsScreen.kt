@@ -121,6 +121,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                             busyTier = null
                         }
                     },
+                    onCancelDownload = { Locator.modelManager.cancelDownload(tier) },
                     onDelete = { pendingDelete = tier },
                 )
             }
@@ -182,6 +183,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                             busyBeatModel = null
                         }
                     },
+                    onCancelDownload = { Locator.beatModels.cancelDownload(model) },
                     onDelete = { pendingDeleteBeat = model },
                 )
             }
@@ -199,9 +201,13 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     }
 
     pendingDelete?.let { tier ->
+        val activeNotice = if (tier == currentTier) {
+            "현재 사용 중인 모델입니다. 삭제하면 다음 분리부터 다른 모델을 선택해야 합니다.\n\n"
+        } else ""
         ConfirmModelDeleteDialog(
             label = tier.label,
-            keptNotice = "이 모델로 다시 분리하려면 약 ${tier.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
+            keptNotice = activeNotice +
+                "이 모델로 다시 분리하려면 약 ${tier.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
                 "원본 음원과 이미 분리한 결과는 유지됩니다.",
             onDismiss = { pendingDelete = null },
             onConfirm = {
@@ -212,9 +218,13 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     }
 
     pendingDeleteBeat?.let { model ->
+        val activeNotice = if (model == currentBeatModel) {
+            "현재 사용 중인 모델입니다. 삭제하면 다음 측정부터 다른 모델을 선택해야 합니다.\n\n"
+        } else ""
         ConfirmModelDeleteDialog(
             label = model.label,
-            keptNotice = "이 모델로 다시 측정하려면 약 ${model.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
+            keptNotice = activeNotice +
+                "이 모델로 다시 측정하려면 약 ${model.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
                 "이미 측정한 BPM과 박 위치는 유지됩니다.",
             onDismiss = { pendingDeleteBeat = null },
             onConfirm = {
@@ -321,6 +331,7 @@ private fun ModelOptionCard(
     busy: Boolean,
     onSelect: () -> Unit,
     onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val ready = state is ModelState.Ready
@@ -349,7 +360,15 @@ private fun ModelOptionCard(
             }
             is ModelState.Downloading -> {
                 LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
-                Text("다운로드 중 · ${(state.progress * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "다운로드 중 · ${(state.progress * 100).toInt()}%",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    TextButton(onClick = onCancelDownload) { Text("취소") }
+                }
             }
             ModelState.Ready -> {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

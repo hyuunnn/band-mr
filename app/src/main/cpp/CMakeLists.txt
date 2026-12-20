@@ -153,7 +153,7 @@ target_include_directories(bs_roformer
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/bs_roformer/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/bs_roformer/src
 )
-target_link_libraries(bs_roformer PUBLIC ggml gguf_backend)
+target_link_libraries(bs_roformer PUBLIC ggml gguf_backend PRIVATE log)
 
 # Share the ggml backend and Vulkan shaders between the two GGUF engines.
 add_library(bsroformer_jni SHARED

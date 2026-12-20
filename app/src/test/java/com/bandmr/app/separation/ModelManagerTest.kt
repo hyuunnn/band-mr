@@ -381,4 +381,38 @@ class ModelManagerTest {
         download.await()
         assertTrue(manager.isDownloaded(downloadingTier))
     }
+
+    @Test
+    fun `cancelDownload는 진행 중인 모델 다운로드를 취소하고 NotDownloaded로 되돌린다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+        val tier = Tier.DEMUCS_6
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val manager = ModelManager(
+            files,
+            cache,
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ ->
+                partial.writeText("partial-bytes")
+                started.complete(Unit)
+                gate.await()
+            },
+        )
+        runCurrent()
+
+        val job = async { manager.download(tier) }
+        runCurrent()
+        started.await()
+        assertTrue(manager.states.value[tier] is ModelState.Downloading)
+
+        manager.cancelDownload(tier)
+        runCurrent()
+        job.join()
+
+        assertTrue(job.isCancelled)
+        assertEquals(ModelState.NotDownloaded, manager.states.value[tier])
+        assertTrue(File(cache, "model_${tier.id}.tmp").exists())
+    }
 }

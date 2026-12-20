@@ -1,5 +1,9 @@
 package com.bandmr.app.separation
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -11,12 +15,13 @@ internal const val MODEL_DOWNLOAD_BUFFER = 128 * 1024
 internal fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
 /** 검증된 파일만 호출자가 승격한다. 네트워크 오류의 부분 파일은 다음 요청에서 이어받는다. */
-internal fun downloadPinnedModel(
+internal suspend fun downloadPinnedModel(
     tmp: File,
     sourceUrl: String,
     sha256: String,
     onProgress: (Float) -> Unit,
 ) {
+    val context = currentCoroutineContext()
     // 이어받기 준비: 기존 부분 파일의 프리픽스 해시 선계산
     val digest = MessageDigest.getInstance("SHA-256")
     var offset = if (tmp.exists()) tmp.length() else 0L
@@ -24,7 +29,10 @@ internal fun downloadPinnedModel(
         tmp.inputStream().use { input ->
             val buf = ByteArray(MODEL_DOWNLOAD_BUFFER)
             var r: Int
-            while (input.read(buf).also { r = it } >= 0) digest.update(buf, 0, r)
+            while (input.read(buf).also { r = it } >= 0) {
+                context.ensureActive()
+                digest.update(buf, 0, r)
+            }
         }
     }
 
@@ -34,7 +42,11 @@ internal fun downloadPinnedModel(
         readTimeout = 60_000
         instanceFollowRedirects = true
     }
+    val cancelHandle = context[Job]?.invokeOnCompletion { cause ->
+        if (cause is CancellationException) runCatching { conn.disconnect() }
+    }
     try {
+        context.ensureActive()
         if (offset > 0L) conn.setRequestProperty("Range", "bytes=$offset-")
         val code = conn.responseCode
         if (code == 416) {
@@ -57,8 +69,13 @@ internal fun downloadPinnedModel(
             if (tmp.exists()) tmp.delete()
         }
         val remaining = conn.contentLengthLong
-        val totalBytes = if (resuming) offset + remaining else remaining
+        val totalBytes = when {
+            remaining < 0L -> -1L
+            resuming -> offset + remaining
+            else -> remaining
+        }
 
+        var done = offset
         conn.inputStream.use { input ->
             val output = if (resuming) {
                 FileOutputStream(tmp, true)
@@ -68,9 +85,9 @@ internal fun downloadPinnedModel(
             output.use { out ->
                 val buf = ByteArray(MODEL_DOWNLOAD_BUFFER)
                 var read: Int
-                var done = offset
                 var lastPct = if (totalBytes > 0) ((done * 100) / totalBytes).toInt() else -1
                 while (input.read(buf).also { read = it } >= 0) {
+                    context.ensureActive()
                     if (read > 0) {
                         out.write(buf, 0, read)
                         digest.update(buf, 0, read)
@@ -87,12 +104,20 @@ internal fun downloadPinnedModel(
                 }
             }
         }
+        context.ensureActive()
+        if (totalBytes > 0L && done != totalBytes) {
+            throw IOException("다운로드가 중간에 끊겼습니다. 다시 시도하면 이어받습니다")
+        }
         // 무결성 검증: SHA-256 불일치면 부분 파일까지 폐기
         if (!hex(digest.digest()).equals(sha256, ignoreCase = true)) {
             tmp.delete()
             throw IOException("모델 파일 무결성 오류 (해시 불일치)")
         }
+    } catch (failure: IOException) {
+        context.ensureActive()
+        throw failure
     } finally {
+        cancelHandle?.dispose()
         conn.disconnect()
     }
 }

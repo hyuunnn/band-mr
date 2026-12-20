@@ -24,6 +24,7 @@ internal suspend fun <T> copyStemFiles(
             val file = File(dir, "${stem.fileName}.wav")
             if (file.exists()) sources += stem to file.inputStream()
         }
+        if (sources.isEmpty()) throw IOException("분리된 스템이 없습니다")
         var count = 0
         for ((stem, input) in sources) {
             coroutineContext.ensureActive()

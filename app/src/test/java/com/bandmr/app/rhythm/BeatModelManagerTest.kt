@@ -3,13 +3,18 @@ package com.bandmr.app.rhythm
 import com.bandmr.app.separation.ModelManager
 import com.bandmr.app.separation.ModelState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlin.coroutines.CoroutineContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -193,5 +198,71 @@ class BeatModelManagerTest {
 
         assertEquals(listOf(BeatModelManager.LOGMEL_URL), calls)
         assertEquals(ModelState.NotDownloaded, manager.states.value[BeatModel.FINAL])
+    }
+
+    @Test
+    fun `cancelDownload는 진행 중인 BPM 모델 다운로드를 취소하고 NotDownloaded로 되돌린다`() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val manager = BeatModelManager(
+            tmp.newFolder(),
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ ->
+                partial.writeText("partial")
+                started.complete(Unit)
+                gate.await()
+            },
+        )
+        runCurrent()
+
+        val job = launch { manager.download(BeatModel.SMALL) }
+        runCurrent()
+        started.await()
+        assertTrue(manager.states.value[BeatModel.SMALL] is ModelState.Downloading)
+
+        manager.cancelDownload(BeatModel.SMALL)
+        runCurrent()
+        job.join()
+
+        assertTrue(job.isCancelled)
+        assertEquals(ModelState.NotDownloaded, manager.states.value[BeatModel.SMALL])
+    }
+
+    @Test
+    fun `정식 경로로 승격된 뒤 취소되면 디스크 상태와 맞춰 Ready를 유지한다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+        val delegate = StandardTestDispatcher(testScheduler)
+        var downloadJob: Job? = null
+        lateinit var manager: BeatModelManager
+        // IO 블록이 승격을 끝내고 외부 디스패처로 복귀하기 직전 취소되는 경합을 재현한다.
+        val cancelAfterPromote = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                delegate.dispatch(context) {
+                    block.run()
+                    if (manager.modelFile(BeatModel.SMALL).isFile) {
+                        downloadJob?.cancel()
+                    }
+                }
+            }
+        }
+        manager = BeatModelManager(
+            files,
+            cache,
+            backgroundScope,
+            cancelAfterPromote,
+            downloader = { partial, _, _, _ -> partial.writeText("verified-bytes") },
+        )
+        runCurrent()
+
+        downloadJob = launch { manager.download(BeatModel.SMALL) }
+        runCurrent()
+        downloadJob.join()
+
+        assertTrue(downloadJob.isCancelled)
+        assertEquals(ModelState.Ready, manager.states.value[BeatModel.SMALL])
+        assertTrue(manager.isDownloaded(BeatModel.SMALL))
     }
 }

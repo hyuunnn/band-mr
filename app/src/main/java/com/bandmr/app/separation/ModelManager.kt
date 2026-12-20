@@ -7,6 +7,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -18,6 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 sealed interface ModelState {
     data object Checking : ModelState
@@ -44,6 +46,7 @@ class ModelManager internal constructor(
 
     // 티어마다 모델 경로와 임시 파일이 독립적이라 티어별 락으로 다운로드·삭제를 직렬화한다.
     private val locks = Tier.entries.associateWith { Mutex() }
+    private val activeDownloads = ConcurrentHashMap<Tier, Job>()
     private val _states = MutableStateFlow(Tier.entries.associateWith<Tier, ModelState> { ModelState.Checking })
     val states: StateFlow<Map<Tier, ModelState>> = _states
 
@@ -80,10 +83,16 @@ class ModelManager internal constructor(
         return modelFile(tier)
     }
 
+    fun cancelDownload(tier: Tier) {
+        activeDownloads[tier]?.cancel()
+    }
+
     /** 앱 밖으로 나가도 이어지도록 [BackgroundTransfers]로 FGS를 유지한다. */
     suspend fun download(tier: Tier) = locks.getValue(tier).withLock {
         initialization.await()
         if (isDownloaded(tier)) return@withLock
+        val job = currentCoroutineContext()[Job]
+        if (job != null) activeDownloads[tier] = job
         setState(tier, ModelState.Downloading(0f))
         var promoted = false
         try {
@@ -107,6 +116,8 @@ class ModelManager internal constructor(
         } catch (t: Throwable) {
             setState(tier, ModelState.Failed(t.message ?: "알 수 없는 오류"))
             throw t
+        } finally {
+            if (job != null) activeDownloads.remove(tier, job)
         }
     }
 

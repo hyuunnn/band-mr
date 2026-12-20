@@ -14,6 +14,7 @@ import com.bandmr.app.data.SettingsStore
 import com.bandmr.app.data.Song
 import com.bandmr.app.export.Exporter
 import com.bandmr.app.export.ExportTasks
+import com.bandmr.app.io.CacheStorage
 import com.bandmr.app.io.SourceFiles
 import com.bandmr.app.rhythm.BeatModelManager
 import com.bandmr.app.rhythm.RhythmAnalysis
@@ -51,14 +52,14 @@ class BandMrApp : Application() {
         runCatching { Os.setenv("GGML_OPENCL_KERNEL_CACHE_DIR", File(codeCacheDir, "opencl-kernels").path, false) }
         Locator.init(this)
         BackgroundTransfers.onTaskStarted = { TransferService.start(this) }
-        cleanUpStaleFiles()
+        cleanUpStaleFiles(System.currentTimeMillis())
     }
 
     /**
      * 시작할 때 잔여 파일만 정리한다. 재생 캐시는 곡 추가 때 만들고, 없으면 재생·분리·내보내기가
      * 그 자리에서 만든다 — 여기서 전 곡을 다시 변환하면 사용자가 비운 캐시가 다음 실행에 되살아난다.
      */
-    private fun cleanUpStaleFiles() {
+    private fun cleanUpStaleFiles(processStartMs: Long) {
         Locator.appScope.launch(Dispatchers.IO) {
             try {
                 // 이전 프로세스가 GPU 분리 중 죽었으면 시작 즉시 GPU 설정을 꺼 화면과 일치시키고,
@@ -70,8 +71,9 @@ class BandMrApp : Application() {
                 Locator.modelManager
                 Locator.beatModels
                 cleanUpInterruptedLocalImports(this@BandMrApp)
+                cleanUpStaleExports(processStartMs)
                 val songs = Locator.songDao.getAllOnce()
-                cleanUpOrphans(songs.mapTo(HashSet()) { it.id })
+                cleanUpOrphans(songs.mapTo(HashSet()) { it.id }, processStartMs)
                 cleanUpSourceFiles(songs)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -83,14 +85,25 @@ class BandMrApp : Application() {
         }
     }
 
+    private fun cleanUpStaleExports(processStartMs: Long) {
+        cacheDir.listFiles { f ->
+            f.isFile &&
+                f.name.startsWith("export_mix-") &&
+                f.name.endsWith(".wav") &&
+                CacheStorage.isStaleTempFile(f.lastModified(), processStartMs)
+        }?.forEach { it.delete() }
+    }
+
     /**
      * DB에 없는 곡의 잔여 파일 정리.
      * 곡 삭제와 백그라운드 작업(분리/캐시 준비)이 경쟁하면 스템·캐시가 고아로 남을 수 있다.
      */
-    private fun cleanUpOrphans(validIds: Set<Long>) {
+    private fun cleanUpOrphans(validIds: Set<Long>, processStartMs: Long) {
         MixCache.dir(this).listFiles()?.forEach { f ->
             val id = f.name.substringBefore('.').toLongOrNull()
-            if (id == null || id !in validIds) f.delete()
+            val staleInFlight = CacheStorage.isInFlight(f) &&
+                CacheStorage.isStaleTempFile(f.lastModified(), processStartMs)
+            if (id == null || id !in validIds || staleInFlight) f.delete()
         }
         StemFiles.dir(this).listFiles()?.forEach { d ->
             val id = d.name.toLongOrNull()

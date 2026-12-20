@@ -13,12 +13,23 @@ import java.util.Locale
  */
 object CacheStorage {
 
+    private const val STALE_TEMP_GRACE_MS = 5_000L
+
     /**
      * 쓰는 중일 수 있는 임시 산출물. 정리 대상에서 제외한다 —
      * MixCache의 `.wav.part`, 파형 캐시의 `.peaks.tmp`, 모델의 `.tmp`가 여기 걸린다.
      */
-    private fun isInFlight(file: File): Boolean =
+    internal fun isInFlight(file: File): Boolean =
         file.name.endsWith(".part") || file.name.endsWith(".tmp")
+
+    /**
+     * 프로세스 시작 이전의 강제 종료로 남은 임시 파일인지 판정한다.
+     * 파일시스템 타임스탬프의 1초 단위 절삭과 시계 오차를 감안해 시작 시각보다 여유를 둔다.
+     */
+    internal fun isStaleTempFile(lastModifiedMs: Long, processStartMs: Long): Boolean {
+        val cutoff = (processStartMs / 1000L) * 1000L - STALE_TEMP_GRACE_MS
+        return lastModifiedMs > 0L && lastModifiedMs < cutoff
+    }
 
     // 정리 대상 선정은 아래 두 함수에만 있다. 크기 집계와 실제 삭제가 이걸 공유해야
     // "표시는 남았는데 눌러도 0B"가 구조적으로 불가능해진다 — 술어를 양쪽에 따로 쓰던

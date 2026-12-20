@@ -42,6 +42,8 @@ internal fun transferNotice(
     importState: ImportState,
     models: Map<Tier, ModelState>,
     beatModels: Map<BeatModel, ModelState> = emptyMap(),
+    exporting: Boolean = false,
+    localImporting: Boolean = false,
 ): TransferNotice {
     val items = buildList {
         when (importState) {
@@ -60,6 +62,12 @@ internal fun transferNotice(
                 add(TransferNotice(YOUTUBE_TITLE, "'${importState.title}' 재생 캐시 준비 중…", null))
             else -> Unit
         }
+        if (localImporting) {
+            add(TransferNotice("곡 추가", "오디오 파일을 준비하는 중…", null))
+        }
+        if (exporting) {
+            add(TransferNotice("WAV 내보내기", "파일을 저장하는 중…", null))
+        }
         Tier.entries.forEach { tier ->
             val state = models[tier] as? ModelState.Downloading ?: return@forEach
             val pct = (state.progress * 100).toInt().coerceIn(0, 100)
@@ -74,6 +82,9 @@ internal fun transferNotice(
     return when (items.size) {
         0 -> TransferNotice("다운로드 준비 중", "", null)
         1 -> items.single()
-        else -> TransferNotice("다운로드 ${items.size}건 진행 중", items.joinToString(" · ") { it.title }, null)
+        else -> {
+            val prefix = if (exporting || localImporting) "작업" else "다운로드"
+            TransferNotice("$prefix ${items.size}건 진행 중", items.joinToString(" · ") { it.title }, null)
+        }
     }
 }

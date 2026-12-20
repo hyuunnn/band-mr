@@ -141,7 +141,13 @@ JNIEXPORT void JNICALL
 Java_com_bandmr_app_separation_BsRoformerNative_nativeClose(JNIEnv*, jclass, jlong handle) {
     Inference* engine = FromHandle(handle);
     if (engine != nullptr) {
-        delete engine;
+        try {
+            delete engine;
+        } catch (const std::exception& e) {
+            __android_log_print(ANDROID_LOG_ERROR, kTag, "nativeClose failed: %s", e.what());
+        } catch (...) {
+            __android_log_print(ANDROID_LOG_ERROR, kTag, "nativeClose failed with unknown error");
+        }
     }
 }
 

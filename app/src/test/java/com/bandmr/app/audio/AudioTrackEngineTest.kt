@@ -582,6 +582,55 @@ class AudioTrackEngineTest {
         }
     }
 
+    @Test(timeout = 5000)
+    fun `렌더 예외가 나면 오디오 스레드를 안전하게 정지하고 종료 콜백을 보낸다`() {
+        var ended = 0
+        val output = Output(capacityFrames = 100)
+        val engine = Engine(frames = 10_000, output = output, onEnded = { ended++ })
+        engine.throwOnRender = IllegalStateException("render boom")
+        try {
+            engine.play()
+            await { !engine.isPlaying && engine.hasCallback() }
+            engine.deliver()
+            assertEquals(1, ended)
+            assertEquals(0L, engine.currentFrame)
+
+            // 오류 복구 뒤에는 새 스레드로 다시 재생할 수 있어야 한다.
+            engine.throwOnRender = null
+            engine.play()
+            await { output.frames().size >= 5 }
+            assertTrue(engine.isPlaying)
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun `카운트인 도중 메트로놈이 해제되면 남은 무음 카운트인을 버리고 본곡으로 진행한다`() {
+        val period = PIPELINE_SAMPLE_RATE / 5 // 300 BPM (8,820프레임)
+        val leadFrames = 2 * period
+        val output = Output(capacityFrames = 500, chunkFrames = 500)
+        val engine = Engine(frames = 100_000, output = output)
+        try {
+            engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 0), true, 2, 100)
+            engine.seekToFrame(5_000)
+            engine.play()
+            await { output.frames().size == 500 }
+
+            // 카운트인이 아직 많이 남아 있는 시점에 메트로놈을 해제하고 진행 중인 1청크(2048프레임) 이후 여유를 연다.
+            engine.metronome = null
+            output.capacityFrames = 2_500
+            await { output.frames().size == 2_500 }
+
+            val tail = output.frames().drop(500)
+            assertTrue("남은 ${leadFrames - 2048}프레임 카운트인을 기다리지 않고 바로 본곡(5000)부터 써야 한다", tail.contains(5_000))
+            output.head = 2_100u
+            assertNull(engine.countInBeat())
+        } finally {
+            engine.release()
+        }
+    }
+
     private fun await(condition: () -> Boolean) {
         val deadline = System.nanoTime() + 1_000_000_000L
         while (!condition() && System.nanoTime() < deadline) Thread.sleep(1)
@@ -633,6 +682,7 @@ class AudioTrackEngineTest {
         private val callbacks = ConcurrentLinkedQueue<() -> Unit>()
         var finishCalls = 0
         @Volatile var renderCalls = 0
+        @Volatile var throwOnRender: RuntimeException? = null
         override val totalFrames = frames
         override val sampleRate = PIPELINE_SAMPLE_RATE
 
@@ -640,6 +690,7 @@ class AudioTrackEngineTest {
 
         override fun renderChunk(posFrames: Long, request: Int): Int {
             renderCalls++
+            throwOnRender?.let { throw it }
             renderResult?.let { return it }
             repeat(request) { frame ->
                 val sample = (posFrames + frame).toShort()
@@ -654,6 +705,7 @@ class AudioTrackEngineTest {
         override fun finish() { finishCalls++; super.finish() }
         val lock get() = stateLock
         fun setPosition(frame: Long) { framePos = frame }
+        val currentFrame: Long get() = framePos
         fun failOutput() {
             AudioTrackEngine::class.java.getDeclaredMethod("onOutputError")
                 .apply { isAccessible = true }.invoke(this)

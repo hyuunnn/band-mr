@@ -5,7 +5,11 @@
 #include "gguf_backend.h"
 #include <gguf.h>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 #include <cstring>
 #include <cmath>
 #include <cstdio>
@@ -15,6 +19,41 @@
 #include <vector>
 
 namespace {
+#ifdef __ANDROID__
+constexpr int kLogDebug = ANDROID_LOG_DEBUG;
+constexpr int kLogWarn = ANDROID_LOG_WARN;
+constexpr int kLogError = ANDROID_LOG_ERROR;
+#else
+constexpr int kLogDebug = 3;
+constexpr int kLogWarn = 5;
+constexpr int kLogError = 6;
+#endif
+
+struct ModelLogLine {
+    int priority;
+    std::ostringstream out;
+    explicit ModelLogLine(int prio) : priority(prio) {}
+    ~ModelLogLine() {
+        std::string text = out.str();
+        while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+        if (text.empty()) return;
+#ifdef __ANDROID__
+        __android_log_print(priority, "BsRoformer", "%s", text.c_str());
+#else
+        (priority >= kLogWarn ? std::cerr : std::cout) << text << std::endl;
+#endif
+    }
+    template <typename T>
+    ModelLogLine& operator<<(const T& value) {
+        out << value;
+        return *this;
+    }
+    ModelLogLine& operator<<(std::ostream& (*manip)(std::ostream&)) {
+        out << manip;
+        return *this;
+    }
+};
+
 ggml_tensor* ApplyRopeExtNormalInplace(ggml_context* ctx, ggml_tensor* tensor, ggml_tensor* pos, int dim_head) {
     return ggml_rope_ext_inplace(ctx, tensor, pos, nullptr, dim_head,
                                  GGML_ROPE_TYPE_NORMAL, 0, 10000.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
@@ -37,11 +76,11 @@ void LogSplitQkvFallbackOnce(const char* scope, const ggml_tensor* weight, int d
         return;
     }
     logged = true;
-    std::cerr << "[Model] QKV weight shape for " << scope << " is ["
+    ModelLogLine(kLogWarn) << "[Model] QKV weight shape for " << scope << " is ["
               << (weight ? weight->ne[0] : 0) << ", "
               << (weight ? weight->ne[1] : 0)
               << "]; expected second dimension " << 3 * dim_inner
-              << ". Falling back to fused QKV projection." << std::endl;
+              << ". Falling back to fused QKV projection.";
 }
 
 void SetTensorName(ggml_tensor* tensor, const std::string& name) {
@@ -100,7 +139,7 @@ const char* BSRoformer::GetBackendName() const {
 }
 
 void BSRoformer::LoadWeights(const std::string& path) {
-    std::cout << "Loading model from " << path << std::endl;
+    ModelLogLine(kLogDebug) << "Loading model from " << path << std::endl;
 
     struct gguf_init_params params = {
         /*.no_alloc = */ true,
@@ -122,7 +161,7 @@ void BSRoformer::LoadWeights(const std::string& path) {
         throw std::runtime_error("Key 'general.architecture' not found in GGUF file. Please re-convert the model with the latest script.");
     }
     
-    std::cout << "Architecture: " << architecture_ << std::endl;
+    ModelLogLine(kLogDebug) << "Architecture: " << architecture_ << std::endl;
     
     // Normalization for legacy models (if any) or simplified internal handling
     if (architecture_ == "bs") architecture_ = "bs_roformer";
@@ -186,12 +225,12 @@ void BSRoformer::LoadWeights(const std::string& path) {
     if (kv_idx >= 0) {
         int lin_depth = (int)gguf_get_val_u32(ctx_gguf, kv_idx);
         if (lin_depth > 0) {
-            std::cerr << "\n[WARNING] Model uses Linear Attention (depth=" << lin_depth 
-                      << "). This is NOT supported yet. Results will be incorrect.\n" << std::endl;
+            ModelLogLine(kLogWarn) << "[WARNING] Model uses Linear Attention (depth=" << lin_depth
+                      << "). This is NOT supported yet. Results will be incorrect.";
         }
     }
 
-    std::cout << "Model Config: n_fft=" << n_fft_ << ", hop_length=" << hop_length_ 
+    ModelLogLine(kLogDebug) << "Model Config: n_fft=" << n_fft_ << ", hop_length=" << hop_length_ 
               << ", num_bands=" << num_bands_ << ", dim=" << dim_ << ", depth=" << depth_ 
               << ", num_stems=" << num_stems_ << ", skip_conn=" << skip_connection_ << std::endl;
     // 2. Allocate backend buffer for ALL tensors
@@ -238,7 +277,7 @@ void BSRoformer::LoadWeights(const std::string& path) {
                 if (t->type == GGML_TYPE_I32) {
                     memcpy(freq_indices_.data(), read_buf.data(), size);
                 }
-                std::cout << "  Loaded freq_indices: " << freq_indices_.size() << " indices" << std::endl;
+                ModelLogLine(kLogDebug) << "  Loaded freq_indices: " << freq_indices_.size() << " indices" << std::endl;
             }
             if (std::string(t->name) == "buffer_num_bands_per_freq") {
                 num_bands_per_freq_.resize(ggml_nelements(t));
@@ -258,7 +297,7 @@ void BSRoformer::LoadWeights(const std::string& path) {
     }
     
     int n_tensors = gguf_get_n_tensors(ctx_gguf);
-    std::cout << "Loaded " << n_tensors << " tensors" << std::endl;
+    ModelLogLine(kLogDebug) << "Loaded " << n_tensors << " tensors" << std::endl;
     
     // Dynamic MLP detection
     // Try to find mask_est.0.freq.0.mlp.{N}.weight
@@ -272,7 +311,7 @@ void BSRoformer::LoadWeights(const std::string& path) {
             break;
         }
     }
-    std::cout << "Detected MLP layers: " << mlp_num_layers_ << std::endl;
+    ModelLogLine(kLogDebug) << "Detected MLP layers: " << mlp_num_layers_ << std::endl;
 
 }
 
@@ -330,7 +369,7 @@ ggml_tensor* BSRoformer::BuildBandSplitGraph(
         std::string gamma_name = "band_split." + std::to_string(i) + ".norm.weight";
         ggml_tensor* gamma = GetWeight(gamma_name);
         if (!gamma) {
-            std::cerr << "Missing weight: " << gamma_name << std::endl;
+            ModelLogLine(kLogError) << "Missing weight: " << gamma_name << std::endl;
             return nullptr;
         }
         
@@ -346,7 +385,7 @@ ggml_tensor* BSRoformer::BuildBandSplitGraph(
         ggml_tensor* bias = GetWeight(b_name);
         
         if (!weight || !bias) {
-            std::cerr << "Missing weight: " << w_name << " or " << b_name << std::endl;
+            ModelLogLine(kLogError) << "Missing weight: " << w_name << " or " << b_name << std::endl;
             return nullptr;
         }
         
@@ -408,14 +447,14 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         // Attention Block
         // blk.{l}.time_attn_norm.weight
         ggml_tensor* t_attn_norm_w = GetWeight(time_prefix + "_norm.weight");
-        if (!t_attn_norm_w) { std::cerr << "Missing: " << time_prefix << "_norm.weight\n"; return nullptr; }
+        if (!t_attn_norm_w) { ModelLogLine(kLogError) << "Missing: " << time_prefix << "_norm.weight\n"; return nullptr; }
         
         ggml_tensor* x_norm = ggml_rms_norm(ctx, x_packed, 1e-12f);
         x_norm = ggml_mul(ctx, x_norm, t_attn_norm_w);
         
         // blk.{l}.time_attn_qkv.weight
         ggml_tensor* t_qkv_w = GetWeight(time_prefix + "_qkv.weight");
-        if (!t_qkv_w) { std::cerr << "Missing: " << time_prefix << "_qkv.weight\n"; return nullptr; }
+        if (!t_qkv_w) { ModelLogLine(kLogError) << "Missing: " << time_prefix << "_qkv.weight\n"; return nullptr; }
 
         ggml_tensor* V = nullptr;
         ggml_tensor* time_qk_source = nullptr;
@@ -490,7 +529,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         // blk.{l}.time_attn_gate.weight/bias
         ggml_tensor* t_gate_w = GetWeight(time_prefix + "_gate.weight");
         ggml_tensor* t_gate_b = GetWeight(time_prefix + "_gate.bias");
-        if (!t_gate_w || !t_gate_b) { std::cerr << "Missing gates weights\n"; return nullptr; }
+        if (!t_gate_w || !t_gate_b) { ModelLogLine(kLogError) << "Missing gates weights\n"; return nullptr; }
         
         ggml_tensor* gates = ggml_mul_mat(ctx, t_gate_w, x_norm);
         gates = ggml_add(ctx, gates, t_gate_b);
@@ -507,7 +546,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         
         // blk.{l}.time_attn_out.weight
         ggml_tensor* t_attn_out_w = GetWeight(time_prefix + "_out.weight");
-        if (!t_attn_out_w) { std::cerr << "Missing to_out_weight\n"; return nullptr; }
+        if (!t_attn_out_w) { ModelLogLine(kLogError) << "Missing to_out_weight\n"; return nullptr; }
         
         ggml_tensor* attn_block_out = ggml_mul_mat(ctx, t_attn_out_w, out_flat);
         ggml_tensor* x_resid1 = ggml_add(ctx, x_packed, attn_block_out);
@@ -515,7 +554,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         // FeedForward Block
         // blk.{l}.time_ff_norm.weight
         ggml_tensor* t_ff_norm_w = GetWeight(time_ff_prefix + "_norm.weight");
-        if (!t_ff_norm_w) { std::cerr << "Missing ff norm\n"; return nullptr; }
+        if (!t_ff_norm_w) { ModelLogLine(kLogError) << "Missing ff norm\n"; return nullptr; }
         
         ggml_tensor* x_resid1_norm = ggml_rms_norm(ctx, x_resid1, 1e-12f);
         x_resid1_norm = ggml_mul(ctx, x_resid1_norm, t_ff_norm_w);
@@ -523,7 +562,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         // blk.{l}.time_ff_in.weight/bias
         ggml_tensor* t_ff_in_w = GetWeight(time_ff_prefix + "_in.weight");
         ggml_tensor* t_ff_in_b = GetWeight(time_ff_prefix + "_in.bias");
-        if (!t_ff_in_w || !t_ff_in_b) { std::cerr << "Missing ff in weights\n"; return nullptr; }
+        if (!t_ff_in_w || !t_ff_in_b) { ModelLogLine(kLogError) << "Missing ff in weights\n"; return nullptr; }
         
         ggml_tensor* ff_proj_in = ggml_mul_mat(ctx, t_ff_in_w, x_resid1_norm);
         ff_proj_in = ggml_add(ctx, ff_proj_in, t_ff_in_b);
@@ -535,7 +574,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         // blk.{l}.time_ff_out.weight/bias
         ggml_tensor* t_ff_out_w = GetWeight(time_ff_prefix + "_out.weight");
         ggml_tensor* t_ff_out_b = GetWeight(time_ff_prefix + "_out.bias");
-        if (!t_ff_out_w || !t_ff_out_b) { std::cerr << "Missing ff out weights\n"; return nullptr; }
+        if (!t_ff_out_w || !t_ff_out_b) { ModelLogLine(kLogError) << "Missing ff out weights\n"; return nullptr; }
         
         ggml_tensor* ff_block_out = ggml_mul_mat(ctx, t_ff_out_w, gelu_out);
         ff_block_out = ggml_add(ctx, ff_block_out, t_ff_out_b);
@@ -549,7 +588,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         if (transformer_norm_output_) {
             std::string time_norm_name = "blk." + std::to_string(layer) + ".time_norm.weight";
             ggml_tensor* time_norm_w = GetWeight(time_norm_name);
-            if (!time_norm_w) { std::cerr << "Missing: " << time_norm_name << "\n"; return nullptr; }
+            if (!time_norm_w) { ModelLogLine(kLogError) << "Missing: " << time_norm_name << "\n"; return nullptr; }
             
             x_packed = ggml_rms_norm(ctx, x_packed, 1e-12f);
             x_packed = ggml_mul(ctx, x_packed, time_norm_w);
@@ -571,7 +610,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         std::string freq_ff_prefix = "blk." + std::to_string(layer) + ".freq_ff";
         
         ggml_tensor* f_attn_norm_w = GetWeight(freq_prefix + "_norm.weight");
-        if (!f_attn_norm_w) { std::cerr << "Missing freq norm\n"; return nullptr; }
+        if (!f_attn_norm_w) { ModelLogLine(kLogError) << "Missing freq norm\n"; return nullptr; }
         
         ggml_tensor* x_fnorm = ggml_rms_norm(ctx, x_freq_packed, 1e-12f);
         x_fnorm = ggml_mul(ctx, x_fnorm, f_attn_norm_w);
@@ -579,7 +618,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
 
         
         ggml_tensor* f_qkv_w = GetWeight(freq_prefix + "_qkv.weight");
-        if (!f_qkv_w) { std::cerr << "Missing freq qkv\n"; return nullptr; }
+        if (!f_qkv_w) { ModelLogLine(kLogError) << "Missing freq qkv\n"; return nullptr; }
 
         ggml_tensor* fV = nullptr;
         ggml_tensor* freq_qk_source = nullptr;
@@ -650,7 +689,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
 
         ggml_tensor* f_gate_w = GetWeight(freq_prefix + "_gate.weight");
         ggml_tensor* f_gate_b = GetWeight(freq_prefix + "_gate.bias");
-        if (!f_gate_w || !f_gate_b) { std::cerr << "Missing freq gates\n"; return nullptr; }
+        if (!f_gate_w || !f_gate_b) { ModelLogLine(kLogError) << "Missing freq gates\n"; return nullptr; }
         
         ggml_tensor* f_gates = ggml_mul_mat(ctx, f_gate_w, x_fnorm);
         f_gates = ggml_add(ctx, f_gates, f_gate_b);
@@ -668,7 +707,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
 
         
         ggml_tensor* f_attn_out_w = GetWeight(freq_prefix + "_out.weight");
-        if (!f_attn_out_w) { std::cerr << "Missing freq to_out\n"; return nullptr; }
+        if (!f_attn_out_w) { ModelLogLine(kLogError) << "Missing freq to_out\n"; return nullptr; }
         
         ggml_tensor* f_attn_block_out = ggml_mul_mat(ctx, f_attn_out_w, f_out_flat);
         ggml_tensor* f_x_resid1 = ggml_add(ctx, x_freq_packed, f_attn_block_out);
@@ -677,14 +716,14 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         
         // Freq FeedForward
         ggml_tensor* f_ff_norm_w = GetWeight(freq_ff_prefix + "_norm.weight");
-        if (!f_ff_norm_w) { std::cerr << "Missing freq ff norm\n"; return nullptr; }
+        if (!f_ff_norm_w) { ModelLogLine(kLogError) << "Missing freq ff norm\n"; return nullptr; }
         
         ggml_tensor* f_x_resid1_norm = ggml_rms_norm(ctx, f_x_resid1, 1e-12f);
         f_x_resid1_norm = ggml_mul(ctx, f_x_resid1_norm, f_ff_norm_w);
         
         ggml_tensor* f_ff_in_w = GetWeight(freq_ff_prefix + "_in.weight");
         ggml_tensor* f_ff_in_b = GetWeight(freq_ff_prefix + "_in.bias");
-        if (!f_ff_in_w || !f_ff_in_b) { std::cerr << "Missing freq ff in\n"; return nullptr; }
+        if (!f_ff_in_w || !f_ff_in_b) { ModelLogLine(kLogError) << "Missing freq ff in\n"; return nullptr; }
         
         ggml_tensor* f_ff_proj_in = ggml_mul_mat(ctx, f_ff_in_w, f_x_resid1_norm);
         f_ff_proj_in = ggml_add(ctx, f_ff_proj_in, f_ff_in_b);
@@ -695,7 +734,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         
         ggml_tensor* f_ff_out_w = GetWeight(freq_ff_prefix + "_out.weight");
         ggml_tensor* f_ff_out_b = GetWeight(freq_ff_prefix + "_out.bias");
-        if (!f_ff_out_w || !f_ff_out_b) { std::cerr << "Missing freq ff out\n"; return nullptr; }
+        if (!f_ff_out_w || !f_ff_out_b) { ModelLogLine(kLogError) << "Missing freq ff out\n"; return nullptr; }
         
         ggml_tensor* f_ff_block_out = ggml_mul_mat(ctx, f_ff_out_w, f_gelu_out);
         f_ff_block_out = ggml_add(ctx, f_ff_block_out, f_ff_out_b);
@@ -707,7 +746,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         if (transformer_norm_output_) {
             std::string freq_norm_name = "blk." + std::to_string(layer) + ".freq_norm.weight";
             ggml_tensor* freq_norm_w = GetWeight(freq_norm_name);
-            if (!freq_norm_w) { std::cerr << "Missing: " << freq_norm_name << "\n"; return nullptr; }
+            if (!freq_norm_w) { ModelLogLine(kLogError) << "Missing: " << freq_norm_name << "\n"; return nullptr; }
             
             x_freq_packed = ggml_rms_norm(ctx, x_freq_packed, 1e-12f);
             x_freq_packed = ggml_mul(ctx, x_freq_packed, freq_norm_w);
@@ -723,7 +762,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
     // Global Final Norm (BS Roformer only)
     if (has_final_norm_) {
         ggml_tensor* final_norm_w = GetWeight("final_norm.weight");
-        if (!final_norm_w) { std::cerr << "Missing: final_norm.weight\n"; return nullptr; }
+        if (!final_norm_w) { ModelLogLine(kLogError) << "Missing: final_norm.weight\n"; return nullptr; }
         x = ggml_rms_norm(ctx, x, 1e-12f);
         x = ggml_mul(ctx, x, final_norm_w);
     }
@@ -757,7 +796,7 @@ ggml_tensor* BSRoformer::BuildMaskEstimatorGraph(
         std::string w_last_name = "mask_est.0.freq." + std::to_string(b) + ".mlp." + std::to_string(last_mlp_idx) + ".weight";
         ggml_tensor* w_last = GetWeight(w_last_name);
         if (!w_last) {
-            std::cerr << "Missing weight for dim check: " << w_last_name << std::endl;
+            ModelLogLine(kLogError) << "Missing weight for dim check: " << w_last_name << std::endl;
             return nullptr;
         }
         band_out_dims[b] = static_cast<int>(w_last->ne[1]) / 2;  // GLU halves the dimension
@@ -798,7 +837,7 @@ ggml_tensor* BSRoformer::BuildMaskEstimatorGraph(
                 ggml_tensor* b = GetWeight(b_name);
                 
                 if (!w || !b) {
-                    std::cerr << "Missing mask weights s=" << s << " b=" << b << " l=" << seq_idx << "\n";
+                    ModelLogLine(kLogError) << "Missing mask weights s=" << s << " b=" << b << " l=" << seq_idx << "\n";
                     return nullptr;
                 }
                 

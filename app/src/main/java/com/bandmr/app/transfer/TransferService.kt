@@ -16,6 +16,7 @@ import androidx.core.app.ServiceCompat
 import com.bandmr.app.Locator
 import com.bandmr.app.MainActivity
 import com.bandmr.app.R
+import com.bandmr.app.data.LocalImportState
 import com.bandmr.app.youtube.YouTubeImport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -46,7 +48,14 @@ class TransferService : Service() {
             NotificationChannel(CHANNEL_ID, "다운로드", NotificationManager.IMPORTANCE_LOW)
         )
         scope.launch {
-            combine(YouTubeImport.state, Locator.modelManager.states, Locator.beatModels.states, ::transferNotice)
+            combine(
+                YouTubeImport.state,
+                Locator.modelManager.states,
+                Locator.beatModels.states,
+                Locator.exportTasks.states.map { states -> states.values.any { it.running } }.distinctUntilChanged(),
+                Locator.localImports.state.map { it == LocalImportState.Running }.distinctUntilChanged(),
+                ::transferNotice,
+            )
                 .distinctUntilChanged()
                 .collect {
                     if (BackgroundTransfers.active.value > 0) {
@@ -60,7 +69,11 @@ class TransferService : Service() {
         lastStartId = startId
         // startForegroundService로 왔으므로 작업이 이미 끝났어도 먼저 승격한다
         val notice = transferNotice(
-            YouTubeImport.state.value, Locator.modelManager.states.value, Locator.beatModels.states.value,
+            YouTubeImport.state.value,
+            Locator.modelManager.states.value,
+            Locator.beatModels.states.value,
+            exporting = Locator.exportTasks.states.value.values.any { it.running },
+            localImporting = Locator.localImports.state.value == LocalImportState.Running,
         )
         try {
             ServiceCompat.startForeground(

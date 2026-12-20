@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -21,6 +22,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 private const val RELEASE_BASE = "https://github.com/hyuunnn/band-mr/releases/download/model-v4"
 
@@ -73,7 +75,7 @@ internal class BeatModelManager internal constructor(
     private val cacheDir: File,
     scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val downloader: (File, String, String, (Float) -> Unit) -> Unit = ::downloadPinnedModel,
+    private val downloader: suspend (File, String, String, (Float) -> Unit) -> Unit = ::downloadPinnedModel,
 ) {
     constructor(context: Context, scope: CoroutineScope) :
         this(context.filesDir, context.cacheDir, scope)
@@ -84,6 +86,7 @@ internal class BeatModelManager internal constructor(
     private val logmelPartial = File(cacheDir, "rhythm_logmel.tmp")
 
     private val lock = Mutex()
+    private val activeDownloads = ConcurrentHashMap<BeatModel, Job>()
     private val _states = MutableStateFlow(BeatModel.entries.associateWith<BeatModel, ModelState> { ModelState.Checking })
     val states: StateFlow<Map<BeatModel, ModelState>> = _states.asStateFlow()
 
@@ -126,11 +129,18 @@ internal class BeatModelManager internal constructor(
         return BeatModelFiles(logmelFile, modelFile(model))
     }
 
+    fun cancelDownload(model: BeatModel) {
+        activeDownloads[model]?.cancel()
+    }
+
     /** 앱 밖으로 나가도 이어지도록 [BackgroundTransfers]로 FGS를 유지한다. */
     suspend fun download(model: BeatModel) = lock.withLock {
         initialized.await()
         if (isDownloaded(model)) return@withLock
+        val job = currentCoroutineContext()[Job]
+        if (job != null) activeDownloads[model] = job
         setState(model, ModelState.Downloading(0f))
+        var promoted = false
         try {
             BackgroundTransfers.keepAlive {
                 withContext(ioDispatcher) {
@@ -139,7 +149,7 @@ internal class BeatModelManager internal constructor(
                     val totalBytes = (if (frontendReady) 0L else LOGMEL_BYTES) +
                         (if (detectorReady) 0L else model.sizeBytes)
                     var completedBytes = 0L
-                    fun fetch(partial: File, url: String, sha256: String, bytes: Long) {
+                    suspend fun fetch(partial: File, url: String, sha256: String, bytes: Long) {
                         downloader(partial, url, sha256) { progress ->
                             val overall = (completedBytes + progress * bytes) / totalBytes
                             setState(model, ModelState.Downloading(overall.coerceIn(0f, 1f)))
@@ -149,26 +159,32 @@ internal class BeatModelManager internal constructor(
 
                     if (!frontendReady) {
                         fetch(logmelPartial, LOGMEL_URL, LOGMEL_SHA256, LOGMEL_BYTES)
+                        currentCoroutineContext().ensureActive()
                         FilePromote.file(logmelPartial, logmelFile)
                         logmelMarker.writeText(LOGMEL_SHA256)
+                        if (detectorReady) promoted = true
                     }
 
                     if (!detectorReady) {
                         currentCoroutineContext().ensureActive()
                         val partial = partialFile(model)
                         fetch(partial, model.url, model.sha256, model.sizeBytes)
+                        currentCoroutineContext().ensureActive()
                         FilePromote.file(partial, modelFile(model))
                         shaMarker(model).writeText(model.sha256)
                     }
+                    promoted = true
                 }
             }
             setState(model, ModelState.Ready)
         } catch (cancelled: CancellationException) {
-            setState(model, ModelState.NotDownloaded)
+            setState(model, if (promoted) ModelState.Ready else ModelState.NotDownloaded)
             throw cancelled
         } catch (failure: Throwable) {
             setState(model, ModelState.Failed(failure.message ?: "BPM 모델을 다운로드하지 못했어요."))
             throw failure
+        } finally {
+            if (job != null) activeDownloads.remove(model, job)
         }
     }
 

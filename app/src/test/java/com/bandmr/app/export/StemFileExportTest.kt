@@ -144,6 +144,25 @@ class StemFileExportTest {
         for ((name, bytes) in original) assertArrayEquals(name, bytes, File(files.destination, name).readBytes())
     }
 
+    @Test
+    fun `스템 파일이 하나도 없으면 0개 성공 대신 예외를 던진다`() = runTest {
+        val emptySource = temp.newFolder("empty-source")
+        val destination = temp.newFolder("empty-dest")
+        var created = 0
+        try {
+            copyStemFiles(
+                dir = emptySource,
+                createDestination = { created++; File(destination, "${it.fileName}.wav") },
+                openDestination = { it.outputStream() },
+                discardDestination = { it.delete() },
+            )
+            fail("빈 스템 디렉터리는 실패해야 한다")
+        } catch (failure: IOException) {
+            assertEquals("분리된 스템이 없습니다", failure.message)
+        }
+        assertEquals(0, created)
+    }
+
     private inner class Files {
         val source = temp.newFolder("source")
         val destination = temp.newFolder("destination")

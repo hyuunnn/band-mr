@@ -136,4 +136,15 @@ class CacheStorageTest {
         assertEquals("40.0MB", CacheStorage.formatBytes(40L * 1024 * 1024))
         assertEquals("2.8GB", CacheStorage.formatBytes(3_006_477_107L))
     }
+
+    @Test
+    fun `isStaleTempFile은 프로세스 시작 이후와 여유 구간 내 임시 파일을 보존한다`() {
+        val processStart = 1_700_000_010_850L
+        // 이전 프로세스 잔여 파일은 정리 대상이다.
+        assertTrue(CacheStorage.isStaleTempFile(processStart - 60_000L, processStart))
+        // 시작 직전 1초 절삭·여유 구간이나 시작 이후 생성 파일은 진행 중일 수 있어 남긴다.
+        assertFalse(CacheStorage.isStaleTempFile(1_700_000_010_000L, processStart))
+        assertFalse(CacheStorage.isStaleTempFile(processStart + 500L, processStart))
+        assertFalse(CacheStorage.isStaleTempFile(0L, processStart))
+    }
 }
