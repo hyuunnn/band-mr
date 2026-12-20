@@ -175,7 +175,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 모델을 추가하면 고지에 가중치 출처·라이선스와 학습 데이터 조건을 적는다. 코드가 MIT여도 가중치는 따로 확인한다(Demucs 가중치는 연구용, MoisesDB는 비상업).
 - 기존 모델의 핀 검증은 IO에서 수행하고, 검증 전에는 분리에 공개하지 않는다. 다운로드 완료는 그동안의 수동 모델 선택을 덮지 않는다.
 - 다른 모델의 다운로드 버튼 잠금은 `ModelState.Downloading`도 확인해 설정 화면 재진입 후에도 유지한다.
-- 플레이어는 모델 `Checking`을 미다운로드 오류로 처리하지 않는다. 확인 중에는 재생을 해제하지 않고 분리 버튼을 비활성화하며, 검증 완료를 관찰해 갱신한다.
+- 플레이어는 모델 `Checking`·`Downloading`을 미다운로드 오류로 처리하지 않는다. 확인·다운로드 중에는 재생을 해제하지 않고 분리 버튼을 비활성화하며, 선택 모델 상태 변화를 관찰해 갱신하고 미다운로드 오류(`missingModelTier`)는 해소되면 숨긴다.
 - 등록되지 않은 모델 ID의 기본값은 Demucs 6스템 ONNX다. 모델별 저장 경로와 곡의 분리 기록은 `Tier.id`를 쓴다.
 - IO 시작 검증에서 미등록 모델 디렉터리·임시 파일을 정리한다. SHA 마커가 현재 핀과 같은 모델은 `FilePromote`로 옮기고 `model_tier`가 그 ID면 함께 갱신하며, 이전 실패 시 구 디렉터리는 보존한다.
 - 곡의 미등록 `separatedTier` 표시는 `Tier.findById`로 구분해 `이전 모델`을 쓰고, 믹서 4/6스템 구성은 `StemFiles.detectLayout`으로 실제 WAV에서 판별한다.
