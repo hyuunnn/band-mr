@@ -92,6 +92,6 @@ class BackgroundTransfersTest {
         val mixed = transferNotice(ImportState.Idle, downloading, exporting = true)
         assertEquals("작업 2건 진행 중", mixed.title)
         assertNull(mixed.percent)
-        assertEquals("다운로드 준비 중", transferNotice(ImportState.Idle, idle).title)
+        assertEquals("작업 준비 중", transferNotice(ImportState.Idle, idle).title)
     }
 }

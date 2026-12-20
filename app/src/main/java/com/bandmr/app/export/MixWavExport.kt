@@ -7,9 +7,22 @@ import com.bandmr.app.audio.PitchShifter
 import com.bandmr.app.audio.WavReader
 import com.bandmr.app.audio.WavWriter
 import com.bandmr.app.audio.readInputWav
+import com.bandmr.app.io.CacheStorage
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import kotlin.coroutines.coroutineContext
+
+private const val EXPORT_MIX_PREFIX = "export_mix-"
+private const val EXPORT_MIX_SUFFIX = ".wav"
+
+internal fun cleanUpStaleExports(cacheDir: File, processStartMs: Long) {
+    cacheDir.listFiles { f ->
+        f.isFile &&
+            f.name.startsWith(EXPORT_MIX_PREFIX) &&
+            f.name.endsWith(EXPORT_MIX_SUFFIX) &&
+            CacheStorage.isStaleTempFile(f.lastModified(), processStartMs)
+    }?.forEach { it.delete() }
+}
 
 /**
  * 내보내기마다 임시 WAV를 소유한다. 취소된 렌더가 늦게 끝나도 다른 저장의
@@ -21,7 +34,7 @@ internal suspend fun writeMixWav(
     copyToDestination: (File) -> Unit,
 ) {
     coroutineContext.ensureActive()
-    val tmp = File.createTempFile("export_mix-", ".wav", cacheDir)
+    val tmp = File.createTempFile(EXPORT_MIX_PREFIX, EXPORT_MIX_SUFFIX, cacheDir)
     try {
         WavWriter.create(tmp, PIPELINE_SAMPLE_RATE).use { render(it) }
         coroutineContext.ensureActive()

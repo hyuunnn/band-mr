@@ -415,4 +415,44 @@ class ModelManagerTest {
         assertEquals(ModelState.NotDownloaded, manager.states.value[tier])
         assertTrue(File(cache, "model_${tier.id}.tmp").exists())
     }
+
+    @Test
+    fun `모델 다운로드 시작 시 해당 티어의 미다운로드 분리 오류를 SepBus에서 비운다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+        val tier = Tier.DEMUCS_6
+        val other = Tier.DEMUCS_4
+        val manager = ModelManager(
+            files,
+            cache,
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ -> partial.writeText("verified") },
+        )
+        runCurrent()
+
+        try {
+            SepBus.state.value = SepState.Error(1L, "모델 다운로드 필요", missingModelTier = tier)
+            manager.download(tier)
+            assertEquals(SepState.Idle, SepBus.state.value)
+
+            // 이후 모델을 삭제해도 과거 미다운로드 오류가 되살아나지 않아야 한다.
+            manager.delete(tier)
+            assertEquals(SepState.Idle, SepBus.state.value)
+
+            // 다른 모델의 미다운로드 오류나 일반 실행 오류는 지우지 않는다.
+            val otherMissing = SepState.Error(1L, "다른 모델 필요", missingModelTier = other)
+            SepBus.state.value = otherMissing
+            manager.download(tier)
+            assertEquals(otherMissing, SepBus.state.value)
+
+            manager.delete(tier)
+            val runtimeErr = SepState.Error(1L, "GPU 실패")
+            SepBus.state.value = runtimeErr
+            manager.download(tier)
+            assertEquals(runtimeErr, SepBus.state.value)
+        } finally {
+            SepBus.state.value = SepState.Idle
+        }
+    }
 }

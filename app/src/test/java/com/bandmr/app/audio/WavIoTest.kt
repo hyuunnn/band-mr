@@ -143,14 +143,22 @@ class WavIoTest {
     }
 
     @Test
-    fun `비정상 채널 수나 너무 짧은 fmt 청크는 헤더 파싱 단계에서 거부한다`() {
-        for ((fmtSize, channels) in listOf(16 to 0, 16 to 65, 16 to 0xFFFF, 12 to 2)) {
-            val file = File.createTempFile("wav-bad-$fmtSize-$channels", ".wav")
+    fun `비정상 채널 수나 샘플레이트와 너무 짧은 fmt 청크는 헤더 파싱 단계에서 거부한다`() {
+        val invalidCases = listOf(
+            Triple(16, 0, 44100),
+            Triple(16, 65, 44100),
+            Triple(16, 0xFFFF, 44100),
+            Triple(16, 2, 0),
+            Triple(16, 2, -1),
+            Triple(12, 2, 44100),
+        )
+        for ((fmtSize, channels, sampleRate) in invalidCases) {
+            val file = File.createTempFile("wav-bad-$fmtSize-$channels-$sampleRate", ".wav")
             try {
-                writeCustomWav(file, fmtSize = fmtSize, channels = channels, samples = shortArrayOf(1, 2))
+                writeCustomWav(file, fmtSize = fmtSize, channels = channels, samples = shortArrayOf(1, 2), sampleRate = sampleRate)
                 try {
                     WavReader(file).close()
-                    fail("fmtSize=$fmtSize channels=$channels 는 거부되어야 한다")
+                    fail("fmtSize=$fmtSize channels=$channels sampleRate=$sampleRate 는 거부되어야 한다")
                 } catch (expected: IllegalArgumentException) {
                 }
             } finally {
@@ -159,7 +167,7 @@ class WavIoTest {
         }
     }
 
-    private fun writeCustomWav(file: File, fmtSize: Int, channels: Int, samples: ShortArray) {
+    private fun writeCustomWav(file: File, fmtSize: Int, channels: Int, samples: ShortArray, sampleRate: Int = 44100) {
         val fmtPad = fmtSize and 1
         val dataBytes = samples.size * 2
         val totalSize = 12 + 8 + fmtSize + fmtPad + 8 + dataBytes
@@ -172,8 +180,8 @@ class WavIoTest {
         if (fmtSize >= 16) {
             buf.putShort(1)
             buf.putShort(channels.toShort())
-            buf.putInt(44100)
-            buf.putInt(44100 * maxOf(channels, 1) * 2)
+            buf.putInt(sampleRate)
+            buf.putInt(maxOf(sampleRate, 1) * maxOf(channels, 1) * 2)
             buf.putShort((maxOf(channels, 1) * 2).toShort())
             buf.putShort(16)
             repeat(fmtSize - 16 + fmtPad) { buf.put(0) }

@@ -76,7 +76,7 @@ internal fun transferNotice(
         }
     }
     return when (items.size) {
-        0 -> TransferNotice("다운로드 준비 중", "", null)
+        0 -> TransferNotice("작업 준비 중", "", null)
         1 -> items.single()
         else -> {
             val prefix = if (exporting) "작업" else "다운로드"

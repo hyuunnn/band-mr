@@ -14,6 +14,7 @@ import com.bandmr.app.data.SettingsStore
 import com.bandmr.app.data.Song
 import com.bandmr.app.export.Exporter
 import com.bandmr.app.export.ExportTasks
+import com.bandmr.app.export.cleanUpStaleExports
 import com.bandmr.app.io.CacheStorage
 import com.bandmr.app.io.SourceFiles
 import com.bandmr.app.rhythm.BeatModelManager
@@ -71,7 +72,7 @@ class BandMrApp : Application() {
                 Locator.modelManager
                 Locator.beatModels
                 cleanUpInterruptedLocalImports(this@BandMrApp)
-                cleanUpStaleExports(processStartMs)
+                cleanUpStaleExports(cacheDir, processStartMs)
                 val songs = Locator.songDao.getAllOnce()
                 cleanUpOrphans(songs.mapTo(HashSet()) { it.id }, processStartMs)
                 cleanUpSourceFiles(songs)
@@ -83,15 +84,6 @@ class BandMrApp : Application() {
                 Locator.startupCleanup.complete(Unit)
             }
         }
-    }
-
-    private fun cleanUpStaleExports(processStartMs: Long) {
-        cacheDir.listFiles { f ->
-            f.isFile &&
-                f.name.startsWith("export_mix-") &&
-                f.name.endsWith(".wav") &&
-                CacheStorage.isStaleTempFile(f.lastModified(), processStartMs)
-        }?.forEach { it.delete() }
     }
 
     /**

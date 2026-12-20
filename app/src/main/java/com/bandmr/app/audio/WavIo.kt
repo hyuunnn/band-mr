@@ -63,8 +63,8 @@ class WavReader(private val file: File) : Closeable {
                     fb.int // byte rate
                     fb.short // block align
                     val bits = fb.short.toInt() and 0xFFFF
-                    require(audioFormat == 1 && bits == 16 && channels in 1..64) {
-                        "지원하지 않는 WAV 포맷 (fmt=$audioFormat bits=$bits ch=$channels)"
+                    require(audioFormat == 1 && bits == 16 && channels in 1..64 && sampleRate > 0) {
+                        "지원하지 않는 WAV 포맷 (fmt=$audioFormat bits=$bits ch=$channels sr=$sampleRate)"
                     }
                     frameBytes = channels * 2
                     val remaining = (chunkSize - 16L) + (chunkSize and 1L)

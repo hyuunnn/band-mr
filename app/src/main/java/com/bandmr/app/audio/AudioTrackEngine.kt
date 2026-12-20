@@ -378,7 +378,7 @@ abstract class AudioTrackEngine(
                     pos = framePos
                     limit = PlaybackLoop.limitFrames(totalFrames, loopStartFrame, loopEndFrame)
                     rhythm = metronome
-                    if (rhythm == null) countIn = null
+                    if (rhythm == null || rhythm.countInBeats <= 0) countIn = null
                     lead = countIn
                     leadFrame = countInFrame
                 }

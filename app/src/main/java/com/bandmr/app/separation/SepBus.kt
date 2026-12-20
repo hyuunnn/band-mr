@@ -1,6 +1,7 @@
 package com.bandmr.app.separation
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 enum class SepTask { SEPARATION, TEMPO }
 
@@ -35,4 +36,10 @@ sealed interface SepState {
  */
 object SepBus {
     val state = MutableStateFlow<SepState>(SepState.Idle)
+
+    fun clearMissingModelError(tier: Tier) {
+        state.update { current ->
+            if (current is SepState.Error && current.missingModelTier == tier) SepState.Idle else current
+        }
+    }
 }

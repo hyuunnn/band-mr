@@ -153,7 +153,7 @@ class TransferService : Service() {
             try {
                 context.startForegroundService(Intent(context, TransferService::class.java))
             } catch (e: RuntimeException) {
-                Log.w(TAG, "다운로드 FGS 시작 실패", e)
+                Log.w(TAG, "작업 FGS 시작 실패", e)
             }
         }
     }

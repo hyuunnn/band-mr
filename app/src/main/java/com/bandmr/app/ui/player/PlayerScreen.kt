@@ -549,7 +549,7 @@ internal fun observeSelectedModelState(
     states: StateFlow<Map<Tier, ModelState>>,
     tier: Tier,
 ): ModelState? = key(states, tier) {
-    val flow = remember(states, tier) { states.map { it[tier] }.distinctUntilChanged() }
+    val flow = remember { states.map { it[tier] }.distinctUntilChanged() }
     val state by flow.collectAsState(initial = states.value[tier])
     state
 }

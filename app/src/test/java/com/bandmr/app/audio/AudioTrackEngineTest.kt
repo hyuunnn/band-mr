@@ -631,6 +631,31 @@ class AudioTrackEngineTest {
         }
     }
 
+    @Test(timeout = 5000)
+    fun `카운트인 도중 카운트인을 끄면 남은 카운트인을 버리고 본곡으로 진행한다`() {
+        val period = PIPELINE_SAMPLE_RATE / 5
+        val leadFrames = 2 * period
+        val output = Output(capacityFrames = 500, chunkFrames = 500)
+        val engine = Engine(frames = 100_000, output = output)
+        try {
+            engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 0), true, 2, 100)
+            engine.seekToFrame(5_000)
+            engine.play()
+            await { output.frames().size == 500 }
+
+            engine.metronome = MetronomeSettings(BeatGrid.manual(300.0, 0), true, 0, 100)
+            output.capacityFrames = 2_500
+            await { output.frames().size == 2_500 }
+
+            val tail = output.frames().drop(500)
+            assertTrue("남은 ${leadFrames - 2048}프레임 카운트인을 기다리지 않고 바로 본곡(5000)부터 써야 한다", tail.contains(5_000))
+            output.head = 2_100u
+            assertNull(engine.countInBeat())
+        } finally {
+            engine.release()
+        }
+    }
+
     private fun await(condition: () -> Boolean) {
         val deadline = System.nanoTime() + 1_000_000_000L
         while (!condition() && System.nanoTime() < deadline) Thread.sleep(1)
