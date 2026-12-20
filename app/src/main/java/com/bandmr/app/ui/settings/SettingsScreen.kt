@@ -202,7 +202,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
 
     pendingDelete?.let { tier ->
         val activeNotice = if (tier == currentTier) {
-            "현재 사용 중인 모델입니다. 삭제하면 다음 분리부터 다른 모델을 선택해야 합니다.\n\n"
+            "현재 사용 중인 모델입니다. 삭제하면 다시 다운로드하거나 다른 모델을 선택해야 합니다.\n\n"
         } else ""
         ConfirmModelDeleteDialog(
             label = tier.label,
@@ -219,7 +219,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
 
     pendingDeleteBeat?.let { model ->
         val activeNotice = if (model == currentBeatModel) {
-            "현재 사용 중인 모델입니다. 삭제하면 다음 측정부터 다른 모델을 선택해야 합니다.\n\n"
+            "현재 사용 중인 모델입니다. 삭제하면 다시 다운로드하거나 다른 모델을 선택해야 합니다.\n\n"
         } else ""
         ConfirmModelDeleteDialog(
             label = model.label,

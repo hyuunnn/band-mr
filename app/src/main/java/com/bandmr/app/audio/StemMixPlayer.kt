@@ -68,8 +68,8 @@ class StemMixPlayer(onEndedCallback: () -> Unit = {}) :
             val gain = gainSnapshot[ordinal]
             if (gain <= 0f) continue
             val reader = set?.readerAt(ordinal) ?: continue
-            // 닫힌 리더를 읽으면 IOException이 나는데 loop()에는 catch가 없어 오디오 스레드가
-            // 그대로 죽는다(프로세스 사망). 이 스템만 건너뛴다 — 0을 돌려주면 위 주석대로
+            // 닫힌 리더를 읽으면 IOException이 나는데 예외가 loop()로 빠져나가면 재생 전체가
+            // 오류 정지된다. 이 스템만 건너뛴다 — 0을 돌려주면 위 주석대로
             // 곡 끝으로 오인된다. (SourceWavPlayer는 같은 예외를 -1로 바꿔 곡 끝으로 보내는데,
             // 그건 곡이 1개뿐이라 스템 단위로 건너뛸 수가 없어서다)
             val got = try {

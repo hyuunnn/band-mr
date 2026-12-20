@@ -159,7 +159,7 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
     // 측정 성공은 수동 BPM을 지운다. Room이 manualBpm=null을 반영한 시점에만 확정 전 값을 비워
     // 방출 전 1프레임 되돌림을 막고, 동일 바이트 재측정의 병합 방출에서도 고착되지 않게 한다.
     LaunchedEffect(songId, analysisKey, completedEpoch, saved?.manualBpm) {
-        if (saved?.manualBpm == null) pendingManualBpm = null
+        if (inFlightTempoSaves == 0 && saved?.manualBpm == null) pendingManualBpm = null
     }
     val manualBpm = pendingManualBpm ?: saved?.manualBpm
     val grid = remember(detected, manualBpm, saved?.anchorFrame) {

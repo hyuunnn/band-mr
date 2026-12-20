@@ -120,7 +120,7 @@ internal suspend fun downloadPinnedModel(
             tmp.delete()
             throw IOException("모델 파일 무결성 오류 (해시 불일치)")
         }
-    } catch (failure: IOException) {
+    } catch (failure: Exception) {
         context.ensureActive()
         throw failure
     } finally {
