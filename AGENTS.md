@@ -32,7 +32,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 | `rhythm/` | Beat This! 모델 관리(`BeatModelManager`), 박자 분석(`BeatAnalyzer`, `RhythmAnalysis`) |
 | `playback/` | PlaybackService, MediaSession·알림, SkipButton 공통 정의 |
 | `export/` | 믹스·스템 WAV 저장, writeMixWav |
-| `transfer/` | BackgroundTransfers(앱 밖 지속 작업 수), TransferService(다운로드 FGS·알림) |
+| `transfer/` | BackgroundTransfers(앱 밖 지속 작업 수), TransferService(작업 FGS·알림) |
 | `youtube/` | NewPipeExtractor → 원본 파일 → Song → MixCache |
 | `data/`, `ui/` | Room·DataStore, 라이브러리·플레이어·설정 |
 

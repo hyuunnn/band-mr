@@ -417,22 +417,34 @@ class ModelManagerTest {
     }
 
     @Test
-    fun `모델 다운로드 시작 시 해당 티어의 미다운로드 분리 오류를 SepBus에서 비운다`() = runTest {
+    fun `모델 다운로드 완료 시에만 해당 티어의 미다운로드 분리 오류를 SepBus에서 비운다`() = runTest {
         val files = tmp.newFolder()
         val cache = tmp.newFolder()
         val tier = Tier.DEMUCS_6
         val other = Tier.DEMUCS_4
+        var failNext = true
         val manager = ModelManager(
             files,
             cache,
             backgroundScope,
             StandardTestDispatcher(testScheduler),
-            downloader = { partial, _, _, _ -> partial.writeText("verified") },
+            downloader = { partial, _, _, _ ->
+                if (failNext) error("network error")
+                partial.writeText("verified")
+            },
         )
         runCurrent()
 
         try {
-            SepBus.state.value = SepState.Error(1L, "모델 다운로드 필요", missingModelTier = tier)
+            val missingErr = SepState.Error(1L, "모델 다운로드 필요", missingModelTier = tier)
+            SepBus.state.value = missingErr
+            try {
+                manager.download(tier)
+            } catch (_: IllegalStateException) {
+            }
+            assertEquals(missingErr, SepBus.state.value)
+
+            failNext = false
             manager.download(tier)
             assertEquals(SepState.Idle, SepBus.state.value)
 

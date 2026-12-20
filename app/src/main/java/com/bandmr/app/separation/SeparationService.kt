@@ -236,7 +236,10 @@ class SeparationService : Service() {
         } catch (t: Throwable) {
             Locator.rhythmAnalysis.reportFailure(songId, t.message ?: "BPM 측정 중 오류가 발생했습니다")
         } finally {
-            setState(separationError ?: SepState.Idle)
+            val restoredError = separationError?.takeUnless { err ->
+                err.missingModelTier?.let { Locator.modelManager.isDownloaded(it) } == true
+            }
+            setState(restoredError ?: SepState.Idle)
             releaseWakeLock()
         }
     }

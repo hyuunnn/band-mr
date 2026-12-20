@@ -201,7 +201,7 @@ class ModelManager internal constructor(
 
     private fun setState(tier: Tier, state: ModelState) {
         _states.update { it + (tier to state) }
-        if (state is ModelState.Downloading || state == ModelState.Ready) {
+        if (state == ModelState.Ready) {
             SepBus.clearMissingModelError(tier)
         }
     }
