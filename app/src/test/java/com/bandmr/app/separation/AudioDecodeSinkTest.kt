@@ -1,11 +1,15 @@
 package com.bandmr.app.separation
 
+import android.media.AudioFormat
 import com.bandmr.app.audio.DspChain
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * [AudioDecode]의 버퍼 재사용·청크 방출 경로 검증.
@@ -105,6 +109,62 @@ class AudioDecodeSinkTest {
         // 3ch는 좌 2항/우 1항이라 항 수가 어긋난다 — 정규화가 항 수 기준임을 고정한다
         // (균일 나눗셈이면 우측이 2배가 된다)
         assertDownmixBalance(channels = 3)
+    }
+
+    @Test
+    fun `PCM 16bit Float 24bit 32bit 8bit 출력 버퍼를 16bit short로 정확히 변환한다`() {
+        val dst = ShortArray(4)
+
+        val pcm16 = ByteBuffer.allocate(6).order(ByteOrder.LITTLE_ENDIAN)
+            .putShort(Short.MIN_VALUE).putShort(0).putShort(Short.MAX_VALUE)
+        pcm16.flip()
+        assertEquals(3, AudioDecode.decodePcmToShorts(pcm16, AudioFormat.ENCODING_PCM_16BIT, dst))
+        assertArrayEquals(shortArrayOf(Short.MIN_VALUE, 0, Short.MAX_VALUE), dst.copyOf(3))
+
+        val pcmFloat = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+            .putFloat(-1.5f).putFloat(0f).putFloat(0.5f).putFloat(1.5f)
+        pcmFloat.flip()
+        assertEquals(4, AudioDecode.decodePcmToShorts(pcmFloat, AudioFormat.ENCODING_PCM_FLOAT, dst))
+        assertArrayEquals(
+            shortArrayOf(
+                DspChain.clampShort(-1.5f),
+                DspChain.clampShort(0f),
+                DspChain.clampShort(0.5f),
+                DspChain.clampShort(1.5f),
+            ),
+            dst,
+        )
+
+        // 24-bit little-endian: -8388608(00 00 80), 0(00 00 00), +8388607(FF FF 7F), -1(FF FF FF)
+        val pcm24 = ByteBuffer.wrap(
+            byteArrayOf(
+                0x00, 0x00, 0x80.toByte(),
+                0x00, 0x00, 0x00,
+                0xFF.toByte(), 0xFF.toByte(), 0x7F,
+                0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
+            ),
+        )
+        assertEquals(4, AudioDecode.decodePcmToShorts(pcm24, AudioFormat.ENCODING_PCM_24BIT_PACKED, dst))
+        assertArrayEquals(shortArrayOf(Short.MIN_VALUE, 0, Short.MAX_VALUE, -1), dst)
+
+        val pcm32 = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(Int.MIN_VALUE).putInt(0).putInt(Int.MAX_VALUE)
+        pcm32.flip()
+        assertEquals(3, AudioDecode.decodePcmToShorts(pcm32, AudioFormat.ENCODING_PCM_32BIT, dst))
+        assertArrayEquals(shortArrayOf(Short.MIN_VALUE, 0, Short.MAX_VALUE), dst.copyOf(3))
+
+        val pcm8 = ByteBuffer.wrap(byteArrayOf(0, 128.toByte(), 255.toByte()))
+        assertEquals(3, AudioDecode.decodePcmToShorts(pcm8, AudioFormat.ENCODING_PCM_8BIT, dst))
+        assertArrayEquals(shortArrayOf(Short.MIN_VALUE, 0, 32512), dst.copyOf(3))
+    }
+
+    @Test
+    fun `지원하지 않는 PCM 인코딩은 조용히 잡음으로 읽지 않고 예외로 실패한다`() {
+        try {
+            AudioDecode.decodePcmToShorts(ByteBuffer.allocate(8), AudioFormat.ENCODING_INVALID, ShortArray(4))
+            fail("지원하지 않는 PCM 인코딩은 실패해야 한다")
+        } catch (expected: IllegalStateException) {
+        }
     }
 
     // ---------- 헬퍼 ----------

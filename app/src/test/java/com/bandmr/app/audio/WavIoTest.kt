@@ -8,6 +8,8 @@ import org.junit.Test
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 class WavIoTest {
 
@@ -118,5 +120,69 @@ class WavIoTest {
         } finally {
             f.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `40바이트를 넘는 확장 fmt 청크와 홀수 패딩을 건너뛰고 data를 읽는다`() {
+        for (fmtSize in listOf(44, 45)) {
+            val file = File.createTempFile("wav-ext-fmt-$fmtSize", ".wav")
+            try {
+                writeCustomWav(file, fmtSize = fmtSize, channels = 2, samples = shortArrayOf(123, -456, 789, -1011))
+                WavReader(file).use { reader ->
+                    assertEquals(44100, reader.sampleRate)
+                    assertEquals(2, reader.channels)
+                    assertEquals(2L, reader.totalFrames)
+                    val out = ShortArray(4)
+                    assertEquals(2, reader.read(0, out, 2))
+                    assertArrayEquals(shortArrayOf(123, -456, 789, -1011), out)
+                }
+            } finally {
+                file.delete()
+            }
+        }
+    }
+
+    @Test
+    fun `비정상 채널 수나 너무 짧은 fmt 청크는 헤더 파싱 단계에서 거부한다`() {
+        for ((fmtSize, channels) in listOf(16 to 0, 16 to 65, 16 to 0xFFFF, 12 to 2)) {
+            val file = File.createTempFile("wav-bad-$fmtSize-$channels", ".wav")
+            try {
+                writeCustomWav(file, fmtSize = fmtSize, channels = channels, samples = shortArrayOf(1, 2))
+                try {
+                    WavReader(file).close()
+                    fail("fmtSize=$fmtSize channels=$channels 는 거부되어야 한다")
+                } catch (expected: IllegalArgumentException) {
+                }
+            } finally {
+                file.delete()
+            }
+        }
+    }
+
+    private fun writeCustomWav(file: File, fmtSize: Int, channels: Int, samples: ShortArray) {
+        val fmtPad = fmtSize and 1
+        val dataBytes = samples.size * 2
+        val totalSize = 12 + 8 + fmtSize + fmtPad + 8 + dataBytes
+        val buf = ByteBuffer.allocate(totalSize).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putInt(WavReader.MAGIC_RIFF)
+        buf.putInt(totalSize - 8)
+        buf.putInt(WavReader.MAGIC_WAVE)
+        buf.putInt(WavReader.CHUNK_FMT)
+        buf.putInt(fmtSize)
+        if (fmtSize >= 16) {
+            buf.putShort(1)
+            buf.putShort(channels.toShort())
+            buf.putInt(44100)
+            buf.putInt(44100 * maxOf(channels, 1) * 2)
+            buf.putShort((maxOf(channels, 1) * 2).toShort())
+            buf.putShort(16)
+            repeat(fmtSize - 16 + fmtPad) { buf.put(0) }
+        } else {
+            repeat(fmtSize + fmtPad) { buf.put(0) }
+        }
+        buf.putInt(WavReader.CHUNK_DATA)
+        buf.putInt(dataBytes)
+        for (s in samples) buf.putShort(s)
+        file.writeBytes(buf.array())
     }
 }

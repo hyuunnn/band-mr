@@ -228,6 +228,7 @@ class SeparationService : Service() {
         try {
             acquireWakeLock()
             setState(SepState.Running(songId, "BPM 측정 중…", 0f, SepTask.TEMPO), TEMPO_TITLE, indeterminate = true)
+            Locator.startupCleanup.await()
             val song = Locator.songDao.get(songId) ?: error("곡을 찾을 수 없습니다")
             Locator.rhythmAnalysis.measure(song)
         } catch (e: CancellationException) {

@@ -15,10 +15,10 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SongDao {
-    @Query("SELECT * FROM songs ORDER BY addedAt DESC")
+    @Query("SELECT * FROM songs ORDER BY addedAt DESC, id DESC")
     fun observeAll(): Flow<List<Song>>
 
-    @Query("SELECT * FROM songs ORDER BY addedAt DESC")
+    @Query("SELECT * FROM songs ORDER BY addedAt DESC, id DESC")
     suspend fun getAllOnce(): List<Song>
 
     @Query("SELECT * FROM songs WHERE id = :id")

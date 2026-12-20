@@ -49,32 +49,35 @@ class WavReader(private val file: File) : Closeable {
             if (raf.read(head) < 8) break
             val hb = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN)
             val id = hb.int
-            val size = hb.int
+            val chunkSize = hb.int.toLong() and 0xFFFFFFFFL
             when (id) {
                 // FOURCC는 파일상 ASCII이므로 LE로 읽으면 아래 값과 일치한다
                 CHUNK_FMT -> {
-                    val body = ByteArray(minOf(size, 40))
+                    require(chunkSize >= 16L) { "WAV fmt 청크가 너무 짧습니다 ($chunkSize)" }
+                    val body = ByteArray(16)
                     raf.readFully(body)
                     val fb = ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN)
                     val audioFormat = fb.short.toInt() and 0xFFFF
-                    channels = fb.short.toInt()
+                    channels = fb.short.toInt() and 0xFFFF
                     sampleRate = fb.int
                     fb.int // byte rate
                     fb.short // block align
-                    val bits = fb.short.toInt()
-                    require(audioFormat == 1 && bits == 16) {
-                        "지원하지 않는 WAV 포맷 (fmt=$audioFormat bits=$bits)"
+                    val bits = fb.short.toInt() and 0xFFFF
+                    require(audioFormat == 1 && bits == 16 && channels in 1..64) {
+                        "지원하지 않는 WAV 포맷 (fmt=$audioFormat bits=$bits ch=$channels)"
                     }
                     frameBytes = channels * 2
+                    val remaining = (chunkSize - 16L) + (chunkSize and 1L)
+                    if (remaining > 0L) raf.seek(raf.filePointer + remaining)
                     fmtFound = true
                 }
                 CHUNK_DATA -> {
-                    dataOffset = raf.filePointer
-                    totalFrames = (size.toLong() and 0xFFFFFFFFL) / frameBytes.toLong()
                     if (!fmtFound) throw IOException("fmt 청크가 data보다 먼저 필요합니다: ${file.name}")
+                    dataOffset = raf.filePointer
+                    totalFrames = chunkSize / frameBytes.toLong()
                     return
                 }
-                else -> raf.seek(raf.filePointer + ((size.toLong() and 0xFFFFFFFFL) + (size and 1)))
+                else -> raf.seek(raf.filePointer + chunkSize + (chunkSize and 1L))
             }
         }
         throw IOException("WAV 파싱 실패: ${file.name}")

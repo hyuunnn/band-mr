@@ -57,6 +57,10 @@ object AudioDecode {
 
             var inSr = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var inCh = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var pcmEncoding = runCatching {
+                codec.outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+            }.getOrDefault(AudioFormat.ENCODING_PCM_16BIT)
+            pcmBytesPerSample(pcmEncoding)
             val resampler = LinearResampler(inSr, PIPELINE_SAMPLE_RATE)
 
             var sawInputEos = false
@@ -86,17 +90,18 @@ object AudioDecode {
                         val of = codec.outputFormat
                         inSr = of.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         inCh = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        pcmEncoding = of.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                        pcmBytesPerSample(pcmEncoding)
                         resampler.reset(inSr, PIPELINE_SAMPLE_RATE)
                     }
                     MediaCodec.INFO_TRY_AGAIN_LATER -> {}
                     // 그 밖의 음수(INFO_OUTPUT_BUFFERS_CHANGED 등)는 버퍼 인덱스가 아니다 — 무시하고 다시 받는다
                     else -> if (outIdx >= 0) {
                         val ob = codec.getOutputBuffer(outIdx)!!
-                        ob.order(ByteOrder.LITTLE_ENDIAN)
                         // 출력 버퍼마다 배열을 새로 만들지 않고 재사용한다(곡당 수천 회 호출)
-                        val count = ob.remaining() / 2
-                        if (decodeBuf.size < count) decodeBuf = ShortArray(count)
-                        for (i in 0 until count) decodeBuf[i] = ob.short
+                        val needed = ob.remaining() / pcmBytesPerSample(pcmEncoding)
+                        if (decodeBuf.size < needed) decodeBuf = ShortArray(needed)
+                        val count = decodePcmToShorts(ob, pcmEncoding, decodeBuf)
                         codec.releaseOutputBuffer(outIdx, false)
 
                         outFrames += emitStereo44k(decodeBuf, count, inCh, resampler, out, mix)
@@ -125,6 +130,45 @@ object AudioDecode {
             checkCancelled()
         } while (!decodeStep())
         checkCancelled()
+    }
+
+    internal fun pcmBytesPerSample(encoding: Int): Int = when (encoding) {
+        AudioFormat.ENCODING_PCM_8BIT -> 1
+        AudioFormat.ENCODING_PCM_16BIT -> 2
+        AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
+        AudioFormat.ENCODING_PCM_32BIT,
+        AudioFormat.ENCODING_PCM_FLOAT -> 4
+        else -> error("지원하지 않는 PCM 인코딩입니다 ($encoding)")
+    }
+
+    @VisibleForTesting
+    internal fun decodePcmToShorts(ob: ByteBuffer, encoding: Int, dst: ShortArray): Int {
+        ob.order(ByteOrder.LITTLE_ENDIAN)
+        val stride = pcmBytesPerSample(encoding)
+        val count = ob.remaining() / stride
+        when (encoding) {
+            AudioFormat.ENCODING_PCM_16BIT -> {
+                for (i in 0 until count) dst[i] = ob.short
+            }
+            AudioFormat.ENCODING_PCM_FLOAT -> {
+                for (i in 0 until count) dst[i] = DspChain.clampShort(ob.float)
+            }
+            AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
+                for (i in 0 until count) {
+                    ob.get()
+                    val mid = ob.get().toInt() and 0xFF
+                    val hi = ob.get().toInt()
+                    dst[i] = ((hi shl 8) or mid).toShort()
+                }
+            }
+            AudioFormat.ENCODING_PCM_32BIT -> {
+                for (i in 0 until count) dst[i] = (ob.int shr 16).toShort()
+            }
+            AudioFormat.ENCODING_PCM_8BIT -> {
+                for (i in 0 until count) dst[i] = (((ob.get().toInt() and 0xFF) - 128) shl 8).toShort()
+            }
+        }
+        return count
     }
 
     /**
