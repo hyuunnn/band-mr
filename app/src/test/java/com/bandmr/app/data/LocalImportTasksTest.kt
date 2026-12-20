@@ -1,6 +1,5 @@
 package com.bandmr.app.data
 
-import com.bandmr.app.transfer.BackgroundTransfers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,14 +33,12 @@ class LocalImportTasksTest {
         decoding.await()
         screen.cancel()
         assertEquals(LocalImportState.Running, tasks.state.value)
-        assertEquals(1, BackgroundTransfers.active.value)
         assertFalse(tasks.start { error("진행 중 중복 추가 금지") })
 
         finish.complete(Unit)
         runCurrent()
         assertTrue(added)
         assertEquals(LocalImportState.Done, tasks.state.value)
-        assertEquals(0, BackgroundTransfers.active.value)
 
         tasks.consume(LocalImportState.Done)
         assertEquals(LocalImportState.Idle, tasks.state.value)

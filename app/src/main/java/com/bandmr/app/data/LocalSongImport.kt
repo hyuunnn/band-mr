@@ -7,7 +7,6 @@ import androidx.room.withTransaction
 import com.bandmr.app.audio.MixCache
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import com.bandmr.app.io.FilePromote
-import com.bandmr.app.transfer.BackgroundTransfers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +45,7 @@ class LocalImportTasks(
         mutableState.value = LocalImportState.Running
         scope.launch {
             try {
-                BackgroundTransfers.keepAlive { import() }
+                import()
                 mutableState.value = LocalImportState.Done
             } catch (cancelled: CancellationException) {
                 mutableState.value = LocalImportState.Idle

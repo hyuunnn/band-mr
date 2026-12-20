@@ -9,9 +9,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * 앱 밖으로 나가도 끝까지 받아야 하는 작업(유튜브 임포트·모델 다운로드)의 실행 수.
+ * 앱 밖으로 나가도 끝까지 마쳐야 하는 작업(유튜브 임포트·모델 다운로드·내보내기)의 실행 수.
  * 작업 자체는 appScope에서 돌고, 실행 중에는 [TransferService]가 dataSync FGS로 프로세스를
- * 살려 둔다. 백그라운드 캐시 프로세스는 동결되어 네트워크 읽기가 멈추기 때문이다.
+ * 살려 둔다. 백그라운드 캐시 프로세스는 동결되어 네트워크 읽기나 긴 파일 처리가 멈추기 때문이다.
  */
 object BackgroundTransfers {
     private val count = MutableStateFlow(0)
@@ -43,7 +43,6 @@ internal fun transferNotice(
     models: Map<Tier, ModelState>,
     beatModels: Map<BeatModel, ModelState> = emptyMap(),
     exporting: Boolean = false,
-    localImporting: Boolean = false,
 ): TransferNotice {
     val items = buildList {
         when (importState) {
@@ -61,9 +60,6 @@ internal fun transferNotice(
             is ImportState.PreparingCache ->
                 add(TransferNotice(YOUTUBE_TITLE, "'${importState.title}' 재생 캐시 준비 중…", null))
             else -> Unit
-        }
-        if (localImporting) {
-            add(TransferNotice("곡 추가", "오디오 파일을 준비하는 중…", null))
         }
         if (exporting) {
             add(TransferNotice("WAV 내보내기", "파일을 저장하는 중…", null))
@@ -83,7 +79,7 @@ internal fun transferNotice(
         0 -> TransferNotice("다운로드 준비 중", "", null)
         1 -> items.single()
         else -> {
-            val prefix = if (exporting || localImporting) "작업" else "다운로드"
+            val prefix = if (exporting) "작업" else "다운로드"
             TransferNotice("$prefix ${items.size}건 진행 중", items.joinToString(" · ") { it.title }, null)
         }
     }

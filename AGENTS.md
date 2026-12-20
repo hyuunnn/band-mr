@@ -157,7 +157,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 유튜브 추가 실패·취소 시 이번 신규 행과 캐시만 롤백한다. 기존 곡·설정·캐시는 보존하고, 완성된 다운로드 원본은 재시도용으로 남긴다.
 - 유튜브 작업은 `importMutex`로 정리까지 직렬화하고 작업별 임시 파일을 사용한다. 늦은 상태 콜백은 현재 활성 Job만 허용한다.
 - 시작 상태 `Resolving`은 Job 등록 후 `next.start()` 전에 발행한다. 대기 UI 누락과 즉시 실패 상태 덮어쓰기를 막는다.
-- 유튜브 임포트·모델 다운로드는 `appScope`에서 실행하고 `BackgroundTransfers.keepAlive`로 감싼다. 실행 중에는 `TransferService`(dataSync FGS)가 프로세스 동결을 막고, 작업 수가 0이 되면 스스로 멈춘다. FGS 시작은 화면 조작 시점(포그라운드)에 해야 하므로 백그라운드에서 새로 시작하는 작업에 의존하지 않는다.
+- 유튜브 임포트·모델 다운로드·내보내기는 `appScope`에서 실행하고 `BackgroundTransfers.keepAlive`로 감싼다. 실행 중에는 `TransferService`(dataSync FGS)가 프로세스 동결을 막고, 작업 수가 0이 되면 스스로 멈춘다. FGS 시작은 화면 조작 시점(포그라운드)에 해야 하므로 백그라운드에서 새로 시작하는 작업에 의존하지 않는다.
 
 ## 데이터·내보내기·모델
 

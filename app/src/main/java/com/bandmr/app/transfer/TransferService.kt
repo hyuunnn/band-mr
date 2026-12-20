@@ -16,7 +16,6 @@ import androidx.core.app.ServiceCompat
 import com.bandmr.app.Locator
 import com.bandmr.app.MainActivity
 import com.bandmr.app.R
-import com.bandmr.app.data.LocalImportState
 import com.bandmr.app.youtube.YouTubeImport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +44,7 @@ class TransferService : Service() {
     override fun onCreate() {
         super.onCreate()
         notificationManager().createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "다운로드", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL_ID, "다운로드·내보내기", NotificationManager.IMPORTANCE_LOW)
         )
         scope.launch {
             combine(
@@ -53,7 +52,6 @@ class TransferService : Service() {
                 Locator.modelManager.states,
                 Locator.beatModels.states,
                 Locator.exportTasks.states.map { states -> states.values.any { it.running } }.distinctUntilChanged(),
-                Locator.localImports.state.map { it == LocalImportState.Running }.distinctUntilChanged(),
                 ::transferNotice,
             )
                 .distinctUntilChanged()
@@ -73,7 +71,6 @@ class TransferService : Service() {
             Locator.modelManager.states.value,
             Locator.beatModels.states.value,
             exporting = Locator.exportTasks.states.value.values.any { it.running },
-            localImporting = Locator.localImports.state.value == LocalImportState.Running,
         )
         try {
             ServiceCompat.startForeground(

@@ -89,10 +89,6 @@ class BackgroundTransfersTest {
             TransferNotice("WAV 내보내기", "파일을 저장하는 중…", null),
             transferNotice(ImportState.Idle, idle, exporting = true),
         )
-        assertEquals(
-            TransferNotice("곡 추가", "오디오 파일을 준비하는 중…", null),
-            transferNotice(ImportState.Idle, idle, localImporting = true),
-        )
         val mixed = transferNotice(ImportState.Idle, downloading, exporting = true)
         assertEquals("작업 2건 진행 중", mixed.title)
         assertNull(mixed.percent)

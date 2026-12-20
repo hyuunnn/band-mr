@@ -48,18 +48,26 @@ object AudioDecode {
             if (trackIndex < 0 || format == null) error("오디오 트랙을 찾을 수 없습니다")
             extractor.selectTrack(trackIndex)
             val mime = format.getString(MediaFormat.KEY_MIME)!!
+            val isRawPcm = mime.equals(MediaFormat.MIMETYPE_AUDIO_RAW, ignoreCase = true)
 
-            // PCM16 출력 요청
-            format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+            // audio/raw(WAV)에서는 KEY_PCM_ENCODING이 입력 인코딩 지정 키이므로 덮어쓰지 않는다.
+            if (!isRawPcm) {
+                format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+            }
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(format, null, null, 0)
             codec.start()
 
             var inSr = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var inCh = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val fallbackEncoding = if (isRawPcm) {
+                format.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+            } else {
+                AudioFormat.ENCODING_PCM_16BIT
+            }
             var pcmEncoding = runCatching {
-                codec.outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-            }.getOrDefault(AudioFormat.ENCODING_PCM_16BIT)
+                codec.outputFormat.getInteger(MediaFormat.KEY_PCM_ENCODING, fallbackEncoding)
+            }.getOrDefault(fallbackEncoding)
             pcmBytesPerSample(pcmEncoding)
             val resampler = LinearResampler(inSr, PIPELINE_SAMPLE_RATE)
 
@@ -90,7 +98,7 @@ object AudioDecode {
                         val of = codec.outputFormat
                         inSr = of.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         inCh = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                        pcmEncoding = of.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                        pcmEncoding = of.getInteger(MediaFormat.KEY_PCM_ENCODING, fallbackEncoding)
                         pcmBytesPerSample(pcmEncoding)
                         resampler.reset(inSr, PIPELINE_SAMPLE_RATE)
                     }
