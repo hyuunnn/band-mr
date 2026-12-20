@@ -77,10 +77,15 @@ internal fun gpuMethodBlocker(tier: Tier, method: GpuMethod): String? =
 internal fun isAdrenoSoc(socManufacturer: String): Boolean =
     socManufacturer.equals("QTI", ignoreCase = true) || socManufacturer.contains("Qualcomm", ignoreCase = true)
 
+internal const val GPU_ATTEMPT_MARKER_NAME = "gpu_separation_in_progress"
+
+internal fun gpuAttemptMarkerFile(filesDir: File): File = File(filesDir, GPU_ATTEMPT_MARKER_NAME)
+
 /**
  * 지난 GPU 분리가 [marker]를 지우지 못하고 끝났으면(프로세스가 죽었으면) GPU 설정을 끄고
- * true를 반환한다. 사용자가 설정에서 다시 켜면 다음 분리에서 GPU를 한 번 더 시도한다.
- * 설정 저장이 실패해도 이번 분리는 CPU로 진행하고, 표시를 남겨 다음 분리에서 다시 끈다.
+ * true를 반환한다. 앱 시작 정리에서 먼저 소비해 재시작 직후 설정 화면에 OFF를 반영하고,
+ * 사용자가 설정에서 다시 켜거나 방식을 바꾼 뒤 분리할 때 낡은 표시가 새 설정을 덮지 않게 한다.
+ * 설정 저장이 실패하면 표시를 남겨 다음 분리 시작 시 한 번 더 끄고 그 분리는 CPU로 진행한다.
  */
 internal suspend fun gpuCrashedLastTime(marker: File, disableGpu: suspend () -> Unit): Boolean {
     if (!marker.exists()) return false

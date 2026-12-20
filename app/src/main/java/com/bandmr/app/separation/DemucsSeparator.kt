@@ -26,8 +26,8 @@ import java.nio.FloatBuffer
  * CPU로 넘기지 않으며, CPU 실행은 [separate]의 `preferGpu`가 거짓일 때만 한다.
  *
  * GPU 드라이버가 네이티브에서 죽거나 멈추면 예외가 오지 않고 프로세스가 끝난다.
- * 그래서 GPU를 시도하는 동안 [separate]의 `gpuAttemptMarker` 파일을 두고, 다음 분리가
- * [gpuCrashedLastTime]으로 남은 표시를 보고 GPU를 끈다.
+ * 그래서 GPU를 시도하는 동안 [separate]의 `gpuAttemptMarker` 파일을 두고, 앱을 다시 열 때(또는
+ * 시작 저장이 실패했으면 다음 분리에서) [gpuCrashedLastTime]으로 남은 표시를 보고 GPU를 끈다.
  */
 class DemucsSeparator {
 

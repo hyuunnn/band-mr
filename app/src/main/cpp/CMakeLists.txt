@@ -51,8 +51,9 @@ if(NOT Vulkan_INCLUDE_DIR)
             GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
             GIT_TAG v1.4.304
             GIT_SHALLOW TRUE
+            SOURCE_SUBDIR headers-only
         )
-        FetchContent_Populate(vulkan_headers)
+        FetchContent_MakeAvailable(vulkan_headers)
         set(Vulkan_INCLUDE_DIR "${vulkan_headers_SOURCE_DIR}/include" CACHE PATH "" FORCE)
     endif()
 endif()
@@ -137,7 +138,10 @@ endif()
 
 # Backend selection shared by both GGUF engines
 add_library(gguf_backend STATIC gguf_backend.cpp)
-target_include_directories(gguf_backend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gguf_backend
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+    PRIVATE ${Vulkan_INCLUDE_DIR}
+)
 target_link_libraries(gguf_backend PUBLIC ggml)
 
 # Vendored BSRoformer.cpp core library

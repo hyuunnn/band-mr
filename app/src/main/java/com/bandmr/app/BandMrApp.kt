@@ -19,6 +19,8 @@ import com.bandmr.app.rhythm.BeatModelManager
 import com.bandmr.app.rhythm.RhythmAnalysis
 import com.bandmr.app.separation.ModelManager
 import com.bandmr.app.separation.StemFiles
+import com.bandmr.app.separation.gpuAttemptMarkerFile
+import com.bandmr.app.separation.gpuCrashedLastTime
 import com.bandmr.app.transfer.BackgroundTransfers
 import com.bandmr.app.transfer.TransferService
 import kotlinx.coroutines.CancellationException
@@ -59,6 +61,11 @@ class BandMrApp : Application() {
     private fun cleanUpStaleFiles() {
         Locator.appScope.launch(Dispatchers.IO) {
             try {
+                // 이전 프로세스가 GPU 분리 중 죽었으면 시작 즉시 GPU 설정을 꺼 화면과 일치시키고,
+                // 이후 사용자가 설정에서 다시 켜거나 GPU 방식을 바꾼 선택을 낡은 마커가 덮지 않게 한다.
+                gpuCrashedLastTime(gpuAttemptMarkerFile(this@BandMrApp.filesDir)) {
+                    Locator.settings.setGpuAcceleration(false)
+                }
                 // 구 모델 정리·이전과 BPM 모델 핀 검증을 화면 진입 여부와 무관하게 시작 IO에서 기동한다.
                 Locator.modelManager
                 Locator.beatModels

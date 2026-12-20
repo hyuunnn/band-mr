@@ -55,7 +55,7 @@ internal fun separateStemChunks(
         val shortBuf = ShortArray(seg * 2)
         var chunkIdx = 0
 
-        // 입력을 열고 읽는 부분만 감싸서 추론 오류는 기존 CPU 재시도 경로로 보낸다.
+        // 입력을 열고 읽는 부분만 감싸서 추론 오류가 입력 WAV 손상으로 오인되지 않게 한다.
         readInputWav { WavReader(inputWav) }.use { reader ->
             if (reader.sampleRate != sr || reader.channels != 2) {
                 throw InvalidInputWavException(

@@ -3,12 +3,87 @@
 #include <ggml-cpu.h>
 #include <ggml-opencl.h>
 #include <ggml-vulkan.h>
+#include <vulkan/vulkan.h>
 
+#include <cstdint>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
+
+// ggml-vulkan(4b326040)은 로더 버전만 보고 물리 디바이스의 apiVersion을 보지 않아,
+// 로더는 1.3이지만 디바이스 드라이버가 1.1인 기기(예: Adreno 650)에서
+// ggml_backend_vk_init(0)가 null vkGetBufferDeviceAddress 호출로 즉사한다.
+// ggml을 열기 전에 0번 대상 GPU의 Vulkan 1.2와 timeline semaphore 지원을 먼저 확인한다.
+bool ProbeVulkan12Device() {
+    auto enumerateVersion = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+        vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"));
+    if (!enumerateVersion) return false;
+
+    uint32_t loaderVersion = 0;
+    if (enumerateVersion(&loaderVersion) != VK_SUCCESS || loaderVersion < VK_API_VERSION_1_2) {
+        return false;
+    }
+
+    VkApplicationInfo appInfo{};
+    appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    appInfo.pApplicationName = "bandmr-vk-probe";
+    appInfo.applicationVersion = 1;
+    appInfo.apiVersion = VK_API_VERSION_1_2;
+
+    VkInstanceCreateInfo createInfo{};
+    createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    createInfo.pApplicationInfo = &appInfo;
+
+    VkInstance instance = VK_NULL_HANDLE;
+    if (vkCreateInstance(&createInfo, nullptr, &instance) != VK_SUCCESS || instance == VK_NULL_HANDLE) {
+        return false;
+    }
+    struct InstanceGuard {
+        VkInstance instance;
+        ~InstanceGuard() { vkDestroyInstance(instance, nullptr); }
+    } guard{instance};
+
+    uint32_t deviceCount = 0;
+    if (vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr) != VK_SUCCESS || deviceCount == 0) {
+        return false;
+    }
+    std::vector<VkPhysicalDevice> devices(deviceCount);
+    if (vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data()) != VK_SUCCESS || deviceCount == 0) {
+        return false;
+    }
+    devices.resize(deviceCount);
+
+    VkPhysicalDevice selected = VK_NULL_HANDLE;
+    VkPhysicalDeviceProperties selectedProps{};
+    for (VkPhysicalDevice dev : devices) {
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(dev, &props);
+        if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
+            props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+            selected = dev;
+            selectedProps = props;
+            break;
+        }
+        if (selected == VK_NULL_HANDLE && props.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
+            selected = dev;
+            selectedProps = props;
+        }
+    }
+    if (selected == VK_NULL_HANDLE || selectedProps.apiVersion < VK_API_VERSION_1_2) {
+        return false;
+    }
+
+    VkPhysicalDeviceVulkan12Features vk12Features{};
+    vk12Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceFeatures2 features2{};
+    features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    features2.pNext = &vk12Features;
+    vkGetPhysicalDeviceFeatures2(selected, &features2);
+    return vk12Features.timelineSemaphore == VK_TRUE;
+}
 
 // ggml_backend_opencl_reg()는 장치 프로브 전에 내부 initialized 플래그를 먼저 세운다.
 // 프로브 중 __wrap_exit가 예외를 던지면 내부 reg.iface가 null로 남아 재호출 시 SIGSEGV가 나므로,
@@ -36,6 +111,10 @@ ggml_backend_t OpenGgufBackend(int kind, int threads) {
             return backend;
         }
         case kGgufBackendVulkan: {
+            static const bool supported = ProbeVulkan12Device();
+            if (!supported) {
+                throw std::runtime_error("ggml Vulkan backend requires a Vulkan 1.2+ device");
+            }
             ggml_backend_t backend = ggml_backend_vk_get_device_count() > 0 ? ggml_backend_vk_init(0) : nullptr;
             if (!backend) throw std::runtime_error("ggml Vulkan backend is unavailable");
             return backend;

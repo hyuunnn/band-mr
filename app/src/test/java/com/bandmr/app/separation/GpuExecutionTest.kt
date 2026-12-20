@@ -21,7 +21,7 @@ import java.util.concurrent.CancellationException
  * - 켜져 있으면 GPU로만 실행하고, 실패해도 CPU로 넘기지 않고 [GpuSeparationException]으로 끝낸다.
  * - 꺼져 있으면 CPU로만 실행한다.
  * - 사용자 취소([CancellationException])와 WAV 입출력 오류는 GPU 실패로 바꾸지 않고 그대로 전파한다.
- * - GPU 시도 표시는 GPU 실행 동안만 남기고, 남은 표시를 본 다음 분리는 GPU 설정을 끈다.
+ * - GPU 시도 표시는 GPU 실행 동안만 남기고, 남은 표시를 본 앱 시작 정리(또는 다음 분리)는 GPU 설정을 끈다.
  * - 고른 GPU 방식으로 분리할 수 없는 모델은 다른 방식으로 돌리지 않고 이유를 알린다.
  */
 class GpuExecutionTest {
@@ -192,6 +192,22 @@ class GpuExecutionTest {
 
         assertTrue(gpuCrashedLastTime(marker) {})
         assertFalse(marker.exists())
+    }
+
+    @Test
+    fun `앱 시작 때 크래시 표시를 소비하면 사용자가 다시 켠 GPU 설정이 다음 분리에서 유지된다`() = runTest {
+        val marker = gpuAttemptMarkerFile(tmp.root)
+        marker.createNewFile()
+        var gpuEnabled = true
+
+        assertTrue(gpuCrashedLastTime(marker) { gpuEnabled = false })
+        assertFalse(gpuEnabled)
+        assertFalse(marker.exists())
+
+        // 사용자가 설정에서 GPU 가속을 다시 켜거나 방식을 바꾼 뒤 분리한다.
+        gpuEnabled = true
+        assertFalse(gpuCrashedLastTime(marker) { gpuEnabled = false })
+        assertTrue(gpuEnabled)
     }
 
     @Test

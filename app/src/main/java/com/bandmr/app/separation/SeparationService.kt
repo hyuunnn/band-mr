@@ -32,7 +32,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 class SeparationService : Service() {
 
@@ -127,9 +126,11 @@ class SeparationService : Service() {
         try {
             acquireWakeLock()
             setState(SepState.Running(songId, "준비 중…", 0f))
+            // 시작 정리의 GPU 크래시 마커 소비와 고아 정리가 끝난 뒤에 설정을 읽고 새 마커를 만든다.
+            Locator.startupCleanup.await()
             val song = dao.get(songId) ?: error("곡을 찾을 수 없습니다")
             val tier = Tier.fromId(Locator.settings.modelTier.first())
-            val gpuMarker = File(filesDir, GPU_ATTEMPT_MARKER)
+            val gpuMarker = gpuAttemptMarkerFile(filesDir)
             val gpuCrashed = gpuCrashedLastTime(gpuMarker) {
                 Locator.settings.setGpuAcceleration(false)
             }
@@ -309,7 +310,6 @@ class SeparationService : Service() {
         private const val SEPARATION_TITLE = "스템 분리 중"
         private const val TEMPO_TITLE = "BPM 측정 중"
         private const val WAKELOCK_MS = 60 * 60 * 1000L
-        private const val GPU_ATTEMPT_MARKER = "gpu_separation_in_progress"
 
         fun start(context: Context, songId: Long) {
             val intent = Intent(context, SeparationService::class.java)

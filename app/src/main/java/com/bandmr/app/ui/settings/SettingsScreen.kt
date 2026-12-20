@@ -143,7 +143,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("GPU 가속", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "지원 기기에서 GPU로 스템을 더 빠르게 분리해요. 분리 중에는 화면 반응이 다소 느려질 수 있어요. GPU로 분리하지 못하면 분리를 멈추고 알려 드리고, 이 설정을 끄면 CPU로 분리해요. GPU로 분리하던 중 앱이 꺼지면 다음 분리부터 이 설정이 꺼져요.",
+                        "지원 기기에서 GPU로 스템을 더 빠르게 분리해요. 분리 중에는 화면 반응이 다소 느려질 수 있어요. GPU로 분리하지 못하면 분리를 멈추고 알려 드리고, 이 설정을 끄면 CPU로 분리해요. GPU로 분리하던 중 앱이 꺼지면 다시 열 때 이 설정이 자동으로 꺼져요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
