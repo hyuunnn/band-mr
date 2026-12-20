@@ -34,7 +34,6 @@ abstract class AudioTrackEngine(
     private var countIn: CountIn? = null
     private var countInFrame = 0L
 
-    @Volatile
     internal var metronome: MetronomeSettings? = null
         set(value) {
             synchronized(stateLock) {

@@ -18,10 +18,15 @@ namespace {
 constexpr const char* kTag = "BandMrGgml";
 
 void LogGgml(ggml_log_level level, const char* text, void*) {
+    thread_local ggml_log_level lastLevel = GGML_LOG_LEVEL_NONE;
+    if (level != GGML_LOG_LEVEL_CONT) {
+        lastLevel = level;
+    }
     if (!text || !*text) return;
-    if (level == GGML_LOG_LEVEL_ERROR) {
+    const ggml_log_level effective = level == GGML_LOG_LEVEL_CONT ? lastLevel : level;
+    if (effective == GGML_LOG_LEVEL_ERROR) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "%s", text);
-    } else if (level == GGML_LOG_LEVEL_WARN) {
+    } else if (effective == GGML_LOG_LEVEL_WARN) {
         __android_log_print(ANDROID_LOG_WARN, kTag, "%s", text);
     }
 }

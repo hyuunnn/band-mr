@@ -192,9 +192,11 @@ internal class BeatModelManager internal constructor(
         withContext(ioDispatcher) {
             shaMarker(model).delete()
             modelFile(model).delete()
+            partialFile(model).delete()
             if (BeatModel.entries.none { modelFile(it).isFile }) {
                 logmelMarker.delete()
                 logmelFile.delete()
+                logmelPartial.delete()
             }
         }
         setState(model, ModelState.NotDownloaded)

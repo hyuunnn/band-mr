@@ -86,7 +86,7 @@ internal suspend fun downloadPinnedModel(
         var done = offset
         var lastPct = if (totalBytes > 0) ((done * 100) / totalBytes).toInt() else -1
         if (resuming && totalBytes > 0) {
-            onProgress(done.toFloat() / totalBytes)
+            onProgress((done.toFloat() / totalBytes).coerceIn(0f, 1f))
         }
         conn.inputStream.use { input ->
             val output = if (resuming) {
@@ -108,7 +108,7 @@ internal suspend fun downloadPinnedModel(
                             val pct = ((done * 100) / totalBytes).toInt()
                             if (pct != lastPct) {
                                 lastPct = pct
-                                onProgress(done.toFloat() / totalBytes)
+                                onProgress((done.toFloat() / totalBytes).coerceIn(0f, 1f))
                             }
                         }
                     }

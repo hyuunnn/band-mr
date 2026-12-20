@@ -86,6 +86,7 @@ import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.StemLayout
 import com.bandmr.app.separation.Tier
+import com.bandmr.app.separation.missingSeparationModelMessage
 import com.bandmr.app.ui.components.DesignBackdrop
 import com.bandmr.app.ui.components.PlayerHeading
 import com.bandmr.app.ui.components.SectionHeading
@@ -284,7 +285,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
         if (!Locator.modelManager.isDownloaded(selectedTier)) {
             SepBus.state.value = SepState.Error(
                 songId,
-                "먼저 설정에서 '${selectedTier.label}' 모델을 다운로드하세요",
+                missingSeparationModelMessage(selectedTier),
                 missingModelTier = selectedTier,
             )
             return

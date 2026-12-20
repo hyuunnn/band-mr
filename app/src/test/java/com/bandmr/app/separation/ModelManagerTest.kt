@@ -3,6 +3,7 @@ package com.bandmr.app.separation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -466,5 +467,51 @@ class ModelManagerTest {
         } finally {
             SepBus.state.value = SepState.Idle
         }
+    }
+
+    @Test
+    fun `requireModel은 미다운로드 시 티어를 담은 전용 예외를 던지고 delete는 잔여 tmp도 지운다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+        val tier = Tier.DEMUCS_6
+        val partial = File(cache, "model_${tier.id}.tmp").apply { writeText("leftover") }
+        val manager = ModelManager(files, cache, backgroundScope, StandardTestDispatcher(testScheduler))
+        runCurrent()
+
+        try {
+            manager.requireModel(tier)
+            fail("미다운로드 모델은 SeparationModelUnavailable을 던져야 한다")
+        } catch (expected: SeparationModelUnavailable) {
+            assertEquals(tier, expected.tier)
+        }
+
+        manager.delete(tier)
+        assertFalse(partial.exists())
+    }
+
+    @Test
+    fun `다운로드 진행률은 0에서 1 범위로 고정한다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+        val tier = Tier.DEMUCS_6
+        val seen = mutableListOf<Float>()
+        lateinit var manager: ModelManager
+        manager = ModelManager(
+            files,
+            cache,
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, onProgress ->
+                onProgress(-0.25f)
+                seen += (manager.states.value[tier] as ModelState.Downloading).progress
+                onProgress(1.5f)
+                seen += (manager.states.value[tier] as ModelState.Downloading).progress
+                partial.writeText("clamped")
+            },
+        )
+        runCurrent()
+
+        manager.download(tier)
+        assertEquals(listOf(0f, 1f), seen)
     }
 }

@@ -265,4 +265,33 @@ class BeatModelManagerTest {
         assertEquals(ModelState.Ready, manager.states.value[BeatModel.SMALL])
         assertTrue(manager.isDownloaded(BeatModel.SMALL))
     }
+
+    @Test
+    fun `delete는 해당 모델의 잔여 tmp를 지우고 마지막 모델이면 공용 logmel tmp도 정리한다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+        val manager = BeatModelManager(
+            files,
+            cache,
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ -> partial.writeText("verified") },
+        )
+        runCurrent()
+
+        manager.download(BeatModel.SMALL)
+        manager.download(BeatModel.FINAL)
+        val smallTmp = File(cache, "rhythm_${BeatModel.SMALL.id}.tmp").apply { writeText("part") }
+        val finalTmp = File(cache, "rhythm_${BeatModel.FINAL.id}.tmp").apply { writeText("part") }
+        val logmelTmp = File(cache, "rhythm_logmel.tmp").apply { writeText("part") }
+
+        manager.delete(BeatModel.SMALL)
+        assertFalse(smallTmp.exists())
+        assertTrue(finalTmp.exists())
+        assertTrue(logmelTmp.exists())
+
+        manager.delete(BeatModel.FINAL)
+        assertFalse(finalTmp.exists())
+        assertFalse(logmelTmp.exists())
+    }
 }

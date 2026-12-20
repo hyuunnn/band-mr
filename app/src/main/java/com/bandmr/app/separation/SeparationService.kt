@@ -152,13 +152,13 @@ class SeparationService : Service() {
             val gpuMethod = Locator.settings.gpuMethod.first()
             val modelFile = try {
                 Locator.modelManager.requireModel(tier)
-            } catch (e: IllegalStateException) {
+            } catch (e: SeparationModelUnavailable) {
                 self?.ensureActive()
                 setState(
                     SepState.Error(
                         songId,
-                        e.message ?: "먼저 설정에서 '${tier.label}' 모델을 다운로드하세요",
-                        missingModelTier = tier,
+                        missingSeparationModelMessage(e.tier),
+                        missingModelTier = e.tier,
                     ),
                 )
                 return

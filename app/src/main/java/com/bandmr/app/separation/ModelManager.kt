@@ -29,6 +29,12 @@ sealed interface ModelState {
     data class Failed(val message: String) : ModelState
 }
 
+internal fun missingSeparationModelMessage(tier: Tier): String =
+    "먼저 설정에서 '${tier.label}' 모델을 다운로드하세요"
+
+internal class SeparationModelUnavailable(val tier: Tier) :
+    IllegalStateException(missingSeparationModelMessage(tier))
+
 /** 카탈로그 [Tier] 모델의 다운로드·삭제·상태 관리 */
 class ModelManager internal constructor(
     private val filesDir: File,
@@ -74,12 +80,14 @@ class ModelManager internal constructor(
 
     private fun shaMarker(tier: Tier): File = File(File(filesDir, "models/${tier.id}"), SHA_MARKER)
 
+    private fun partialFile(tier: Tier): File = File(cacheDir, "$TMP_PREFIX${tier.id}$TMP_SUFFIX")
+
     fun isDownloaded(tier: Tier): Boolean = _states.value[tier] == ModelState.Ready && modelFile(tier).exists()
 
     /** 시작 검증을 기다린 뒤에만 분리 입력으로 모델을 공개한다. */
     suspend fun requireModel(tier: Tier): File {
         initialization.await()
-        check(isDownloaded(tier)) { "먼저 설정에서 '${tier.label}' 모델을 다운로드하세요" }
+        if (!isDownloaded(tier)) throw SeparationModelUnavailable(tier)
         return modelFile(tier)
     }
 
@@ -98,9 +106,9 @@ class ModelManager internal constructor(
         try {
             BackgroundTransfers.keepAlive {
                 withContext(ioDispatcher) {
-                    val tmp = File(cacheDir, "$TMP_PREFIX${tier.id}$TMP_SUFFIX")
+                    val tmp = partialFile(tier)
                     downloader(tmp, tier.url, tier.sha256) { progress ->
-                        setState(tier, ModelState.Downloading(progress))
+                        setState(tier, ModelState.Downloading(progress.coerceIn(0f, 1f)))
                     }
                     currentCoroutineContext().ensureActive()
                     promoteTmp(tmp, tier)
@@ -134,6 +142,7 @@ class ModelManager internal constructor(
             setState(tier, ModelState.NotDownloaded)
             shaMarker(tier).delete()
             modelFile(tier).delete()
+            partialFile(tier).delete()
         }
     }
 
