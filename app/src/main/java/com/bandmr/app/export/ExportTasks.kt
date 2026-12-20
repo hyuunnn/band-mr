@@ -1,5 +1,6 @@
 package com.bandmr.app.export
 
+import com.bandmr.app.transfer.BackgroundTransfers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +24,7 @@ class ExportTasks(private val scope: CoroutineScope) {
         mutableStates.update { it + (songId to ExportStatus(running = true)) }
         scope.launch {
             try {
-                val message = export()
+                val message = BackgroundTransfers.keepAlive { export() }
                 mutableStates.update { it + (songId to ExportStatus(message = message)) }
             } catch (cancelled: CancellationException) {
                 mutableStates.update {

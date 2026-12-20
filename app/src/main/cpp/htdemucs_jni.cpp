@@ -1,7 +1,6 @@
 #include "gguf_backend.h"
 #include "htdemucs/htdemucs.h"
 
-#include <android/log.h>
 #include <jni.h>
 
 #include <memory>
@@ -118,11 +117,5 @@ Java_com_bandmr_app_separation_DemucsGgufNative_nativeProcessChunk(
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_bandmr_app_separation_DemucsGgufNative_nativeClose(JNIEnv*, jclass, jlong handle) {
-    try {
-        delete sessionFrom(handle);
-    } catch (const std::exception& e) {
-        __android_log_print(ANDROID_LOG_ERROR, "DemucsGgufNative", "nativeClose failed: %s", e.what());
-    } catch (...) {
-        __android_log_print(ANDROID_LOG_ERROR, "DemucsGgufNative", "nativeClose failed with unknown error");
-    }
+    delete sessionFrom(handle);
 }

@@ -1,5 +1,6 @@
 package com.bandmr.app.export
 
+import com.bandmr.app.transfer.BackgroundTransfers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,11 +33,13 @@ class ExportTasksTest {
         rendering.await()
         screen.cancel()
         assertTrue(tasks.states.value.getValue(7).running)
+        assertEquals(1, BackgroundTransfers.active.value)
         assertFalse(tasks.start(7) { error("재진입 중 중복 저장 금지") })
         finish.complete(Unit)
         runCurrent()
         assertTrue(saved)
         assertEquals(ExportStatus(message = "저장 완료"), tasks.states.value[7])
+        assertEquals(0, BackgroundTransfers.active.value)
     }
 
     @Test

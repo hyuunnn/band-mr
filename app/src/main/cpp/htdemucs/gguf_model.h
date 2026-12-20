@@ -89,10 +89,18 @@ private:
         return index;
     }
 
+    static void freeBuffer(ggml_backend_buffer_t buffer) noexcept {
+        if (!buffer) return;
+        try {
+            ggml_backend_buffer_free(buffer);
+        } catch (...) {
+        }
+    }
+
     int stem_count_ = 0;
     std::unique_ptr<ggml_context, decltype(&ggml_free)> context_{nullptr, ggml_free};
     std::unique_ptr<gguf_context, decltype(&gguf_free)> metadata_{nullptr, gguf_free};
-    std::unique_ptr<ggml_backend_buffer, decltype(&ggml_backend_buffer_free)> buffer_{nullptr, ggml_backend_buffer_free};
+    std::unique_ptr<ggml_backend_buffer, decltype(&freeBuffer)> buffer_{nullptr, freeBuffer};
 };
 
 } // namespace st

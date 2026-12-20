@@ -428,10 +428,12 @@ abstract class AudioTrackEngine(
                     break
                 }
             }
-        } catch (interrupted: InterruptedException) {
-            throw interrupted
         } catch (failure: Exception) {
-            runCatching { android.util.Log.e(threadName, "오디오 재생 루프 오류", failure) }
+            if (failure is InterruptedException) {
+                Thread.currentThread().interrupt()
+            } else {
+                runCatching { android.util.Log.e(threadName, "오디오 재생 루프 오류", failure) }
+            }
             synchronized(stateLock) {
                 if (thread === Thread.currentThread()) {
                     processorsDirty = true

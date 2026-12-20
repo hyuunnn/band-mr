@@ -162,7 +162,6 @@ internal class BeatModelManager internal constructor(
                         currentCoroutineContext().ensureActive()
                         FilePromote.file(logmelPartial, logmelFile)
                         logmelMarker.writeText(LOGMEL_SHA256)
-                        if (detectorReady) promoted = true
                     }
 
                     if (!detectorReady) {

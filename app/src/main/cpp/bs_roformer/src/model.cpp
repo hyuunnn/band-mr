@@ -118,7 +118,12 @@ BSRoformer::BSRoformer() {
 }
 
 BSRoformer::~BSRoformer() {
-    if (buffer_weights_) ggml_backend_buffer_free(buffer_weights_);
+    if (buffer_weights_) {
+        try {
+            ggml_backend_buffer_free(buffer_weights_);
+        } catch (...) {
+        }
+    }
     if (backend_) {
         // Vulkan DeviceLostError 뒤 정리에서도 동기화 예외가 날 수 있어 소멸자에서 삼켜 분리 오류로 끝나게 한다.
         try {

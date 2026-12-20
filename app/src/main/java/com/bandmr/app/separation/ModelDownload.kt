@@ -41,6 +41,7 @@ internal suspend fun downloadPinnedModel(
         connectTimeout = 15_000
         readTimeout = 60_000
         instanceFollowRedirects = true
+        setRequestProperty("Accept-Encoding", "identity")
     }
     val cancelHandle = context[Job]?.invokeOnCompletion { cause ->
         if (cause is CancellationException) runCatching { conn.disconnect() }

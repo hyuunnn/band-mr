@@ -93,7 +93,6 @@ import com.bandmr.app.data.importLocalSong
 import com.bandmr.app.data.renameSong
 import com.bandmr.app.data.songTitleOrNull
 import com.bandmr.app.separation.Tier
-import com.bandmr.app.transfer.BackgroundTransfers
 import com.bandmr.app.ui.components.DesignBackdrop
 import com.bandmr.app.ui.components.StatusBadge
 import com.bandmr.app.ui.components.TrackArtwork
@@ -197,11 +196,9 @@ fun LibraryScreen(
     ) { uri ->
         if (uri != null) {
             Locator.localImports.start {
-                BackgroundTransfers.keepAlive {
-                    Locator.startupCleanup.await()
-                    val (title, durationMs) = readMetadata(uri)
-                    importLocalSong(Locator.context, Locator.database, uri, title, durationMs)
-                }
+                Locator.startupCleanup.await()
+                val (title, durationMs) = readMetadata(uri)
+                importLocalSong(Locator.context, Locator.database, uri, title, durationMs)
             }
         }
     }

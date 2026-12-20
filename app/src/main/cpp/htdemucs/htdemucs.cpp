@@ -54,7 +54,12 @@ struct Graph {
     // consumer has run, so a constant set once at build time is garbage on the second segment.
     std::vector<float> pos2d_data, pos1d_data;
     ~Graph() {
-        if (alloc) ggml_gallocr_free(alloc);
+        if (alloc) {
+            try {
+                ggml_gallocr_free(alloc);
+            } catch (...) {
+            }
+        }
         if (ctx) ggml_free(ctx);
     }
 };

@@ -45,7 +45,12 @@ struct Inference::GraphState {
     std::vector<int32_t> pos_freq_data;
 
     ~GraphState() {
-        if (allocr) ggml_gallocr_free(allocr);
+        if (allocr) {
+            try {
+                ggml_gallocr_free(allocr);
+            } catch (...) {
+            }
+        }
         if (ctx) ggml_free(ctx);
     }
 };
