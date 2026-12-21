@@ -265,13 +265,3 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 - `GGML_VK_DISABLE_INTEGER_DOT_PRODUCT=1`로 정수 내적 경로를 꺼도 출력이 깨졌다(구간당 15.5초). 원인은 특정하지 못했다.
 - OpenCL에서는 Q8_0이 FP16보다 25~30% 느리다. LLM 단일 토큰 생성(`ne11 = 1`)처럼 가중치 읽기 대역폭이 병목인 작업에서는 용량이 절반인 Q8_0이 유리하지만, BS-Roformer는 4초 구간 하나가 345프레임 × 62밴드(약 2.1만 토큰)로 묶이는 대형 배치 행렬곱(GEMM)이라 같은 가중치를 수많은 토큰에 재사용한다. 이때 `ggml-opencl`의 배치 행렬곱 커널(`kernel_mul_mm_f16_f32_l4_lm` vs `kernel_mul_mm_q8_0_f32_l4_lm`)에서는 가중치 전송량 절감보다 Q8_0 블록의 실시간 역양자화 비용이 더 크게 작용한다(게다가 Q8_0은 `ne11 < 32`이거나 비연속 입력이면 `mul_mv`로 떨어진다). Q8_0이 나은 것은 다운로드 크기와 CPU 속도뿐이므로, OpenCL 전용으로도 Q8_0으로 교체하지 않는다.
 
-## 9. TODO — BS-Roformer MaskEstimator · CPU/iSTFT/JNI 최적화 전후 실측 (이슈 #22)
-
-`perf/bs-roformer-mask-cpu` 브랜치(`717bb04`)의 변경분(MaskEstimator `band_in` 1회 `permute+cont`, `PostProcessAndISTFT` 1패스 루프 역전 및 채널별 사전 필터링, `compute_istft` OLA 직접 누적 및 `window_sum` 캐시, `ProcessChunkInto`/JNI `Session` 버퍼 재사용)에 대한 실기기 전후 측정이 남아 있다. SM-S931N 연결 후 아래 항목을 채워 넣는다.
-
-- [ ] **OpenCL (캐시 히트)**: 30초 입력(10구간) 및 3분+ 실제 곡에서 수정 전(`main`) 대비 구간 중앙값·전체 시간·피크 RSS(`VmHWM`) 비교
-- [ ] **Vulkan**: 30초 입력에서 수정 전 대비 구간 시간·피크 RSS 및 Adreno 830 TDR 재발 여부 확인
-- [ ] **CPU (4스레드)**: 30초 입력에서 구간 시간·피크 RSS 비교
-- [ ] **출력 일치성 검증**: OpenCL·Vulkan·CPU 각각 수정 전후 스템 WAV 바이트 일치 또는 SNR / 최대 오차(LSB) / 상관계수 기록
-- [ ] *(선택 후속)* `glu_b = ggml_cont(ctx, glu_b)` 제거의 OpenCL 좁은 밴드 속도 영향 A/B 실측
-
