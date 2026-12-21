@@ -2,9 +2,9 @@
 // See the root THIRD_PARTY_NOTICES.md for attribution.
 #pragma once
 
-#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <stdexcept>
 #include <vector>
@@ -15,7 +15,7 @@ namespace st {
 // so ARM64 NEON auto-vectorizes butterfly stages without interleaved complex overhead.
 class RealFFT {
 public:
-    explicit RealFFT(int n) : n_(n), half_(n / 2) {
+    explicit RealFFT(int n) : half_(n / 2) {
         if (n < 4 || (n & (n - 1)) != 0) {
             throw std::invalid_argument("RealFFT size must be a power of two >= 4");
         }
@@ -41,7 +41,7 @@ public:
                 tw_im_[off + j] = static_cast<float>(std::sin(angle));
             }
         }
-        const double rstep = -2.0 * M_PI / static_cast<double>(n_);
+        const double rstep = -2.0 * M_PI / static_cast<double>(n);
         for (int k = 0; k <= half_ / 2; ++k) {
             const double angle = rstep * k;
             rtw_re_[k] = static_cast<float>(std::cos(angle));
@@ -92,7 +92,6 @@ public:
     }
 
 private:
-    int n_;
     int half_;
     std::vector<int> rev_;
     std::vector<float> tw_re_;
@@ -112,7 +111,7 @@ inline void reflect_pad_into(const float* x, int n, int left, int right, std::ve
     }
     std::memcpy(y.data() + left, x, static_cast<size_t>(n) * sizeof(float));
     for (int i = 0; i < right; ++i) {
-        y[static_cast<size_t>(left + n + i)] = x[n - 2 - i];
+        y[static_cast<size_t>(left) + static_cast<size_t>(n) + static_cast<size_t>(i)] = x[n - 2 - i];
     }
 }
 
@@ -128,54 +127,56 @@ class DemucsStftPlan {
 public:
     DemucsStftPlan(int nfft, int length)
         : fft_(nfft),
-          nfft_(nfft),
           hl_(nfft / 4),
           F_(nfft / 2),
           length_(length),
-          n_frames_(length > 0 ? (length + (nfft / 4) - 1) / (nfft / 4) : 0),
-          pad_((nfft / 4) / 2 * 3),
-          right_pad_(pad_ + n_frames_ * hl_ - length),
-          le_out_(hl_ * n_frames_ + 2 * pad_),
-          frames_ispec_(n_frames_ + 4),
-          full_len_(n_frames_ > 0
-                        ? static_cast<size_t>(nfft_) +
-                              static_cast<size_t>(hl_) * static_cast<size_t>(frames_ispec_ - 1)
-                        : 0) {
+          pad_(hl_ / 2 * 3),
+          crop_start_(static_cast<size_t>(F_) + static_cast<size_t>(pad_)) {
         if (nfft < 8 || (nfft & (nfft - 1)) != 0) {
             throw std::invalid_argument("HTDemucs nfft must be a power of two >= 8");
         }
         if (length <= 0) {
             throw std::invalid_argument("HTDemucs segment length must be positive");
         }
-        if (length <= pad_ || length <= right_pad_) {
+        const int64_t n_frames64 = (static_cast<int64_t>(length) + hl_ - 1) / hl_;
+        const int64_t right_pad64 = pad_ + n_frames64 * hl_ - length;
+        if (length <= pad_ || length <= right_pad64) {
             throw std::runtime_error("reflect pad larger than the signal");
         }
+        n_frames_ = static_cast<int>(n_frames64);
+        right_pad_ = static_cast<int>(right_pad64);
 
-        win_norm_.resize(static_cast<size_t>(nfft_));
+        const int64_t le_out = static_cast<int64_t>(hl_) * n_frames64 + 2 * pad_;
+        const int64_t frames_ispec = n_frames64 + 4;
+        full_len_ = static_cast<size_t>(nfft) +
+                    static_cast<size_t>(hl_) * static_cast<size_t>(frames_ispec - 1);
+        if (crop_start_ + static_cast<size_t>(length_) > full_len_) {
+            throw std::runtime_error("HTDemucs iSTFT crop exceeds overlap-add buffer");
+        }
+
+        win_norm_.resize(static_cast<size_t>(nfft));
         inv_env_.resize(static_cast<size_t>(length_));
 
-        std::vector<double> win_d(static_cast<size_t>(nfft_));
-        const double norm = 1.0 / std::sqrt(static_cast<double>(nfft_));
-        for (int i = 0; i < nfft_; ++i) {
-            win_d[i] = 0.5 - 0.5 * std::cos(2.0 * M_PI * i / nfft_);
+        std::vector<double> win_d(static_cast<size_t>(nfft));
+        const double norm = 1.0 / std::sqrt(static_cast<double>(nfft));
+        for (int i = 0; i < nfft; ++i) {
+            win_d[i] = 0.5 - 0.5 * std::cos(2.0 * M_PI * i / nfft);
             win_norm_[i] = static_cast<float>(win_d[i] * norm);
         }
 
         std::vector<double> env(full_len_, 0.0);
-        for (int t = 0; t < frames_ispec_; ++t) {
+        for (int64_t t = 0; t < frames_ispec; ++t) {
             const size_t off = static_cast<size_t>(t) * static_cast<size_t>(hl_);
-            for (int i = 0; i < nfft_; ++i) {
+            for (int i = 0; i < nfft; ++i) {
                 env[off + i] += win_d[i] * win_d[i];
             }
         }
         for (int i = 0; i < length_; ++i) {
-            const size_t j = static_cast<size_t>(nfft_ / 2 + pad_) + static_cast<size_t>(i);
-            if (static_cast<int>(j - static_cast<size_t>(nfft_ / 2)) < le_out_ &&
-                j < full_len_ && env[j] > 1e-11) {
-                inv_env_[i] = static_cast<float>(1.0 / env[j]);
-            } else {
-                inv_env_[i] = 0.0f;
-            }
+            const size_t j = crop_start_ + static_cast<size_t>(i);
+            const int64_t centered = static_cast<int64_t>(j - static_cast<size_t>(F_));
+            inv_env_[i] = (centered < le_out && env[j] > 1e-11)
+                              ? static_cast<float>(1.0 / env[j])
+                              : 0.0f;
         }
     }
 
@@ -297,27 +298,24 @@ public:
         }
 
         // center=True drops nfft/2 at the start; then HTDemucs crops `pad` more.
-        const size_t crop_start = static_cast<size_t>(nfft_ / 2 + pad_);
+        const float* y_crop = y + crop_start_;
         const float* inv_env = inv_env_.data();
         for (int i = 0; i < length_; ++i) {
-            const size_t j = crop_start + static_cast<size_t>(i);
-            const float y_val = (j < full_len_) ? y[j] * inv_env[i] : 0.0f;
-            out[i] = static_cast<float>(static_cast<double>(time_branch[i]) * sdt + meant) + y_val;
+            out[i] = static_cast<float>(static_cast<double>(time_branch[i]) * sdt + meant) +
+                     y_crop[i] * inv_env[i];
         }
     }
 
 private:
     RealFFT fft_;
-    int nfft_;
     int hl_;
     int F_;
     int length_;
-    int n_frames_;
+    int n_frames_ = 0;
     int pad_;
-    int right_pad_;
-    int le_out_;
-    int frames_ispec_;
-    size_t full_len_;
+    int right_pad_ = 0;
+    size_t crop_start_;
+    size_t full_len_ = 0;
     std::vector<float> win_norm_;
     std::vector<float> inv_env_;
 };

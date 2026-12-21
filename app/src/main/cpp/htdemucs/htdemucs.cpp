@@ -35,7 +35,6 @@ namespace {
 
 constexpr int kDepth = 4;
 constexpr int kNfft = 4096;
-constexpr int kHop = kNfft / 4;
 constexpr int kKernel = 8;
 constexpr int kStride = 4;
 constexpr int kHeads = 8;

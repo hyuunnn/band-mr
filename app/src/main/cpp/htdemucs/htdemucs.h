@@ -16,7 +16,7 @@ public:
     int sample_rate() const;
 
     // Input [channel][frame], output [stem][channel][frame].
-    // Single-threaded per HTDemucs instance (reuses internal scratch buffers).
+    // Not thread-safe: concurrent calls on the same instance are not allowed (reuses internal buffers).
     void process(const float* input, float* output);
 
 private:
