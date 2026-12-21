@@ -25,7 +25,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <exception>
 #include <stdexcept>
+#include <thread>
 
 namespace st {
 
@@ -289,6 +292,59 @@ double std_of(const float* x, size_t n, double mean) {   // unbiased, like torch
     return std::sqrt(s / (n - 1));
 }
 
+int resolve_dsp_threads(int requested) {
+    const int clamped = std::clamp(requested, 1, 4);
+    const unsigned hw = std::thread::hardware_concurrency();
+    if (hw == 0) return clamped;
+    return std::min(clamped, static_cast<int>(hw));
+}
+
+int validate_segment(int sample_rate, int segment_samples) {
+    if (sample_rate != 44100 || segment_samples != 262144) {
+        throw std::runtime_error("Unsupported Demucs sample rate or segment length");
+    }
+    return segment_samples;
+}
+
+template <typename Fn>
+void run_parallel(int count, int max_workers, Fn&& fn) {
+    const int n_workers = std::min(count, std::max(1, max_workers));
+    if (n_workers <= 1) {
+        for (int i = 0; i < count; ++i) fn(0, i);
+        return;
+    }
+    std::vector<std::thread> workers;
+    workers.reserve(static_cast<size_t>(n_workers - 1));
+    std::vector<std::exception_ptr> errors(static_cast<size_t>(n_workers));
+    for (int w = 1; w < n_workers; ++w) {
+        try {
+            workers.emplace_back([w, n_workers, count, &fn, &errors]() {
+                try {
+                    for (int i = w; i < count; i += n_workers) fn(w, i);
+                } catch (...) {
+                    errors[w] = std::current_exception();
+                }
+            });
+        } catch (...) {
+            for (auto& t : workers) {
+                if (t.joinable()) t.join();
+            }
+            throw;
+        }
+    }
+    try {
+        for (int i = 0; i < count; i += n_workers) fn(0, i);
+    } catch (...) {
+        errors[0] = std::current_exception();
+    }
+    for (auto& t : workers) {
+        if (t.joinable()) t.join();
+    }
+    for (auto& err : errors) {
+        if (err) std::rethrow_exception(err);
+    }
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -299,16 +355,29 @@ struct HTDemucs::Impl {
     const int sample_rate;
     const int stems;
     const int segment_samples;
+    const int dsp_threads;
     static constexpr int channels = 2;
-    FFT fft{kNfft};
+    DemucsStftPlan stft_plan;
     std::unique_ptr<Graph> graph;
 
-    Impl(const std::string& path, ggml_backend_t backend, int segment_samples)
+    mutable std::vector<float> mag;
+    mutable std::vector<float> wav;
+    mutable std::vector<float> ox;
+    mutable std::vector<float> oxt;
+    mutable std::vector<DemucsStftScratch> worker_scratches;
+
+    Impl(const std::string& path, ggml_backend_t backend, int segment_samples, int num_threads)
         : backend(backend), model(path, backend), sample_rate(model.u32("stems.samplerate")),
-          stems(model.stem_count()), segment_samples(segment_samples) {
-        if (sample_rate != 44100 || segment_samples != 262144) {
-            throw std::runtime_error("Unsupported Demucs sample rate or segment length");
-        }
+          stems(model.stem_count()), segment_samples(segment_samples),
+          dsp_threads(resolve_dsp_threads(num_threads)),
+          stft_plan(kNfft, validate_segment(sample_rate, segment_samples)) {
+        const int T = n_frames(), F = kNfft / 2;
+        mag.resize(static_cast<size_t>(2) * channels * F * T);
+        wav.resize(static_cast<size_t>(channels) * segment_samples);
+        ox.resize(static_cast<size_t>(stems) * 2 * channels * F * T);
+        oxt.resize(static_cast<size_t>(stems) * channels * segment_samples);
+        worker_scratches.resize(static_cast<size_t>(dsp_threads));
+        for (auto& s : worker_scratches) stft_plan.init_scratch(s);
         graph = build();
     }
 
@@ -421,22 +490,22 @@ struct HTDemucs::Impl {
     void run(Graph& g, const float* seg, float* out) const {
         const int S = stems, C = channels, L = segment_samples;
         const int T = n_frames(), F = kNfft / 2;
+        const size_t plane_size = static_cast<size_t>(F) * static_cast<size_t>(T);
 
         // Spectrogram, complex-as-channels: channel index c*2 + {re, im}; layout [T, F, 2C].
-        std::vector<float> mag((size_t)2 * C * F * T);
-        for (int c = 0; c < C; c++) {
-            int frames = 0;
-            const auto spectrum = htdemucs_spec(fft, seg + (size_t)c * L, L, frames);
-            for (size_t i = 0; i < (size_t)F * T; i++) {
-                mag[(size_t)(2 * c) * F * T + i] = (float)spectrum[i].real();
-                mag[(size_t)(2 * c + 1) * F * T + i] = (float)spectrum[i].imag();
-            }
-        }
+        run_parallel(C, dsp_threads, [&](int worker, int c) {
+            stft_plan.spec_into(
+                seg + static_cast<size_t>(c) * L,
+                &mag[static_cast<size_t>(2 * c) * plane_size],
+                &mag[static_cast<size_t>(2 * c + 1) * plane_size],
+                worker_scratches[static_cast<size_t>(worker)]
+            );
+        });
         const double mean = mean_of(mag.data(), mag.size());
         const double sd = std_of(mag.data(), mag.size(), mean);
         for (float& v : mag) v = (float)((v - mean) / (1e-5 + sd));
 
-        std::vector<float> wav(seg, seg + (size_t)C * L);
+        std::memcpy(wav.data(), seg, wav.size() * sizeof(float));
         const double meant = mean_of(wav.data(), wav.size());
         const double sdt = std_of(wav.data(), wav.size(), meant);
         for (float& v : wav) v = (float)((v - meant) / (1e-5 + sdt));
@@ -450,28 +519,26 @@ struct HTDemucs::Impl {
             throw std::runtime_error(std::string("Demucs graph compute failed: ") + ggml_status_to_string(status));
         }
 
-        std::vector<float> ox((size_t)S * 2 * C * F * T), oxt((size_t)S * C * L);
         ggml_backend_tensor_get(g.out_x, ox.data(), 0, ox.size() * sizeof(float));
         ggml_backend_tensor_get(g.out_xt, oxt.data(), 0, oxt.size() * sizeof(float));
 
-
-        std::vector<cplx> spec((size_t)F * T);
-        for (int s = 0; s < S; s++)
-            for (int c = 0; c < C; c++) {
-                const float* re = &ox[(size_t)(s * 2 * C + 2 * c) * F * T];
-                const float* im = &ox[(size_t)(s * 2 * C + 2 * c + 1) * F * T];
-                for (size_t i = 0; i < (size_t)F * T; i++)
-                    spec[i] = cplx(re[i] * sd + mean, im[i] * sd + mean);
-                const std::vector<float> y = htdemucs_ispec(fft, spec, T, L);
-                float* o = out + ((size_t)s * C + c) * L;
-                const float* t = &oxt[((size_t)s * C + c) * L];
-                for (int i = 0; i < L; i++) o[i] = (float)(t[i] * sdt + meant) + y[i];
-            }
+        run_parallel(S * C, dsp_threads, [&](int worker, int job) {
+            const int s = job / C;
+            const int c = job % C;
+            const float* re = &ox[static_cast<size_t>(s * 2 * C + 2 * c) * plane_size];
+            const float* im = &ox[static_cast<size_t>(s * 2 * C + 2 * c + 1) * plane_size];
+            const float* t = &oxt[(static_cast<size_t>(s) * C + c) * L];
+            float* o = out + (static_cast<size_t>(s) * C + c) * L;
+            stft_plan.ispec_into(
+                re, im, sd, mean, t, sdt, meant, o,
+                worker_scratches[static_cast<size_t>(worker)]
+            );
+        });
     }
 };
 
-HTDemucs::HTDemucs(const std::string& path, ggml_backend_t backend, int segment_samples)
-    : p_(std::make_unique<Impl>(path, backend, segment_samples)) {}
+HTDemucs::HTDemucs(const std::string& path, ggml_backend_t backend, int segment_samples, int num_threads)
+    : p_(std::make_unique<Impl>(path, backend, segment_samples, num_threads)) {}
 
 HTDemucs::~HTDemucs() = default;
 int HTDemucs::stem_count() const { return p_->stems; }
