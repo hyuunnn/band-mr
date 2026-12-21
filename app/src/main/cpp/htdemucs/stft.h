@@ -49,14 +49,13 @@ public:
         }
     }
 
-    int size() const { return n_; }
-    int half_size() const { return half_; }
     const int* bit_rev() const { return rev_.data(); }
     const float* rtw_re() const { return rtw_re_.data(); }
     const float* rtw_im() const { return rtw_im_.data(); }
 
-    // Runs an in-place M = N/2 complex FFT on bit-reversed SoA buffers (re, im).
-    void fft_forward_bitrev(float* __restrict re, float* __restrict im) const {
+    // Runs an in-place M = N/2 complex FFT (unnormalised when Inverse == true) on bit-reversed SoA buffers.
+    template <bool Inverse>
+    void fft_bitrev(float* __restrict re, float* __restrict im) const {
         for (int i = 0; i < half_; i += 2) {
             const float ur = re[i], ui = im[i];
             const float vr = re[i + 1], vi = im[i + 1];
@@ -79,45 +78,8 @@ public:
                     const float wi = wi_ptr[j];
                     const float br = r1[j];
                     const float bi = i1[j];
-                    const float vr = br * wr - bi * wi;
-                    const float vi = br * wi + bi * wr;
-                    const float ur = r0[j];
-                    const float ui = i0[j];
-                    r0[j] = ur + vr;
-                    i0[j] = ui + vi;
-                    r1[j] = ur - vr;
-                    i1[j] = ui - vi;
-                }
-            }
-        }
-    }
-
-    // Runs an in-place M = N/2 unnormalised inverse complex FFT on bit-reversed SoA buffers.
-    void fft_inverse_bitrev(float* __restrict re, float* __restrict im) const {
-        for (int i = 0; i < half_; i += 2) {
-            const float ur = re[i], ui = im[i];
-            const float vr = re[i + 1], vi = im[i + 1];
-            re[i] = ur + vr;
-            im[i] = ui + vi;
-            re[i + 1] = ur - vr;
-            im[i + 1] = ui - vi;
-        }
-        for (int half_len = 2; half_len < half_; half_len <<= 1) {
-            const int len = half_len << 1;
-            const float* __restrict wr_ptr = tw_re_.data() + (half_len - 1);
-            const float* __restrict wi_ptr = tw_im_.data() + (half_len - 1);
-            for (int i = 0; i < half_; i += len) {
-                float* __restrict r0 = re + i;
-                float* __restrict i0 = im + i;
-                float* __restrict r1 = r0 + half_len;
-                float* __restrict i1 = i0 + half_len;
-                for (int j = 0; j < half_len; ++j) {
-                    const float wr = wr_ptr[j];
-                    const float wi = wi_ptr[j];
-                    const float br = r1[j];
-                    const float bi = i1[j];
-                    const float vr = br * wr + bi * wi;
-                    const float vi = bi * wr - br * wi;
+                    const float vr = Inverse ? (br * wr + bi * wi) : (br * wr - bi * wi);
+                    const float vi = Inverse ? (bi * wr - br * wi) : (br * wi + bi * wr);
                     const float ur = r0[j];
                     const float ui = i0[j];
                     r0[j] = ur + vr;
@@ -157,8 +119,7 @@ inline void reflect_pad_into(const float* x, int n, int left, int right, std::ve
 struct DemucsStftScratch {
     std::vector<float> buf_re;
     std::vector<float> buf_im;
-    std::vector<float> xp;
-    std::vector<float> y;
+    std::vector<float> work;  // Reused as padded input (spec) or overlap-add accumulator (ispec).
 };
 
 // Precomputed HTDemucs STFT/iSTFT plan for fixed (nfft, segment_length).
@@ -219,20 +180,11 @@ public:
     }
 
     int n_frames() const { return n_frames_; }
-    int freq_bins() const { return F_; }
-    int length() const { return length_; }
-
-    void init_scratch(DemucsStftScratch& s) const {
-        s.buf_re.resize(static_cast<size_t>(F_));
-        s.buf_im.resize(static_cast<size_t>(F_));
-        s.xp.resize(static_cast<size_t>(length_) + static_cast<size_t>(pad_) + static_cast<size_t>(right_pad_));
-        s.y.resize(full_len_);
-    }
 
     // HTDemucs._spec for one channel: writes [F = nfft/2][T] f-major into separate re/im planes.
     // Drops the Nyquist bin and the two edge frames on each side, matching the model forward.
     void spec_into(const float* x, float* out_re, float* out_im, DemucsStftScratch& s) const {
-        reflect_pad_into(x, length_, pad_, right_pad_, s.xp);
+        reflect_pad_into(x, length_, pad_, right_pad_, s.work);
         s.buf_re.resize(static_cast<size_t>(F_));
         s.buf_im.resize(static_cast<size_t>(F_));
 
@@ -247,13 +199,13 @@ public:
         float* bim = s.buf_im.data();
 
         for (int t = 0; t < T; ++t) {
-            const float* frame = s.xp.data() + static_cast<size_t>(t) * static_cast<size_t>(hl_);
+            const float* frame = s.work.data() + static_cast<size_t>(t) * static_cast<size_t>(hl_);
             for (int k = 0; k < M; ++k) {
                 const int r = rev[k];
                 bre[r] = frame[2 * k]     * win[2 * k];
                 bim[r] = frame[2 * k + 1] * win[2 * k + 1];
             }
-            fft_.fft_forward_bitrev(bre, bim);
+            fft_.fft_bitrev<false>(bre, bim);
 
             out_re[t] = bre[0] + bim[0];
             out_im[t] = 0.0f;
@@ -279,14 +231,14 @@ public:
         }
     }
 
-    // HTDemucs._ispec for one channel: reads denormalised [F][T] (re*sd + mean, im*sd + mean)
-    // and writes length_ samples to `out`. If `time_branch != nullptr`, adds (time_branch[i]*sdt + meant).
+    // HTDemucs._ispec for one channel: reads denormalised [F][T] (re*sd + mean, im*sd + mean),
+    // adds the denormalised time branch (time_branch[i]*sdt + meant), and writes length_ samples to `out`.
     void ispec_into(const float* in_re, const float* in_im, double sd, double mean,
                     const float* time_branch, double sdt, double meant,
                     float* out, DemucsStftScratch& s) const {
         s.buf_re.resize(static_cast<size_t>(F_));
         s.buf_im.resize(static_cast<size_t>(F_));
-        s.y.assign(full_len_, 0.0f);
+        s.work.assign(full_len_, 0.0f);
 
         const int M = F_;
         const int half_m = M / 2;
@@ -299,7 +251,7 @@ public:
         const float mean_f = static_cast<float>(mean);
         float* bre = s.buf_re.data();
         float* bim = s.buf_im.data();
-        float* y = s.y.data();
+        float* y = s.work.data();
 
         for (int st = 0; st < T; ++st) {
             // st corresponds to t = st + 2 (skipping the two zero edge frames on each side).
@@ -335,7 +287,7 @@ public:
                 bim[rmk] = or_ - ei;
             }
 
-            fft_.fft_inverse_bitrev(bre, bim);
+            fft_.fft_bitrev<true>(bre, bim);
 
             float* y_off = y + off;
             for (int k = 0; k < M; ++k) {
@@ -347,17 +299,10 @@ public:
         // center=True drops nfft/2 at the start; then HTDemucs crops `pad` more.
         const size_t crop_start = static_cast<size_t>(nfft_ / 2 + pad_);
         const float* inv_env = inv_env_.data();
-        if (time_branch != nullptr) {
-            for (int i = 0; i < length_; ++i) {
-                const size_t j = crop_start + static_cast<size_t>(i);
-                const float y_val = (j < full_len_) ? y[j] * inv_env[i] : 0.0f;
-                out[i] = static_cast<float>(static_cast<double>(time_branch[i]) * sdt + meant) + y_val;
-            }
-        } else {
-            for (int i = 0; i < length_; ++i) {
-                const size_t j = crop_start + static_cast<size_t>(i);
-                out[i] = (j < full_len_) ? y[j] * inv_env[i] : 0.0f;
-            }
+        for (int i = 0; i < length_; ++i) {
+            const size_t j = crop_start + static_cast<size_t>(i);
+            const float y_val = (j < full_len_) ? y[j] * inv_env[i] : 0.0f;
+            out[i] = static_cast<float>(static_cast<double>(time_branch[i]) * sdt + meant) + y_val;
         }
     }
 

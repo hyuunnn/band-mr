@@ -17,7 +17,7 @@ public:
 
     // Input [channel][frame], output [stem][channel][frame].
     // Single-threaded per HTDemucs instance (reuses internal scratch buffers).
-    void process(const float* input, float* output) const;
+    void process(const float* input, float* output);
 
 private:
     struct Impl;

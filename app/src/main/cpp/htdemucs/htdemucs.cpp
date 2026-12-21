@@ -25,7 +25,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <exception>
 #include <stdexcept>
 #include <thread>
@@ -360,11 +359,11 @@ struct HTDemucs::Impl {
     DemucsStftPlan stft_plan;
     std::unique_ptr<Graph> graph;
 
-    mutable std::vector<float> mag;
-    mutable std::vector<float> wav;
-    mutable std::vector<float> ox;
-    mutable std::vector<float> oxt;
-    mutable std::vector<DemucsStftScratch> worker_scratches;
+    std::vector<float> mag;
+    std::vector<float> wav;
+    std::vector<float> ox;
+    std::vector<float> oxt;
+    std::vector<DemucsStftScratch> worker_scratches;
 
     Impl(const std::string& path, ggml_backend_t backend, int segment_samples, int num_threads)
         : backend(backend), model(path, backend), sample_rate(model.u32("stems.samplerate")),
@@ -377,12 +376,11 @@ struct HTDemucs::Impl {
         ox.resize(static_cast<size_t>(stems) * 2 * channels * F * T);
         oxt.resize(static_cast<size_t>(stems) * channels * segment_samples);
         worker_scratches.resize(static_cast<size_t>(dsp_threads));
-        for (auto& s : worker_scratches) stft_plan.init_scratch(s);
         graph = build();
     }
 
     // Frame/length bookkeeping of one segment, identical to the torch forward.
-    int n_frames() const { return (segment_samples + kHop - 1) / kHop; }
+    int n_frames() const { return stft_plan.n_frames(); }
 
     std::unique_ptr<Graph> build() const {
         auto g = std::make_unique<Graph>();
@@ -487,7 +485,7 @@ struct HTDemucs::Impl {
     }
 
     // Raw planar audio [C][L] -> [S][C][L], with the model's per-chunk normalisation.
-    void run(Graph& g, const float* seg, float* out) const {
+    void run(Graph& g, const float* seg, float* out) {
         const int S = stems, C = channels, L = segment_samples;
         const int T = n_frames(), F = kNfft / 2;
         const size_t plane_size = static_cast<size_t>(F) * static_cast<size_t>(T);
@@ -505,10 +503,9 @@ struct HTDemucs::Impl {
         const double sd = std_of(mag.data(), mag.size(), mean);
         for (float& v : mag) v = (float)((v - mean) / (1e-5 + sd));
 
-        std::memcpy(wav.data(), seg, wav.size() * sizeof(float));
-        const double meant = mean_of(wav.data(), wav.size());
-        const double sdt = std_of(wav.data(), wav.size(), meant);
-        for (float& v : wav) v = (float)((v - meant) / (1e-5 + sdt));
+        const double meant = mean_of(seg, wav.size());
+        const double sdt = std_of(seg, wav.size(), meant);
+        for (size_t i = 0; i < wav.size(); ++i) wav[i] = (float)((seg[i] - meant) / (1e-5 + sdt));
 
         ggml_backend_tensor_set(g.in_x, mag.data(), 0, mag.size() * sizeof(float));
         ggml_backend_tensor_set(g.in_xt, wav.data(), 0, wav.size() * sizeof(float));
@@ -544,7 +541,7 @@ HTDemucs::~HTDemucs() = default;
 int HTDemucs::stem_count() const { return p_->stems; }
 int HTDemucs::sample_rate() const { return p_->sample_rate; }
 
-void HTDemucs::process(const float* input, float* output) const {
+void HTDemucs::process(const float* input, float* output) {
     p_->run(*p_->graph, input, output);
 }
 
