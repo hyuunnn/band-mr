@@ -13,12 +13,30 @@ using Complex = std::complex<float>;
 
 namespace {
 constexpr int kGraphCapacity = 65536;
+
+struct ChannelFreqEntry {
+    int f;
+    int raw_freq_idx;
+};
 }
 
 struct Inference::CpuScratch {
     int hann_win_length = -1;
     std::vector<float> hann_window;
+
+    int ws_n_frames = -1;
+    int ws_n_fft = -1;
+    int ws_hop_length = -1;
+    int ws_win_length = -1;
+    std::vector<float> istft_window_sum;
+
+    bool channel_freq_ready = false;
+    std::vector<std::vector<ChannelFreqEntry>> channel_freq_maps;
+
     std::vector<float> channel_audio;
+    std::vector<std::vector<float>> stft_outputs;
+    std::vector<float> model_input;
+    std::vector<float> mask;
     std::vector<float> istft_in;
     std::vector<std::vector<float>> output_channels;
 
@@ -29,6 +47,40 @@ struct Inference::CpuScratch {
         hann_window.resize(win_length);
         stft::hann_window(hann_window.data(), win_length);
         hann_win_length = win_length;
+        ws_win_length = -1;
+    }
+
+    void EnsureIstftWindowSum(int n_frames, int n_fft, int hop_length, int win_length) {
+        EnsureHannWindow(win_length);
+        if (ws_n_frames == n_frames && ws_n_fft == n_fft &&
+            ws_hop_length == hop_length && ws_win_length == win_length) {
+            return;
+        }
+        stft::compute_istft_window_sum(
+            n_frames, n_fft, hop_length, win_length, hann_window.data(), istft_window_sum);
+        ws_n_frames = n_frames;
+        ws_n_fft = n_fft;
+        ws_hop_length = hop_length;
+        ws_win_length = win_length;
+    }
+
+    void EnsureChannelFreqMaps(const std::vector<int>& freq_indices, int n_freq, int channels) {
+        if (channel_freq_ready) return;
+        std::vector<std::vector<ChannelFreqEntry>> maps(static_cast<size_t>(channels));
+        for (size_t f = 0; f < freq_indices.size(); ++f) {
+            const int freq_stereo_idx = freq_indices[f];
+            if (freq_stereo_idx < 0) {
+                throw std::runtime_error("Invalid negative freq_indices entry in BS-Roformer model");
+            }
+            const int ch = freq_stereo_idx % channels;
+            const int raw_freq_idx = freq_stereo_idx / channels;
+            if (raw_freq_idx >= n_freq) {
+                throw std::runtime_error("Out-of-range freq_indices entry in BS-Roformer model");
+            }
+            maps[ch].push_back({static_cast<int>(f), raw_freq_idx});
+        }
+        channel_freq_maps = std::move(maps);
+        channel_freq_ready = true;
     }
 };
 
@@ -134,7 +186,8 @@ Inference::GraphState& Inference::EnsureGraph(int n_frames) {
     return *graph_;
 }
 
-void Inference::ComputeSTFT(const std::vector<float>& input_audio,
+void Inference::ComputeSTFT(const float* input_audio,
+                            size_t in_len,
                             std::vector<std::vector<float>>& stft_outputs,
                             int& n_frames,
                             CpuScratch& scratch) {
@@ -147,7 +200,7 @@ void Inference::ComputeSTFT(const std::vector<float>& input_audio,
     scratch.EnsureHannWindow(win_length);
 
     stft_outputs.resize(channels);
-    int n_samples = input_audio.size() / channels;
+    int n_samples = static_cast<int>(in_len / static_cast<size_t>(channels));
 
     for (int ch = 0; ch < channels; ++ch) {
         scratch.channel_audio.resize(n_samples);
@@ -155,7 +208,7 @@ void Inference::ComputeSTFT(const std::vector<float>& input_audio,
             scratch.channel_audio[i] = input_audio[ch + i * channels];
         }
 
-        stft_outputs[ch].resize(n_freq * (n_samples / hop_length + 5) * 2);
+        stft_outputs[ch].resize(static_cast<size_t>(n_freq) * static_cast<size_t>(n_samples / hop_length + 5) * 2);
         stft::compute_stft(scratch.channel_audio.data(), n_samples, n_fft, hop_length, win_length,
                            scratch.hann_window.data(), true, stft_outputs[ch].data(), &n_frames);
     }
@@ -165,11 +218,14 @@ void Inference::PrepareModelInput(const std::vector<std::vector<float>>& stft_ou
                                   int n_frames,
                                   std::vector<float>& model_input_rearranged) {
     const std::vector<int>& freq_indices = model_->GetFreqIndices();
-    int num_freq_indices = freq_indices.size();
+    int num_freq_indices = static_cast<int>(freq_indices.size());
     int total_dim_input = model_->GetTotalDimInput();
     int channels = 2;
+    if (num_freq_indices * 2 > total_dim_input) {
+        throw std::runtime_error("Invalid BS-Roformer freq_indices vs total_dim_input");
+    }
 
-    model_input_rearranged.resize(n_frames * total_dim_input);
+    model_input_rearranged.resize(static_cast<size_t>(n_frames) * static_cast<size_t>(total_dim_input));
 
     for (int t = 0; t < n_frames; ++t) {
         for (int f = 0; f < num_freq_indices; ++f) {
@@ -189,7 +245,8 @@ void Inference::PrepareModelInput(const std::vector<std::vector<float>>& stft_ou
 void Inference::PostProcessAndISTFT(const std::vector<float>& mask_output,
                                     const std::vector<std::vector<float>>& stft_outputs,
                                     int n_frames,
-                                    std::vector<std::vector<float>>& output_audio,
+                                    size_t stem_stride,
+                                    float* out_stems,
                                     CpuScratch& scratch) {
     int n_fft = model_->GetNFFT();
     int hop_length = model_->GetHopLength();
@@ -198,25 +255,33 @@ void Inference::PostProcessAndISTFT(const std::vector<float>& mask_output,
     int channels = 2;
 
     const std::vector<int>& freq_indices = model_->GetFreqIndices();
-    int num_freq_indices = freq_indices.size();
+    int num_freq_indices = static_cast<int>(freq_indices.size());
     int mask_features = num_freq_indices * 2;
     int num_stems = model_->GetNumStems();
     // Tensor layout: [mask_features, num_stems, n_frames, batch]
     // GGML stride for time t is: mask_features * num_stems
     int stride_time = mask_features * num_stems;
-    
-    output_audio.resize(num_stems);
+    if (mask_output.size() < static_cast<size_t>(stride_time) * static_cast<size_t>(n_frames)) {
+        throw std::runtime_error("BS-Roformer mask output buffer smaller than expected");
+    }
 
-    scratch.EnsureHannWindow(win_length);
+    scratch.EnsureIstftWindowSum(n_frames, n_fft, hop_length, win_length);
+    scratch.EnsureChannelFreqMaps(freq_indices, n_freq, channels);
     scratch.output_channels.resize(channels);
     
     const std::vector<int>& num_bands_per_freq = model_->GetNumBandsPerFreq();
-    const int istft_input_size = n_freq * n_frames * 2;
+    if (static_cast<int>(num_bands_per_freq.size()) < n_freq) {
+        throw std::runtime_error("Invalid num_bands_per_freq size in BS-Roformer model");
+    }
+    const size_t istft_input_size = static_cast<size_t>(n_freq) * static_cast<size_t>(n_frames) * 2;
     const int approx_len = (n_frames - 1) * hop_length + n_fft;
+    const float* cached_window_sum = scratch.istft_window_sum.empty() ? nullptr : scratch.istft_window_sum.data();
+    const size_t in_samples = stem_stride / static_cast<size_t>(channels);
 
     // Process each stem
     for (int stem = 0; stem < num_stems; ++stem) {
         int n_samples_out = 0;
+        const size_t stem_offset = static_cast<size_t>(stem) * static_cast<size_t>(mask_features);
 
         for (int ch = 0; ch < channels; ++ch) {
             scratch.istft_in.resize(istft_input_size);
@@ -225,19 +290,15 @@ void Inference::PostProcessAndISTFT(const std::vector<float>& mask_output,
             // Rejected: directly combining mask scatter, normalization, and complex
             // multiply changed output numerics and triggered a test_inference stack
             // protection failure. Keep the original two-pass math order.
-            for (int f = 0; f < num_freq_indices; ++f) {
-                int freq_stereo_idx = freq_indices[f];
-                if (freq_stereo_idx % channels != ch) {
-                    continue;
-                }
-                int raw_freq_idx = freq_stereo_idx / channels;
-                int dst_base = raw_freq_idx * n_frames * 2;
-
-                for (int t = 0; t < n_frames; ++t) {
-                    int mask_idx = t * stride_time + stem * mask_features + f * 2;
-                    int dst_idx = dst_base + t * 2;
-                    scratch.istft_in[dst_idx + 0] += mask_output[mask_idx + 0];
-                    scratch.istft_in[dst_idx + 1] += mask_output[mask_idx + 1];
+            const auto& ch_entries = scratch.channel_freq_maps[ch];
+            for (int t = 0; t < n_frames; ++t) {
+                const float* mask_row = mask_output.data() + static_cast<size_t>(t) * static_cast<size_t>(stride_time) + stem_offset;
+                const size_t t_offset = static_cast<size_t>(t) * 2;
+                for (const auto& entry : ch_entries) {
+                    const size_t mask_idx = static_cast<size_t>(entry.f) * 2;
+                    const size_t dst_idx = static_cast<size_t>(entry.raw_freq_idx) * static_cast<size_t>(n_frames) * 2 + t_offset;
+                    scratch.istft_in[dst_idx + 0] += mask_row[mask_idx + 0];
+                    scratch.istft_in[dst_idx + 1] += mask_row[mask_idx + 1];
                 }
             }
 
@@ -267,34 +328,55 @@ void Inference::PostProcessAndISTFT(const std::vector<float>& mask_output,
                 }
             }
             
-            scratch.output_channels[ch].resize(approx_len + n_fft);
+            scratch.output_channels[ch].resize(static_cast<size_t>(approx_len + n_fft));
             stft::compute_istft(scratch.istft_in.data(), n_freq, n_frames, n_fft, hop_length, win_length,
-                                scratch.hann_window.data(), true, approx_len, scratch.output_channels[ch].data());
+                                scratch.hann_window.data(), true, approx_len, scratch.output_channels[ch].data(),
+                                cached_window_sum);
             if (ch == 0) n_samples_out = approx_len;
-            scratch.output_channels[ch].resize(n_samples_out);
+            scratch.output_channels[ch].resize(static_cast<size_t>(n_samples_out));
         }
 
-        output_audio[stem].resize(channels * n_samples_out);
-        for (int i = 0; i < n_samples_out; ++i) {
+        const size_t copy_samples = std::min(static_cast<size_t>(n_samples_out), in_samples);
+        float* stem_out = out_stems + static_cast<size_t>(stem) * stem_stride;
+        for (size_t i = 0; i < copy_samples; ++i) {
             for (int ch = 0; ch < channels; ++ch) {
-                output_audio[stem][ch + i * channels] = scratch.output_channels[ch][i];
+                stem_out[ch + i * channels] = scratch.output_channels[ch][i];
             }
+        }
+        const size_t written_floats = copy_samples * static_cast<size_t>(channels);
+        if (written_floats < stem_stride) {
+            std::fill(stem_out + written_floats, stem_out + stem_stride, 0.0f);
         }
     }
 }
 
-std::vector<std::vector<float>> Inference::ProcessChunk(const std::vector<float>& chunk_audio) {
-    if (chunk_audio.empty()) return {};
+size_t Inference::ProcessChunkInto(const float* chunk_audio,
+                                   size_t in_len,
+                                   float* out_stems,
+                                   size_t out_capacity) {
+    if (in_len == 0) return 0;
+    if (chunk_audio == nullptr || out_stems == nullptr || (in_len % 2) != 0) {
+        throw std::invalid_argument("Invalid BS-Roformer chunk buffer or odd interleaved length");
+    }
+
+    const int num_stems = model_->GetNumStems();
+    if (num_stems <= 0 || in_len > out_capacity / static_cast<size_t>(num_stems)) {
+        throw std::runtime_error("Output buffer too small for separated stems");
+    }
 
     CpuScratch& scratch = *scratch_;
-    std::vector<std::vector<float>> stft_outputs;
+    const int n_freq = model_->GetNFFT() / 2 + 1;
+    scratch.EnsureChannelFreqMaps(model_->GetFreqIndices(), n_freq, 2);
+
     int n_frames = 0;
-    ComputeSTFT(chunk_audio, stft_outputs, n_frames, scratch);
-    std::vector<float> model_input;
-    PrepareModelInput(stft_outputs, n_frames, model_input);
+    ComputeSTFT(chunk_audio, in_len, scratch.stft_outputs, n_frames, scratch);
+    if (n_frames <= 0) {
+        throw std::runtime_error("BS-Roformer STFT produced zero frames");
+    }
+    PrepareModelInput(scratch.stft_outputs, n_frames, scratch.model_input);
 
     auto& graph = EnsureGraph(n_frames);
-    ggml_backend_tensor_set(graph.input_tensor, model_input.data(), 0, ggml_nbytes(graph.input_tensor));
+    ggml_backend_tensor_set(graph.input_tensor, scratch.model_input.data(), 0, ggml_nbytes(graph.input_tensor));
     ggml_backend_tensor_set(graph.pos_time, graph.pos_time_data.data(), 0, ggml_nbytes(graph.pos_time));
     ggml_backend_tensor_set(graph.pos_freq, graph.pos_freq_data.data(), 0, ggml_nbytes(graph.pos_freq));
 
@@ -303,10 +385,24 @@ std::vector<std::vector<float>> Inference::ProcessChunk(const std::vector<float>
         throw std::runtime_error(std::string("GGML graph compute failed: ") + ggml_status_to_string(status));
     }
 
-    std::vector<float> mask(ggml_nelements(graph.mask_out_tensor));
-    ggml_backend_tensor_get(graph.mask_out_tensor, mask.data(), 0, ggml_nbytes(graph.mask_out_tensor));
-    std::vector<std::vector<float>> output;
-    PostProcessAndISTFT(mask, stft_outputs, n_frames, output, scratch);
-    for (auto& stem : output) stem.resize(chunk_audio.size());
+    scratch.mask.resize(static_cast<size_t>(ggml_nelements(graph.mask_out_tensor)));
+    ggml_backend_tensor_get(graph.mask_out_tensor, scratch.mask.data(), 0, ggml_nbytes(graph.mask_out_tensor));
+    PostProcessAndISTFT(scratch.mask, scratch.stft_outputs, n_frames, in_len, out_stems, scratch);
+    return static_cast<size_t>(num_stems) * in_len;
+}
+
+std::vector<std::vector<float>> Inference::ProcessChunk(const std::vector<float>& chunk_audio) {
+    if (chunk_audio.empty()) return {};
+
+    const int num_stems = model_->GetNumStems();
+    const size_t in_len = chunk_audio.size();
+    std::vector<float> flat(static_cast<size_t>(num_stems) * in_len);
+    ProcessChunkInto(chunk_audio.data(), in_len, flat.data(), flat.size());
+
+    std::vector<std::vector<float>> output(static_cast<size_t>(num_stems));
+    for (int s = 0; s < num_stems; ++s) {
+        const float* src = flat.data() + static_cast<size_t>(s) * in_len;
+        output[s].assign(src, src + in_len);
+    }
     return output;
 }

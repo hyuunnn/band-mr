@@ -763,7 +763,8 @@ ggml_tensor* BSRoformer::BuildMaskEstimatorGraph(
         band_out_dims[b] = static_cast<int>(w_last->ne[1]) / 2;  // GLU halves the dimension
     }
     
-    ggml_tensor* x = input;  // [D, F, T, B]
+    ggml_tensor* x = ggml_cont(ctx, ggml_permute(ctx, input, 0, 2, 1, 3));  // [D, T, F, B]
+    SetTensorName(x, "mask.in.cont");
     
     std::vector<ggml_tensor*> stem_outputs;
     stem_outputs.reserve(NUM_STEMS);
@@ -778,8 +779,8 @@ ggml_tensor* BSRoformer::BuildMaskEstimatorGraph(
             // GGML graph deduplication might handle it, but explicit view is fine.
             ggml_tensor* band_in = ggml_view_3d(ctx, x,
                                                 DIM, n_frames, batch,
-                                                x->nb[2], x->nb[3],
-                                                b * x->nb[1]);
+                                                x->nb[1], x->nb[3],
+                                                b * x->nb[2]);
             
             // mask_est.{s}.freq.{b}.mlp...
             std::string prefix = "mask_est." + std::to_string(s) + ".freq." + std::to_string(b) + ".mlp.";
