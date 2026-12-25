@@ -141,6 +141,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - ggml-opencl은 커널 빌드 실패 등에서 `exit(1)`을 부른다. 링커 옵션 `--wrap=exit`와 `__wrap_exit`이 이를 예외로 바꿔 분리 오류로 끝나게 하므로 빼지 않는다. 빼면 앱이 말없이 종료된다.
 - Demucs GGUF의 `ROLL` 연산은 `ggml_pad_ext`로 제거했으나, 핀 고정 `ggml-opencl`의 `ggml_cl_pad` 스택 UB·소형 `MUL_MAT` 성능·종료 후 메모리 잔류 트레이드오프가 미검증이라 `ModelRuntime.openCl`을 꺼 둔다. OpenCL 대상 모델을 넓힐 때는 실기기에서 속도와 CPU 출력 대비 오차를 잰 뒤 `ModelRuntime.openCl`을 켠다.
 - BS-Roformer `MaskEstimator`의 `band_in` 사전 연속화는 `backend_kind_ != kGgufBackendOpenCl` 분기를 유지한다. OpenCL에서 연속화하면 372개 `mlp.0` 행렬곱에 Adreno `adreno_xmem`이 발동해 속도가 느려지고 출력 오차가 생긴다.
+- BS-Roformer `BuildTransformersGraph`의 Flash Attention 입력(`Q/K/V`) 연속화는 `backend_kind_ == kGgufBackendVulkan` 분기를 유지한다. Vulkan에서 0-bit 무손실로 FA 커널을 크게 단축하며(`CanSplitQkvWeight == false` 폴백의 기존 `V` 연속화와 중복하지 않는다), OpenCL·CPU 그래프는 그대로 둔다. 상세 실측은 [이슈 #28 기록](docs/issue-28-bs-roformer-vulkan-fa.md).
 - `app/src/main/cpp/CMakeLists.txt`의 `GGML_LLAMAFILE=ON`을 유지한다. 선택적 ARM ISA 플래그 없이 `arm64-v8a` 기본 NEON `tinyBLAS`(FP32 누산) 경로로 CPU 모드 분리를 크게 단축한다. 상세 실측은 [추론 최적화 기록](docs/issue-22-inference-optimization.md).
 - OpenCL 커널 캐시는 `codeCacheDir/opencl-kernels`에 둔다(`GGML_OPENCL_KERNEL_CACHE_DIR`). 캐시가 없으면 엔진을 열 때마다 커널을 30초가량 다시 컴파일한다.
 - ggml OpenCL은 컨텍스트·커널·사전 할당 버퍼를 프로세스가 끝날 때까지 쥐고 있고 해제하는 API가 없다. OpenCL로 분리한 뒤 엔진을 닫아도 GPU 메모리가 남는다(SM-S931N 약 436MB, Vulkan은 약 26MB). 엔진을 닫는 코드의 결함으로 보고 고치지 않는다.
