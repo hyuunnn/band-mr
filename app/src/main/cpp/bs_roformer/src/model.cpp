@@ -92,6 +92,7 @@ BSRoformer::~BSRoformer() {
 
 void BSRoformer::Initialize(const std::string& model_path, int backend_kind, int num_threads) {
     backend_ = OpenGgufBackend(backend_kind, num_threads);
+    backend_kind_ = backend_kind;
     LoadWeights(model_path);
 }
 
@@ -763,8 +764,16 @@ ggml_tensor* BSRoformer::BuildMaskEstimatorGraph(
         band_out_dims[b] = static_cast<int>(w_last->ne[1]) / 2;  // GLU halves the dimension
     }
     
-    ggml_tensor* x = ggml_cont(ctx, ggml_permute(ctx, input, 0, 2, 1, 3));  // [D, T, F, B]
-    SetTensorName(x, "mask.in.cont");
+    // On Adreno OpenCL, contiguous band_in activates adreno_xmem on all 372 mlp.0 matmuls,
+    // adding per-call CL_HALF_FLOAT image/buffer overhead (+55~130 ms/chunk on SM-S931N and
+    // breaking bit-exactness to SNR 65~72 dB). Keep the direct prepack on Vulkan (-22%) and CPU (-9.7%) only.
+    const bool prepack_bands = (backend_kind_ != kGgufBackendOpenCl);
+    ggml_tensor* x = prepack_bands
+        ? ggml_cont(ctx, ggml_permute(ctx, input, 0, 2, 1, 3))  // [D, T, F, B]
+        : input;                                                // [D, F, T, B]
+    if (prepack_bands) {
+        SetTensorName(x, "mask.in.cont");
+    }
     
     std::vector<ggml_tensor*> stem_outputs;
     stem_outputs.reserve(NUM_STEMS);
@@ -775,12 +784,9 @@ ggml_tensor* BSRoformer::BuildMaskEstimatorGraph(
         
         for (int b = 0; b < NUM_BANDS; ++b) {
             // Extract band input: [DIM, n_frames, batch] for this band
-            // Since input is same for all stems, we could cache this view? 
-            // GGML graph deduplication might handle it, but explicit view is fine.
-            ggml_tensor* band_in = ggml_view_3d(ctx, x,
-                                                DIM, n_frames, batch,
-                                                x->nb[1], x->nb[3],
-                                                b * x->nb[2]);
+            ggml_tensor* band_in = prepack_bands
+                ? ggml_view_3d(ctx, x, DIM, n_frames, batch, x->nb[1], x->nb[3], b * x->nb[2])
+                : ggml_view_3d(ctx, x, DIM, n_frames, batch, x->nb[2], x->nb[3], b * x->nb[1]);
             
             // mask_est.{s}.freq.{b}.mlp...
             std::string prefix = "mask_est." + std::to_string(s) + ".freq." + std::to_string(b) + ".mlp.";

@@ -5,6 +5,7 @@
 #include <ggml.h>
 #include <ggml-backend.h>
 #include <ggml-alloc.h>
+#include "gguf_backend.h"
 
 // Forward declarations
 struct ggml_context;
@@ -115,6 +116,7 @@ private:
     ggml_context* ctx_weights_ = nullptr;
 
     // Backend
+    int backend_kind_ = kGgufBackendCpu;
     ggml_backend_t backend_ = nullptr;
     ggml_backend_buffer_t buffer_weights_ = nullptr;
 
