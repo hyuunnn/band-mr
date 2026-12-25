@@ -11,8 +11,7 @@
 // unit height), so the frequency branch's (8, 1) kernels, the time branch's 1D kernels and the
 // DConv residuals share one code path. Transposed convolutions are a matmul followed by an
 // explicit overlap-add of the two stride-sized halves of each kernel (K == 2 * stride holds for
-// every HTDemucs layer), which avoids CONV_TRANSPOSE. The overlap-add uses ROLL, which ggml
-// OpenCL lacks, so this graph runs on Vulkan and CPU only.
+// every HTDemucs layer), which avoids CONV_TRANSPOSE.
 // Matmuls request FP32 accumulation for both storage precisions.
 #include "htdemucs.h"
 
@@ -111,7 +110,7 @@ struct Builder {
             // One group per row h: the same norm as 1 group over [W, C, 1, H], but Metal's
             // group_norm ignores ne3, so the rows go on ne2.
             y = ggml_group_norm(ctx, p, (int)H, kEps);
-            y = ggml_cont(ctx, ggml_permute(ctx, y, 0, 2, 1, 3));                  // [W, H, C]
+            y = ggml_permute(ctx, y, 0, 2, 1, 3);                                  // [W, H, C]
         }
         return ggml_add(ctx, ggml_mul(ctx, y, w), b);
     }
@@ -168,13 +167,12 @@ struct Builder {
         };
         ggml_tensor* lo = half(0);
         ggml_tensor* hi = half(kStride);
-        // hi is padded on the left as pad-right-then-roll: Metal's PAD only pads on the right.
         if (ax == 1) {
             lo = ggml_pad(ctx, lo, 0, kStride, 0, 0);
-            hi = ggml_roll(ctx, ggml_pad(ctx, hi, 0, kStride, 0, 0), 0, kStride, 0, 0);
+            hi = ggml_pad_ext(ctx, hi, 0, 0, kStride, 0, 0, 0, 0, 0);
         } else {
             lo = ggml_pad(ctx, lo, kStride, 0, 0, 0);
-            hi = ggml_roll(ctx, ggml_pad(ctx, hi, kStride, 0, 0, 0), kStride, 0, 0, 0);
+            hi = ggml_pad_ext(ctx, hi, kStride, 0, 0, 0, 0, 0, 0, 0);
         }
         return ggml_add(ctx, ggml_add(ctx, lo, hi), bias);
     }
@@ -221,11 +219,12 @@ struct Builder {
         };
         ggml_tensor* q = heads(linear(q_in, n + ".q_proj"), Nq);            // [hd, Nq, H]
         ggml_tensor* k = heads(linear(kv_in, n + ".k_proj"), Nk);
-        ggml_tensor* v = heads(linear(kv_in, n + ".v_proj"), Nk);
+        ggml_tensor* v = linear(kv_in, n + ".v_proj");
         ggml_tensor* kq = ggml_mul_mat(ctx, k, q);                            // [Nk, Nq, H]
         ggml_prec_set_acc(kq, GGML_PREC_F32);
         kq = ggml_soft_max_ext(ctx, kq, nullptr, 1.0f / std::sqrt((float)hd), 0.0f);
-        ggml_tensor* vt = ggml_cont(ctx, ggml_permute(ctx, v, 1, 0, 2, 3));  // [Nk, hd, H]
+        ggml_tensor* vt = ggml_cont(ctx, ggml_permute(ctx, ggml_reshape_3d(ctx, v, hd, kHeads, Nk),
+                                                      1, 2, 0, 3));           // [Nk, hd, H]
         ggml_tensor* o = ggml_mul_mat(ctx, vt, kq);                           // [hd, Nq, H]
         ggml_prec_set_acc(o, GGML_PREC_F32);
         o = ggml_cont(ctx, ggml_permute(ctx, o, 0, 2, 1, 3));                 // [hd, H, Nq]
