@@ -1,95 +1,226 @@
-# 이슈 #22 추론 최적화 추적 및 전후 검증 기록
+# 이슈 #22 AI 모델 추론 최적화 분석 및 실기기 검증 기록
 
-관련 이슈: #22 (`AI 모델 CPU/GPU 추론 최적화 검토`)  
-기준 벤치마크 문서: [`docs/onnx-gguf-runtime-benchmark.md`](onnx-gguf-runtime-benchmark.md)
+- **관련 이슈**: [#22 AI 모델 CPU/GPU 추론 최적화 검토 (Demucs GGUF · BS-Roformer · ggml CPU)](https://github.com/hyuunnn/band-mr/issues/22)
+- **기준 벤치마크 문서**: [`docs/onnx-gguf-runtime-benchmark.md`](onnx-gguf-runtime-benchmark.md) (기존 기준선 유지)
+- **핀 고정 `ggml` 커밋**: `4b326040f9303c302abf1ab9703261be2286b167`
+- **실기기 검증 환경**: 갤럭시 S25 (`SM-S931N`, Android 17, `CP2A.260605.016.S931NKSSEDZL2`, `SM8750` Snapdragon 8 Elite / Adreno 830)
 
-이 문서는 이슈 #22 해결을 위한 작업 진행 상황, 검증 상태, 그리고 실기기(`SM-S931N`, Android 17 · Adreno 830) 연결 후 채워 넣을 전후 실측 결과를 모아 둔다.
-
----
-
-## 1. 작업 현황 체크리스트
-
-### 1.1 구현 완료 (실기기 실측 대기)
-
-- [x] **BS-Roformer MaskEstimator 연속 입력 + CPU 후처리·iSTFT·JNI 버퍼 재사용** (`perf/bs-roformer-mask-cpu`, 커밋 `717bb04`)
-  - `app/src/main/cpp/bs_roformer/src/model.cpp`: `BuildMaskEstimatorGraph` 루프 전 `[D, T, F, B]` 1회 `permute+cont` + 연속 `band_in` 뷰(372회 비연속 `src1` 숨은 복사 제거)
-  - `app/src/main/cpp/bs_roformer/src/stft.h`: `compute_istft`의 `frames_time_domain` 제거(IFFT 직후 직접 overlap-add) + `compute_istft_window_sum` 분리 + `expected_len <= 0` 방어
-  - `app/src/main/cpp/bs_roformer/src/inference.cpp` · `inference.h`: `PostProcessAndISTFT` 1패스 채널별 사전 필터링 + `t`-외부/`f`-내부 순회, `CpuScratch` `window_sum` 캐시(`n_frames/n_fft/hop/win_length` 키), `stft_outputs`/`model_input`/`mask` 재사용, `ProcessChunkInto` 추가 및 모델 메타데이터 경계 검사 보강
-  - `app/src/main/cpp/bsroformer_jni.cpp`: `Session` 단위 `input`/`output` 버퍼 재사용
-  - 호스트·빌드 검증 완료:
-    - 호스트 C++ 비트 일치 검증(원본 `compute_istft` / Pass-1 scatter 대비 6개 설정 + `expected_len <= 0` 가드): **0 byte 차이 통과**
-    - 독립 교차 검증(C++/DSP/ggml 정합성 · JNI/Kotlin 계약 및 메모리 수명): **PASS**
-    - `./gradlew :app:testDebugUnitTest --rerun-tasks`, `./gradlew :app:assembleDebug`, `./gradlew :app:assembleRelease` (`arm64-v8a` 네이티브 Release + `lintVitalRelease`): **통과**
-
-### 1.2 미착수 TODO
-
-- [ ] **Demucs GGUF CPU STFT/iSTFT 최적화** (`htdemucs/stft.h`, `htdemucs/htdemucs.cpp`)
-  - 기존 `double` 구현 대비 호스트 수치 회귀 테스트 선행 추가
-  - Hann 창·`inv_env` 사전 계산 + 스크래치 버퍼 재사용
-  - `float` packed Real-FFT/IRFFT 전환 + `(stem, ch)` iSTFT 병렬화
-- [ ] **`ggml-cpu` 빌드 설정 (`GGML_LLAMAFILE=ON`)** (`app/src/main/cpp/CMakeLists.txt`)
-  - `arm64-v8a` 베이스라인 NDK 컴파일 통과 확인(전역 선택 ARM ISA 플래그 금지)
-  - Demucs GGUF CPU 및 BS-Roformer CPU 전후 실측
-- [ ] **`BeatAnalyzer` 경량화** (`app/src/main/java/com/bandmr/app/rhythm/BeatAnalyzer.kt`)
-  - intra-op 4스레드 실측 + 하프밴드 FIR 홀수 탭 순회 + 기존 출력 수치 비교 테스트
-- [ ] **BS-Roformer 그래프 추가 최적화** (`bs_roformer/src/model.cpp`)
-  - [ ] `glu_b = ggml_cont(ctx, glu_b)` 372회 제거 (OpenCL 좁은 밴드 속도 A/B 실측 필수)
-  - [ ] Transformer 선형 투영 3D → 2D 평탄화 (`reshape_2d`, RoPE/Attention 뷰 축 재유도 및 출력 검증)
-  - [ ] *(선택)* MaskEstimator 372개 미니 MLP 런타임 가중치 병합 실측
-- [ ] **Demucs GGUF 그래프 최적화 및 OpenCL 해금 평가** (`htdemucs/htdemucs.cpp`)
-  - [ ] `ggml_roll(ggml_pad(...))` → `ggml_pad_ext` 1회 대체
-  - [ ] `im2col + mul_mat` → `ggml_conv_2d_direct` 일괄 전환(1×1 24곳 포함) 및 `conv_tr` `wmm × xp` 실측
-  - [ ] `dconv` `group_norm_rows` 중복 전치 복사 축소(8회 → 2회)
-  - [ ] `attention()`의 `v` 이중 `cont(permute)` → `permute(..., 1, 2, 0, 3)` 1회 축소 (OpenCL 6스템 `hd=48`·CPU용)
-  - [ ] Vulkan 전용 `ggml_flash_attn_ext` 적용 (6스템 OpenCL은 기존 경로 유지; `decoder` 끝 `ggml_cont(z)` 유지 필수)
-  - [ ] OpenCL 속도 이득 vs 종료 후 GPU 메모리 잔류(~436 MB) 비교 후 활성화 여부 결정
-
-### 1.3 제외 / 금지 항목 (재검토 방지)
-
-- BS-Roformer `Q8_0` 교체 금지 (Vulkan 출력 깨짐, OpenCL FP16 대비 25~30% 저하)
-- 전역 선택적 ARM ISA 컴파일 플래그 강제 금지 (`AGENTS.md` 규칙)
-- `GGML_VK_MAX_NODES_PER_SUBMIT=20` 무분별 상향 금지 (Adreno 830 TDR `ErrorDeviceLost`)
-- ONNX 세션 캐시 금지 (ORT 아레나 수 GB 미반환)
-- 교차 검증 제외: BS-Roformer `skip_connection_` 누적합(배포 모델 `false`), GGUF 로딩 `O(N²)` / 상수 `pos` 재업로드(미미), Demucs `wav` 3-pass 정규화(미미), `BeatAnalyzer` 마지막 청크 멜 재사용(외부 `logmel.onnx` receptive field 미보장)
+이 문서는 이슈 #22에서 검토·구현한 모든 최적화 브랜치의 **사전 연구·백엔드 감사 기록, 실기기 전후 실측 결과(성능·메모리·출력 일치성), 채택/보류/기각 판정**을 한곳에 누적 관리한다.
 
 ---
 
-## 2. 실기기 전후 실측 결과 TODO (SM-S931N)
+## 1. 전체 현황 요약
 
-> **현재 상태: TODO (SM-S931N 미연결로 미측정)**  
-> 기기 연결 후 `main`(수정 전)과 작업 브랜치(수정 후)를 같은 온도·캐시 조건에서 측정해 아래 표를 채우고, 최종 확정 수치는 `docs/onnx-gguf-runtime-benchmark.md`에도 반영한다.
+| 항목 / 브랜치 | 대상 | 상태 | 출력 일치성 | 실기기 실측 요약 | 채택 판정 |
+|---|---|---|---|---|---|
+| **`perf/demucs-graph-safe`** (`f878278`) | `htdemucs.cpp` 안전 그래프 정리 3건 | **실기기 검증 완료** | **100% 비트 동일** (`0 byte`, `0 LSB`, 4조합 2,621만 샘플) | 노드 `−60`(−3.2%), 비쓰로틀 Vulkan `graph_compute` **−16~18 ms/청크 (−0.7~0.8%)** | **채택 권장** (리스크 0, 코드 간결화, 단독 체감은 극소폭) |
+| **`perf/demucs-stft`** (`15e0263`) | Demucs GGUF CPU STFT/iSTFT 최적화 | **실기기 검증 완료** | CPU **SNR 103.6~133.9 dB (`max 1 LSB`)**, Vulkan **SNR 55.4~70.8 dB**(`F16` matmul 경계), `1T≡4T` **0-bit** | CPU DSP(`stft+get+istft`) **3.2~4.3× 단축**, Vulkan 전체 **−73~222 ms/청크**(44구간 **−3.2~9.8초**), 피크 RAM **−11~13 MiB** | **강력 채택 권장** (속도·메모리 모두 확실한 이득, 음질 저하 없음) |
+| `perf/bs-roformer-mask-cpu` (`c4e42ea`) | BS-Roformer MaskEstimator 연속 입력 + CPU/iSTFT/JNI | 구현 완료 · 실기기 실측 대기 | 호스트 0 byte 일치 | 실기기 TODO | 실측 후 판정 |
+| `ggml-cpu` (`GGML_LLAMAFILE=ON`) | `CMakeLists.txt` CPU GEMM 가속 | 미착수 | — | — | 미착수 |
+| `BeatAnalyzer` 경량화 | `BeatAnalyzer.kt` 4스레드 + 홀수 탭 FIR | 미착수 | — | — | 미착수 |
+| 보류 GPU 그래프 항목 | Demucs `conv_2d_direct` / `flash_attn_ext` / OpenCL, BS-Roformer `glu_b cont` / 2D 평탄화 | **보류** (트레이드오프·A/B 필수) | — | — | 별도 실측 후 결정 |
 
-### 2.1 BS-Roformer 6스템 — `perf/bs-roformer-mask-cpu` (`717bb04`) 전후 비교
+### 제외 / 금지 항목 (재검토 방지)
 
-- [ ] **OpenCL (캐시 히트)** 30초(10구간) · 3분+ 실제 곡 측정
-- [ ] **Vulkan** 30초 측정 및 Adreno 830 TDR 재발 여부 확인
-- [ ] **CPU (4스레드)** 30초 측정
-- [ ] **출력 일치성** OpenCL · Vulkan · CPU 각 전후 스템 WAV 비교
+- **BS-Roformer `Q8_0` 교체 금지**: Vulkan에서 값이 유한한 채로 출력이 깨지고, OpenCL에서도 FP16 대비 25~30% 느림([`docs/onnx-gguf-runtime-benchmark.md`](onnx-gguf-runtime-benchmark.md) 8장).
+- **전역 선택적 ARM ISA 플래그 강제 금지**: `arm64-v8a` 기본 명령어 집합 유지(`AGENTS.md` 규칙).
+- **`GGML_VK_MAX_NODES_PER_SUBMIT=20` 무분별 상향 금지**: 기본값 100에서 Adreno 830 BS-Roformer 첫 구간 TDR(`ErrorDeviceLost`) 재발.
+- **ONNX 세션 캐시 금지**: ORT 아레나 수 GB 네이티브 힙 미반환.
+- **교차 검증 기각 항목**: BS-Roformer `skip_connection_` 누적합(배포 모델 `false`), GGUF 로딩 `O(N²)`·상수 포지셔널 재업로드(청크당 <0.05%), Demucs `wav` 3-pass 정규화(수 ms 미만), `BeatAnalyzer` 마지막 청크 멜 재사용(외부 `logmel.onnx` receptive field 미보장).
 
-| 백엔드 | 입력 | 수정 전 (`main`) 시간 | 수정 후 시간 | 변화율 | 수정 전 피크 RSS | 수정 후 피크 RSS | 출력 일치 (바이트 / SNR · 최대 오차 · 상관계수) |
+---
+
+## 2. `perf/demucs-graph-safe` — Demucs GGUF 안전 그래프 정리
+
+- **브랜치 / 커밋**: `perf/demucs-graph-safe` (`f878278`) vs 기준선 `main` (`786a950`)
+- **수정 범위**: `app/src/main/cpp/htdemucs/htdemucs.cpp` **1개 파일 (`+7 / -8`줄)**
+- **실기기 검증 일시**: 2026-12-25 (`SM-S931N`)
+
+### 2.1 배경 및 변경 3건
+
+기존 `htdemucs.cpp`는 Apple Metal 제약 기준으로 작성된 원본 `stems.cpp` 우회 구현을 그대로 유지해, Android(Vulkan · CPU)에서도 청크마다 불필요한 복사·롤 연산을 반복하고 있었고 OpenCL에서는 `ROLL` 연산 때문에 그래프 검증 단계에서 차단되어 있었다.
+
+핀 고정 `ggml`(`4b326040`)의 Vulkan·OpenCL·CPU 백엔드 소스를 감사한 결과, **수치 변화나 하드웨어 트레이드오프가 전혀 없는 3건**만 먼저 분리해 적용했다.
+
+| # | 위치 (`htdemucs.cpp`) | 변경 전 (`main`) | 변경 후 (`perf/demucs-graph-safe`) | 절감 연산·트래픽 (청크당) | 백엔드 호환성 검증 (`ggml 4b326040`) |
+|---|---|---|---|---|---|
+| 1 | `group_norm_rows()` (`L112`) | `ggml_cont(ctx, ggml_permute(ctx, y, 0, 2, 1, 3))` 후 `ggml_mul` | `ggml_permute(ctx, y, 0, 2, 1, 3)` 직접 `ggml_mul` 입력 | `CONT` **−32개**, 복사 382.5 MiB (**~765 MiB VRAM R/W**) | `ggml_mul`이 새 연속 텐서 생성; Vulkan `mul.comp`·CPU `apply_binary_op`·OpenCL `kernel_mul` 모두 비연속 `src0` 스트라이드 지원 (`w`가 `[1,1,C]`라 OpenCL `bcast_row`의 `ggml_is_contiguous(src0)` assert 미진입) |
+| 2 | `conv_tr()` (`L169-175`) | `ggml_roll(ggml_pad(hi, ...), ...)` (우측 패딩 후 롤) | `ggml_pad_ext(ctx, hi, ...)` 1회 (좌측 0-패딩) | `ROLL` **−8개**, **~100 MiB R/W**, OpenCL 유일 미지원 연산 `ROLL` 제거 | Vulkan `pad.comp`·CPU `ggml_pad_ext` 모두 `lp0`/`lp1` 지원 확인 |
+| 3 | `attention()` (`L221-226`) | `v = heads(linear(...))` 후 `vt = cont(permute(v, 1, 0, 2, 3))` (이중 복사) | `vt = cont(permute(reshape_3d(v, hd, kHeads, Nk), 1, 2, 0, 3))` 1회 통합 | `CONT` **−10개**, `PERMUTE` **−10개**, **45~60 MiB R/W** | `[hd, H, Nk]` → `[Nk, hd, H]` 축 매핑 비트 동치 (`ggml.c:4024-4032`) |
+
+- **총 그래프 노드 수 실측 변화**:
+  - Demucs 4스템: `1,873 → 1,813` (**−60 노드, −3.2%**)
+  - Demucs 6스템: `1,865 → 1,805` (**−60 노드, −3.2%**)
+
+### 2.2 함께 감사했으나 보류 / 기각한 Demucs 그래프 항목
+
+이 브랜치의 사전 감사(`ggml 4b326040` 소스 검토)에서 함께 검토했지만 **리스크 또는 실기기 A/B 필요로 이 브랜치에 넣지 않은 항목**은 다음과 같다.
+
+- **`ggml_conv_2d_direct` 전환 (보류)**: 단일 최대 216 MiB(청크당 ~1.25 GiB) `im2col` 트래픽 제거 잠재력은 크나, Vulkan `coopmat1` 경로가 `ggml_prec_set_acc(F32)`를 무시하고 **FP16 누산(`f16acc`)**을 강제하며 `dconv` 좁은 채널(`OC=6, 12, 24`)에서 `BS_K=64` 타일 낭비 가능성이 있음 → 별도 브랜치로 실기기 SNR·속도 A/B 검증 후 결정.
+- **`ggml_flash_attn_ext` 적용 (보류)**: `kq` 트래픽(청크당 2.88 GiB, 단일 128 MiB) 절감 여지가 크나, OpenCL FA가 6스템 `hd=48`을 미지원(`{40, 64, 80, ...}`만 지원) → `supports_op` 기반 폴백 분기 및 실기기 SNR·속도 검증 필요.
+- **Demucs OpenCL 개방 (`ModelCatalog.kt` `openCl = false` 유지, 보류)**: `ROLL` 제거로 그래프 검증 1차 차단자는 사라졌으나, 핀 고정 `ggml-opencl.cpp:22157-22202` `ggml_cl_pad`의 `int`→`sizeof(cl_ulong)` 스택 UB, `dconv` 소형 `MUL_MAT`의 GEMV 폴백, 엔진 종료 후 ~436 MB GPU 메모리 잔류 트레이드오프를 실기기 검증 후 결정.
+- **추가 기각 2건**:
+  - `group_norm_rows()` 입력 `p = ggml_cont(permute(x, ...))` (`L108`): `GROUP_NORM`이 연속 입력 필수라 제거 불가.
+  - `attention()`의 `q`/`k` `heads()` `ggml_cont` (`L219-220`): 제거해도 Vulkan/OpenCL `mul_mat` 내부에서 `copy_to_contiguous`를 재실행해 절감 효과 0.
+
+### 2.3 실기기 검증 방법 (`SM-S931N`)
+
+- **바이너리**: 설치된 앱(`com.bandmr.app`)과 동일한 NDK Release 컴파일 플래그(`-O3 -DNDEBUG -std=gnu++17`, 선택 ARM ISA 플래그 없음) 및 앱의 `.cxx/Release` 정적 `ggml` 라이브러리(`libgguf_backend.a`, `libggml*.a`, `-Wl,--wrap=exit`)로 `main`과 `perf/demucs-graph-safe`의 독립 `arm64-v8a` 실행 파일을 각각 빌드.
+- **환경 일치**: `GGML_VK_MAX_NODES_PER_SUBMIT=20`, `threads=4`, `segment_samples=262144` 고정, 모델은 `model-v4` 배포 파일(`htdemucs-42M-v1.0-F16.gguf`, `htdemucs_6s-27M-v1.0-F16.gguf`) 사용.
+- **입력 오디오**: 결정론적 44.1 kHz 스테레오 복합 신호(킥 트랜지언트·베이스·스테레오 코드·보컬 대역 FM 포만트·하이햇 노이즈). `HTDemucs`는 고정 shape 그래프이므로 연산 시간은 입력 파형과 무관하다.
+- **검증 구성**:
+  1. **출력 정확성 비교**: 4개 조합(4·6스템 × Vulkan·CPU)의 float32 원시 출력과 PCM16 변환 결과를 스템별 전수 비교.
+  2. **1차 교차 벤치마크 (원본 무수정 바이너리)**: Vulkan 7구간(30초) × ABBA-AB(각 3회), CPU 3구간 × ABBA(각 2회).
+  3. **2차 5단계 분리 프로파일링 (ABBA)**: 1차에서 확인된 열 쓰로틀링과 단일 스레드 STFT/iSTFT의 CPU 코어 스케줄링 편차를 분리하기 위해, `stft / tensor_set / graph_compute / tensor_get / istft` 5단계를 개별 계측(Vulkan 3구간 × ABBA, CPU 2구간 × ABBA, 실행 간 10~25초 휴식).
+
+### 2.4 결과물(출력) 일치성 검증 — **저하 0 (전수 비트 동일)**
+
+실기기 `SM-S931N`에서 `main`과 `perf/demucs-graph-safe`의 출력을 비교한 결과, **4개 조합 전 스템 총 26,214,400개 float32 샘플이 단 1비트도 차이 없이 완전히 동일**했다 (`non_finite = 0`).
+
+| 모델 / 백엔드 | 비교 분량 (총 샘플 수) | float32 비트 일치 | `max_abs` (f32) | SNR (dB) | 상관계수 `r` | PCM16 최대/평균 차이 | 다른 샘플 수 |
+|---|---:|---|---:|---:|---:|---:|---:|
+| Demucs 4스템 · Vulkan | 3구간 (6,291,456) | **True (0 byte)** | `0.000e+00` | `∞` | `1.0000000000` | `0 / 0.0000 LSB` | `0` (0.0000%) |
+| Demucs 6스템 · Vulkan | 3구간 (9,437,184) | **True (0 byte)** | `0.000e+00` | `∞` | `1.0000000000` | `0 / 0.0000 LSB` | `0` (0.0000%) |
+| Demucs 4스템 · CPU (4T) | 2구간 (4,194,304) | **True (0 byte)** | `0.000e+00` | `∞` | `1.0000000000` | `0 / 0.0000 LSB` | `0` (0.0000%) |
+| Demucs 6스템 · CPU (4T) | 2구간 (6,291,456) | **True (0 byte)** | `0.000e+00` | `∞` | `1.0000000000` | `0 / 0.0000 LSB` | `0` (0.0000%) |
+
+*(사전 호스트 `ggml-cpu` 서브그래프 5개 케이스 비교에서도 동일하게 0 byte 차이 확인.)*
+
+### 2.5 성능 실측 결과
+
+#### A. 5단계 분리 프로파일링 (ABBA, 핵심 — 순수 `graph_compute` 비교)
+
+첫 청크는 Vulkan 커맨드 버퍼 초기화·JIT 비용이 포함되므로, 정상 동작 비교는 **2~3번째 워밍업 이후(비쓰로틀 정상 클럭) 구간**을 기준으로 본다.
+
+| 모델 / 백엔드 | 실행 (순서 · 온도) | 노드 수 | `stft` (ms) | `set` (ms) | **`graph_compute` (ms)** (청크 1 / 2 / 3) | `get` (ms) | `istft` (ms) | `VmHWM` (MiB) |
+|---|---|---:|---:|---:|---|---:|---:|---:|
+| **4스템 · Vulkan** | `vk4_1` `main` (37.8℃) | 1,873 | 32.9~34.6 | 0.8~3.3 | 2601.7 / **2425.6 / 2422.3** | 9.9~14.8 | 91.1~109.0 | 320.4 |
+| **4스템 · Vulkan** | `vk4_2` `safe` (38.5℃) | 1,813 | 51.5~55.6 | 0.9~5.3 | 2634.6 / **2420.2 / 2395.5** | 12.5~20.2 | 133.2~144.3 | 320.5 |
+| **4스템 · Vulkan** | `vk4_3` `safe` (38.9℃) | 1,813 | 51.7~53.9 | 0.9~4.9 | 2623.7 / **2405.4 / 2407.0** | 12.7~40.3 | 135.0~142.2 | 312.5 |
+| **4스템 · Vulkan** | `vk4_4` `main` (39.3℃) | 1,873 | 59.7~61.7 | 0.9~5.7 | 2711.9 / 2605.5 / 5474.7 *(쓰로틀)* | 17.2~21.1 | 157.8~160.2 | 313.3 |
+| **6스템 · Vulkan** | `vk6_1` `main` (38.7℃) | 1,865 | 35.0~37.4 | 0.7~3.7 | 2287.7 / **2122.7 / 2135.3** | 12.3~19.7 | 131.5~132.0 | 326.6 |
+| **6스템 · Vulkan** | `vk6_2` `safe` (39.2℃) | 1,805 | 41.2~50.9 | 0.8~4.6 | 3518.7 / 2717.4 *(쓰로틀)* / **2112.7** | 14.4~26.4 | 161.6~199.8 | 326.4 |
+| **6스템 · Vulkan** | `vk6_3` `safe` (39.1℃) | 1,805 | 39.0~47.3 | 0.8~4.1 | 2743.8 / 2354.4 / 2354.3 *(중간 클럭)* | 12.9~20.3 | 147.3~151.5 | 326.2 |
+| **6스템 · Vulkan** | `vk6_4` `main` (38.9℃) | 1,865 | 33.2~34.3 | 0.7~2.9 | 2405.0 / 2284.8 / 2271.4 *(중간 클럭)* | 12.0~18.7 | 125.9~143.2 | 327.2 |
+| **4스템 · CPU (4T)** | `main` 2회 합산 (38.6~39.5℃) | 1,873 | 32.5~77.8 | 0.9~5.7 | 4490.4, 5099.7, 7257.9, 7900.7 (평균 6187.2) | 10.6~18.3 | 123.7~207.9 | 559.1~559.4 |
+| **4스템 · CPU (4T)** | `safe` 2회 합산 (39.1~39.4℃) | 1,813 | 43.9~76.5 | 0.8~6.6 | 6567.5, 4868.8, 6885.5, 6647.9 (평균 6242.4) | 9.5~16.2 | 115.6~207.5 | 562.9~563.1 |
+| **6스템 · CPU (4T)** | `main` 2회 합산 (39.2~39.6℃) | 1,865 | 44.2~78.8 | 0.8~7.1 | 4253.2, 5357.8, 5862.4, 5556.2 (평균 5257.4) | 14.4~25.8 | 169.2~306.0 | 551.2 |
+| **6스템 · CPU (4T)** | `safe` 2회 합산 (39.4~39.5℃) | 1,805 | 49.0~79.0 | 0.8~7.1 | 6267.5, 6077.8, 5415.2, 4473.5 (평균 5558.5) | 15.7~25.6 | 183.9~269.0 | 551.0~551.1 |
+
+#### B. 1차 7구간(30초) 연속 교차 벤치마크 (원본 무수정 바이너리) 요약
+
+초기 28.2℃ 덤프 실행 및 31.7~39.2℃ ABBA-AB 연속 실행에서 관찰된 비쓰로틀 구간 중앙값과 전체 추이:
+
+| 모델 / 백엔드 | 비쓰로틀(정상 클럭) 청크 중앙값 (`main` → `safe`) | 비고 (열 쓰로틀링 · CPU 스케줄링 영향) |
+|---|---|---|
+| **4스템 · Vulkan** (28.2℃ 초기) | `2571.3 ms → 2550.5 ms` (최소 `2553.4 → 2533.6 ms`, **−20 ms**) | 초기 저온 조건에서는 전체 `process()`도 약 20~38 ms 단축 |
+| **4스템 · Vulkan** (31.7~38.3℃ 연속) | `2549.9~2578.8 ms` vs `2584.2~2655.5 ms` | 연속 실행 시 배터리 온도 35℃+에서 후반 청크 4.8~6.3초 열 쓰로틀링 발생; 단일 스레드 STFT/iSTFT가 Prime vs Performance 코어에 배치되며 ±60~100 ms 편차 발생 |
+| **6스템 · Vulkan** (37.4~39.2℃ 연속) | `2311.2~2319.1 ms` → `2301.5 ms` (**−10~18 ms**) | 정상 클럭 구간에서 소폭 우세, 전체적으로는 열 클럭 변동(2.3~5.4초)이 압도 |
+| **4스템 · CPU (4T)** (38.8~40.8℃) | 3구간 합계 평균 `21.58초 → 19.03초` | 1차에서는 `safe` 우세, 2차 5단계 측정에서는 오차 범위 내 동등(온도 39~40℃ CPU 클럭 변동 ±20%가 그래프 절감폭을 덮음) |
+| **6스템 · CPU (4T)** (40.3~40.9℃) | 3구간 합계 평균 `17.77초 → 20.00초` | 동일하게 고온 CPU 클럭 변동 범위 내 |
+
+#### C. 실측에서 확인된 부수적 발견 (후속 최적화 기준 데이터)
+
+5단계 분리 계측을 통해 Demucs GGUF(Vulkan) 1청크의 실제 시간 구성이 처음으로 정밀 분해되었다:
+- `graph_compute` (Vulkan GPU): **~2,110~2,425 ms** (약 **91~95%**)
+- `stft` + `istft` (단일 스레드 `double` CPU): 4스템 **~124~220 ms** (코어 클럭에 따라 변동), 6스템 **~166~250 ms** (약 **5~9%**, 44구간 기준 약 **5.5~11.0초**)
+- `tensor_set` + `tensor_get`: **~11~15 ms** (<0.6%)
+
+### 2.6 최종 판정 — "하는 게 무조건 이득인가?"
+
+**판정: 예, 단점이 없고 리스크가 0이므로 반영하는 것이 이득입니다. 다만, 단독 체감 속도 향상은 매우 작습니다.**
+
+1. **결과물 저하 0 (확정)**: 실기기 Vulkan·CPU × 4·6스템 전수 2,621만 샘플 **float32 비트 단위 100% 일치 (0 byte, 0 LSB)**, `non_finite = 0`.
+2. **코드 품질 개선**: 1개 파일 `+7 / -8`줄(순 `−1`줄)로 Apple Metal 우회 코드(`pad+roll`, 중복 `cont`)를 걷어내 오히려 간결해졌으며 오버엔지니어링 없음.
+3. **실제 성능 개선 폭**:
+   - 그래프 노드 `−60개(−3.2%)`, 청크당 메모리 트래픽 약 `0.9 GB` 감소.
+   - 비쓰로틀 정상 클럭 기준 순수 Vulkan `graph_compute` **약 −16~18 ms/청크 (−0.7~0.8%)** 단축 (3분 15초 44구간 기준 약 **−0.7~0.8초**).
+   - Adreno 830의 높은 메모리 대역폭 대비 0.9 GB 절감의 이론적 상한이 애초에 ~15 ms 수준이며, 실사용에서는 GPU/CPU 열 쓰로틀링(±100~3,000 ms)과 STFT/iSTFT 코어 스케줄링(±60 ms) 편차에 묻히는 작은 폭이다.
+   - 피크 메모리(`VmHWM`)는 Vulkan `312~327 MiB`·CPU `551~563 MiB`로 수정 전과 사실상 동등.
+4. **전략적 가치**: 단독으로 체감 속도를 크게 끌어올리는 패치는 아니지만, **무손실 코드 정리 + OpenCL 1차 차단 연산(`ROLL`) 선제 제거 + 확실한 소폭(~0.7%) 경량화**이므로 그대로 머지해도 손해가 전혀 없다. Demucs GPU에서 두 자릿수 % 단위 단축이 필요하다면 별도 검증이 필요한 보류 항목(`ggml_conv_2d_direct`, `ggml_flash_attn_ext`)이 본체다.
+
+---
+
+## 3. `perf/demucs-stft` — Demucs GGUF CPU STFT/iSTFT 최적화
+
+- **브랜치 / 커밋**: `perf/demucs-stft` (`08f7144` → `83d8ec2` → `39d160a` → `15e0263`, `main` `9e9119d` 병합 기준) vs 기준선 `main` (`9e9119d`, 안전 그래프 정리 반영 상태)
+- **수정 범위**: 4개 파일 (`+391 / -137`줄) — `app/src/main/cpp/htdemucs/{stft.h,htdemucs.cpp,htdemucs.h}`, `app/src/main/cpp/htdemucs_jni.cpp`
+- **실기기 검증 일시**: 2026-12-25 (`SM-S931N`)
+
+### 3.1 변경 요약 및 코드 리뷰·교차 검증 결과
+
+1. **`RealFFT` (`stft.h`)**: 기존 `std::complex<double>` 4096-pt 복소수 FFT를 실수 신호 전용 packed `N/2`(2048-pt) `float` radix-2 SoA(실수/허수 분리 배열) FFT/IRFFT로 교체하고, 비트 반전을 입력 패킹 단계에 통합(`arm64-v8a` 기본 NEON 자동 벡터화 활용, 전역 ARM ISA 플래그 없음).
+2. **`DemucsStftPlan` (`stft.h`)**: `segment_samples = 262144` 고정 규격을 이용해 정규화 Hann 주기 창(`win_norm_`)과 overlap-add 역포락선(`inv_env_`)을 세션 초기화 시 `double` 정밀도로 1회 사전 계산·캐시하고, `reflect_pad_into`를 `memcpy` 기반 3구간으로 단순화.
+3. **세션 버퍼 재사용 + 멀티스레드 병렬화 (`htdemucs.cpp`, `htdemucs_jni.cpp`)**: `HTDemucs::Impl`에서 `mag`/`wav`/`ox`/`oxt` 및 워커별 `DemucsStftScratch`를 세션 단위로 재사용해 매 청크 대형 할당 제거. JNI `threads`(기본 4, GPU 모드 포함)로 STFT(2ch) 및 iSTFT(`S×2`ch)를 `run_parallel`로 병렬 실행.
+4. **독립 서브에이전트 2단계 교차 검증 결과 (PASS)**:
+   - 수식 동치성(packed Real-FFT 정/역변환·DC/Nyquist/`M/2`/켤레 대칭·`2Z[k]` 스케일 `1.0`·`inv_env_`·`reflect_pad_into`), 스레드/예외 안전성, 경계 조건, `AGENTS.md` 규칙 모두 이상 없음.
+   - 추가 검토로 `run_parallel`의 `errors` 선언을 `workers` 위로 올려 C++ RAII 소멸 순서를 수명 의존과 일치시킴(`15e0263`).
+   - `DemucsStftPlan` 생성자 본문의 `if (nfft < 8 || (nfft & (nfft - 1)) != 0)` 및 `time_branch` `double` 역정규화는 국소 가독성·자기완결적 불변식·정밀도 보존을 위해 유지하기로 판정.
+
+### 3.2 실기기 결과물(출력) 일치성 검증 (`SM-S931N`)
+
+기기 내 C++ 비교 도구(`compare_f32`)로 `main` (`double` 직렬 STFT) vs `perf/demucs-stft` (`float` 병렬 STFT) 출력 전수 비교 (`non_finite = 0` 전 조합 확인):
+
+| 모델 / 백엔드 | 비교 대상 | 분량 (총 샘플) | 활성 스템 f32 SNR (dB) | 최소 상관계수 `r` | 최악 `diff_rms` (dBFS) | PCM16 `max_lsb` / `mean_lsb` | 비고 |
 |---|---|---:|---:|---:|---:|---:|---|
-| OpenCL (캐시) | 30초 (10구간) | TODO (기존 34.42초 / 구간 3.42초) | TODO | TODO | TODO (기존 533~562 MiB) | TODO | TODO |
-| OpenCL (캐시) | 3분+ 실제 곡 | TODO | TODO | TODO | TODO | TODO | TODO |
-| Vulkan | 30초 (10구간) | TODO | TODO | TODO | TODO | TODO | TODO |
-| CPU (4스레드) | 30초 (10구간) | TODO | TODO | TODO | TODO | TODO | TODO |
+| **4스템 · CPU (4T)** | `main` vs `stft(4T)` | 2구간 (4,194,304) | **103.6 ~ 130.9** | `1.0000000000` | −119.0 | **1** / `0.0003~0.0014` | 다른 샘플 0.03~0.14% |
+| **6스템 · CPU (4T)** | `main` vs `stft(4T)` | 2구간 (6,291,456) | **117.1 ~ 133.9** *(주 3스템)* | `1.0000000000` | −118.5 | **1** / `0.0008~0.0015` | 저레벨 3스템 `diff_rms` −125.6~−126.7 dBFS, `max 1 LSB` (`mean 0.0002~0.0003`) |
+| **4스템 · Vulkan** | `main` vs `stft(4T)` | 3구간 (6,291,456) | **55.4 ~ 70.8** | `0.9999985726` | −79.2 | **5~34** / `0.13~2.52` | 기존 `GGUF CPU↔GPU` 편차(57~70 dB, max 33 LSB)와 동급 |
+| **6스템 · Vulkan** | `main` vs `stft(4T)` | 3구간 (9,437,184) | **62.5 ~ 69.5** *(주 3스템)* | `0.9999997211` | −83.4 | **21~29** / `1.31~1.62` | 저레벨 3스템(합성 입력 내 무음 근접) `diff_rms` −93.2~−93.8 dBFS, `max 3~4 LSB` |
+| **6스템 · Vulkan (결정성)** | `stft(1T)` vs `stft(4T)` | 1구간 (3,145,728) | **`∞` (0 byte)** | `1.0000000000` | `−∞` | **0** / `0.00000` | 스레드 수 무관 100% 비트 일치 |
 
-### 2.2 단계별 타이밍 계측 TODO (BS-Roformer · Demucs GGUF 공통)
+#### CPU(`103.6~133.9 dB`, `max 1 LSB`)와 Vulkan(`55.4~70.8 dB`, `max 34 LSB`)의 오차 차이 원인 규명
+- 동일한 두 바이너리가 **CPU에서는 전체 신경망 통과 후에도 `max_abs ≤ 2.0e-6` (4스템 `1.2e-6`, 6스템 `2.0e-6`, 전 스템 `max 1 LSB`)** 으로 일치하므로, 새 STFT/iSTFT 자체의 수치 정확도와 버퍼 재사용 무결성은 완벽하다.
+- Vulkan에서만 차이가 `~1e-3` 수준으로 나타나는 이유는 핀 고정 `ggml-vulkan.cpp:7578-7584`에서 `conv2d`의 `ggml_mul_mat(im[F32], k[F16])` 실행 시 `(F32, F16)` 전용 파이프라인이 없어(`mmp_map == nullptr`) **`src0(im, F32)`를 내부적으로 `F16`으로 캐스팅**하기 때문이다. STFT 입력의 `~1e-7` 차이가 10비트 가수부 `F16` 반올림 경계를 넘나들면서, 기존 `docs/onnx-gguf-runtime-benchmark.md` 4장의 `GGUF CPU ↔ GGUF GPU` 고유 편차(SNR 57~70 dB, RMS −80 dBFS, max 33 LSB)와 동일한 크기의 차이가 발생한다. 청감상 구분 불가능한 수준이다.
 
-- [ ] `STFT / tensor_set / graph_compute / tensor_get / PostProcess+iSTFT` 구간별 ms 계측 추가 후 기록
+### 3.3 실기기 5단계 분리 성능 실측 (`SM-S931N`, ABBA + 1T vs 4T)
 
-| 모델 / 백엔드 | STFT (ms) | tensor_set (ms) | graph_compute (ms) | tensor_get (ms) | PostProcess+iSTFT (ms) | 합계 (ms/구간) |
-|---|---:|---:|---:|---:|---:|---:|
-| BS-Roformer OpenCL (전) | TODO | TODO | TODO | TODO | TODO | TODO |
-| BS-Roformer OpenCL (후) | TODO | TODO | TODO | TODO | TODO | TODO |
-| Demucs GGUF 4스템 Vulkan (전) | TODO | TODO | TODO | TODO | TODO | TODO |
-| Demucs GGUF 4스템 Vulkan (후) | TODO | TODO | TODO | TODO | TODO | TODO |
-| Demucs GGUF 6스템 Vulkan (전) | TODO | TODO | TODO | TODO | TODO | TODO |
-| Demucs GGUF 6스템 Vulkan (후) | TODO | TODO | TODO | TODO | TODO | TODO |
+안정 구간(Vulkan 2~3번째 청크 · CPU 1~2번째 청크, 온도 36.3~38.2℃) 기준 청크별 실측 비교:
 
-### 2.3 후속 최적화 전후 비교 TODO (Demucs STFT/iSTFT · `GGML_LLAMAFILE` · 그래프 변경)
+| 모델 / 백엔드 | 변형 (스레드) | `stft` (ms) | `set` (ms) | `graph` (ms) | `get` (ms) | `istft` (ms) | **CPU DSP 합계 (`stft+get+istft`)** | **전체 청크 (`total`)** | 피크 `VmHWM` (MiB) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **4스템 · Vulkan** | `main` (직렬) | 32.5~58.2 | 0.8~1.0 | 2396~2405 | 8.1~11.8 | 84.9~150.4 | **125.9 ~ 220.3** | 2531 ~ 2625 | 317.7~318.0 |
+| **4스템 · Vulkan** | **`stft` (4T)** | **17.4~29.0** | 0.8~1.3 | 2396~2409 | **2.9~3.0** | **25.4~28.4** | **47.5 ~ 57.3 (평균 3.2×)** | **2447 ~ 2467 (−73~158 ms)** | **304.5~305.4 (−13 MiB)** |
+| **4스템 · Vulkan** | `stft` (1T) | 25.4 | 0.8 | 2397~2412 | 2.9 | 41.0~41.3 | 69.3 ~ 69.6 | 2467 ~ 2482 | 302.0 |
+| **6스템 · Vulkan** | `main` (직렬) | 41.3~58.7 | 0.8~0.9 | 2106~2111 | 13.5~17.2 | 151.4~220.1 | **206.3 ~ 296.0** | 2313 ~ 2407 | 330.0~330.7 |
+| **6스템 · Vulkan** | **`stft` (4T)** | **26.3~40.0** | 1.2~1.6 | 2105~2111 | **3.9~4.0** | **34.7~38.0** | **65.1 ~ 79.2 (평균 3.5×)** | **2175 ~ 2186 (−135~222 ms)** | **317.6~317.8 (−12 MiB)** |
+| **6스템 · Vulkan** | `stft` (1T) | 25.8~26.2 | 0.8 | 2106~2108 | 3.9~4.0 | 64.2~64.3 | 94.1 ~ 94.4 | 2200 ~ 2203 | 314.9 |
+| **4스템 · CPU (4T)** | `main` (직렬) | 58.0~66.5 | 0.9~5.5 | 6227~6572 | 14.1~16.1 | 158.1~180.9 | **232.2 ~ 256.3** | 6461 ~ 6818 | 565.7~566.0 |
+| **4스템 · CPU (4T)** | **`stft` (4T)** | **26.4~36.4** | 1.1~6.8 | 6449~7148 | **2.6~3.1** | **28.1~36.4** | **62.2 ~ 75.3 (평균 3.4×)** | (CPU 그래프 클럭 편차 ±500 ms) | **554.9~555.0 (−11 MiB)** |
+| **6스템 · CPU (4T)** | `main` (직렬) | 59.6~69.7 | 0.8~6.1 | 5462~6264 | 20.1~21.0 | 232.8~239.2 | **312.9 ~ 327.2** | 5782 ~ 6597 | 554.3~554.4 |
+| **6스템 · CPU (4T)** | **`stft` (4T)** | **26.5~36.2** | 0.9~6.4 | 5565~5741 | **3.9~4.4** | **36.1~43.8** | **73.7 ~ 76.4 (평균 4.3×)** | **5641 ~ 5815 (−200~400 ms)** | **543.1~543.2 (−11 MiB)** |
 
-- [ ] Demucs GGUF STFT/iSTFT 전후 (30초 + 3분+ 실제 곡, 4·6스템 Vulkan/CPU, `double` 기준 대비 SNR/LSB)
-- [ ] `GGML_LLAMAFILE=ON` 전후 (Demucs CPU · BS-Roformer CPU)
-- [ ] `BeatAnalyzer` 4스레드 + 홀수 탭 FIR 전후
-- [ ] Demucs GGUF 그래프 변경 (`ggml_pad_ext`, `ggml_conv_2d_direct`, `dconv`, `attention`, Vulkan FA, OpenCL) 전후
-- [ ] BS-Roformer `glu_b = ggml_cont` 제거 및 Transformer 2D 평탄화 A/B 실측
+#### 핵심 관찰
+- **단계별 분해 효과**: `istft`가 4스템 `85~150 ms → 41 ms(1T) → 25~28 ms(4T)`, 6스템 `151~220 ms → 64 ms(1T) → 35~38 ms(4T)`로 줄어, **packed `float` Real-FFT 전환(2.1~3.7×) + 4스레드 병렬화(추가 1.5~1.8×)** 양쪽 모두 실기기에서 명확히 작동했다.
+- **`tensor_get` 부수 단축**: `ox` 세션 버퍼 재사용으로 매 청크 **32 MiB(4스템) / 48 MiB(6스템)** 할당/page-fault/zero-fill(`ox+oxt` 합계 40/60 MiB)이 사라져 `get` 시간도 `8.1~21.0 ms → 2.6~4.4 ms` (**3~6×**) 줄었다.
+- **피크 RAM 절감**: 워커 스크래치 4개(~4.2 MiB)를 두는데도 기존 `std::vector<cplx>`(8.0 MiB) + `double` OLA/env(4.1 MiB) + 매 청크 대형 임시 버퍼 피크가 제거되어 **전 조합에서 `VmHWM`이 오히려 11~13 MiB 감소**했다.
+- **실제 곡(3분 15초, 44구간) 환산 단축**:
+  - Demucs 4스템 Vulkan: 청크당 **−73~158 ms** (ABBA 평균 **−119 ms**) → 44구간 **약 3.2~7.0초 (평균 5.2초, −3~6%)**
+  - Demucs 6스템 Vulkan: 청크당 **−135~222 ms** → 44구간 **약 5.9~9.8초 (−6~9%)**
+  - Demucs 6스템 CPU: 청크당 **−240 ms** → 44구간 **약 10.5초 단축 (−4%)**
+
+### 3.4 최종 판정 — "하는 게 무조건 이득인가?"
+
+**판정: 예, 강력 채택 권장.**
+
+- CPU DSP 구간(`stft + get + istft`) **평균 3.2~4.3배 단축** → 3분 15초 실제 곡에서 Vulkan 기준 **약 3.2~9.8초 단축**, 6스템에서 특히 효과가 크다.
+- 피크 메모리(`VmHWM`)도 **11~13 MiB 감소**해 오히려 가벼워진다.
+- 음질 저하 없음(CPU `max 1 LSB` · SNR 103.6~133.9 dB, Vulkan은 기존 `CPU↔GPU` 고유 편차와 동일한 SNR 55.4~70.8 dB, `1T ≡ 4T` 0-bit 결정성 확인).
+- 코드 리뷰 및 독립 서브에이전트 교차 검증 PASS, 오버엔지니어링 없음.
+
+---
+
+## 4. 후속 브랜치 및 미착수 항목 실측 기록 슬롯
+
+*(아래 항목들은 각 브랜치 검토 및 실기기 실측 시 이 문서에 이어서 기록한다.)*
+
+### 4.1 `perf/bs-roformer-mask-cpu` — BS-Roformer MaskEstimator 연속 입력 + CPU/iSTFT/JNI (`TODO: 코드 정리 · 실기기 실측`)
+
+- **상태**: 구현·호스트 검증 완료 (`c4e42ea`), 소소한 정리 및 실기기 실측 대기
+- **실측 항목**: OpenCL(캐시 히트) · Vulkan(`max_nodes=20` TDR 재발 여부 포함) · CPU(4스레드) 전후 추론 시간·피크 RSS·출력 일치성
+
+### 4.2 미착수 / 보류 항목 (`TODO`)
+
+- [ ] `ggml-cpu` 빌드 설정 (`GGML_LLAMAFILE=ON`, `arm64-v8a` 베이스라인 호환성 확인 + Demucs/BS-Roformer CPU 실측)
+- [ ] `BeatAnalyzer` 4스레드 + 하프밴드 FIR 홀수 탭 순회
+- [ ] 보류 GPU 그래프 항목 A/B (BS-Roformer `glu_b cont` 제거 · Transformer 2D 평탄화, Demucs `ggml_conv_2d_direct` · `ggml_flash_attn_ext` · OpenCL 개방)
