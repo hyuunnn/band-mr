@@ -384,7 +384,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
     const int DIM_HEAD = dim_head_;
     const int DIM_INNER = HEADS * DIM_HEAD;
     // On Vulkan (Adreno), non-contiguous Q/K/V views hurt ggml_flash_attn_ext memory access
-    // (1.85x faster FA kernels, ~-9~10.6% unthrottled chunk time on SM-S931N, 0-bit identical).
+    // (1.85x faster FA kernels, -8.9~10.6% unthrottled chunk time on SM-S931N, 0-bit identical).
     // Keep OpenCL and CPU on direct views so their graphs remain unchanged.
     const bool cont_fa_inputs = (backend_kind_ == kGgufBackendVulkan);
 
