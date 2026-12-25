@@ -311,9 +311,9 @@ void run_parallel(int count, int max_workers, Fn&& fn) {
         for (int i = 0; i < count; ++i) fn(0, i);
         return;
     }
+    std::vector<std::exception_ptr> errors(static_cast<size_t>(n_workers));
     std::vector<std::thread> workers;
     workers.reserve(static_cast<size_t>(n_workers - 1));
-    std::vector<std::exception_ptr> errors(static_cast<size_t>(n_workers));
     for (int w = 1; w < n_workers; ++w) {
         try {
             workers.emplace_back([w, n_workers, count, &fn, &errors]() {
