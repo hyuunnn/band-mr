@@ -15,7 +15,7 @@
 |---|---|---|---|---|---|
 | **`perf/demucs-graph-safe`** (`f878278`) | `htdemucs.cpp` 안전 그래프 정리 3건 | **실기기 검증 완료** | **100% 비트 동일** (`0 byte`, `0 LSB`, 4조합 2,621만 샘플) | 노드 `−60`(−3.2%), 비쓰로틀 Vulkan `graph_compute` **−16~18 ms/청크 (−0.7~0.8%)** | **채택 권장** (리스크 0, 코드 간결화, 단독 체감은 극소폭) |
 | **`perf/demucs-stft`** (`15e0263`) | Demucs GGUF CPU STFT/iSTFT 최적화 | **실기기 검증 완료** | CPU **SNR 103.6~133.9 dB (`max 1 LSB`)**, Vulkan **SNR 55.4~70.8 dB**(`F16` matmul 경계), `1T≡4T` **0-bit** | CPU DSP(`stft+get+istft`) **3.2~4.3× 단축**, Vulkan 전체 **−73~222 ms/청크**(44구간 **−3.2~9.8초**), 피크 RAM **−11~13 MiB** | **강력 채택 권장** (속도·메모리 모두 확실한 이득, 음질 저하 없음) |
-| `perf/bs-roformer-mask-cpu` (`c4e42ea`) | BS-Roformer MaskEstimator 연속 입력 + CPU/iSTFT/JNI | 구현 완료 · 실기기 실측 대기 | 호스트 0 byte 일치 | 실기기 TODO | 실측 후 판정 |
+| **`perf/bs-roformer-mask-cpu`** (`ec0c762`) | BS-Roformer MaskEstimator 연속 입력(Vulkan/CPU) + CPU/iSTFT/JNI | **실기기 검증 완료** | **3백엔드 모두 100% 비트 동일** (`0 byte`, `0 LSB`) | **Vulkan −22.0%** (`cpu_sec` 5×↓), **CPU −9.7%**, **OpenCL 평균 −19~33 ms/청크** (`get` 평균 3.5×↓), RAM **−8~9 MiB** | **강력 채택 권장** (3백엔드 모두 무손실 단축·RAM 절감) |
 | `ggml-cpu` (`GGML_LLAMAFILE=ON`) | `CMakeLists.txt` CPU GEMM 가속 | 미착수 | — | — | 미착수 |
 | `BeatAnalyzer` 경량화 | `BeatAnalyzer.kt` 4스레드 + 홀수 탭 FIR | 미착수 | — | — | 미착수 |
 | 보류 GPU 그래프 항목 | Demucs `conv_2d_direct` / `flash_attn_ext` / OpenCL, BS-Roformer `glu_b cont` / 2D 평탄화 | **보류** (트레이드오프·A/B 필수) | — | — | 별도 실측 후 결정 |
@@ -210,16 +210,70 @@
 
 ---
 
-## 4. 후속 브랜치 및 미착수 항목 실측 기록 슬롯
+## 4. `perf/bs-roformer-mask-cpu` — BS-Roformer MaskEstimator 연속 입력 · CPU/iSTFT/JNI 최적화
 
-*(아래 항목들은 각 브랜치 검토 및 실기기 실측 시 이 문서에 이어서 기록한다.)*
+- **브랜치 / 커밋**: `perf/bs-roformer-mask-cpu` (`717bb04` → `27f5709` → `ec0c762`, `main` `aa931f9` 병합 기준) vs 기준선 `main` (`aa931f9`)
+- **수정 범위**: 코드 6개 파일 (`app/src/main/cpp/bs_roformer/{include/bs_roformer/inference.h,src/model.h,src/model.cpp,src/inference.cpp,src/stft.h}`, `app/src/main/cpp/bsroformer_jni.cpp`)
+- **실기기 검증 일시**: 2026-12-25 (`SM-S931N`)
 
-### 4.1 `perf/bs-roformer-mask-cpu` — BS-Roformer MaskEstimator 연속 입력 + CPU/iSTFT/JNI (`TODO: 코드 정리 · 실기기 실측`)
+### 4.1 변경 요약 및 코드 리뷰·교차 검증 결과
 
-- **상태**: 구현·호스트 검증 완료 (`c4e42ea`), 소소한 정리 및 실기기 실측 대기
-- **실측 항목**: OpenCL(캐시 히트) · Vulkan(`max_nodes=20` TDR 재발 여부 포함) · CPU(4스레드) 전후 추론 시간·피크 RSS·출력 일치성
+1. **MaskEstimator 입력 1회 연속화 (`model.h`, `model.cpp`)**:
+   - 루프 진입 전 1회 `ggml_cont(permute(input, 0, 2, 1, 3))`(`[D, T, F, B]`)로 372개 `mlp.0` 입력을 연속화해 Vulkan의 372회 `y_needs_reformat` 복사 셰이더와 CPU의 비연속 스트라이드 우회를 제거.
+   - **실기기 검증으로 밝혀진 OpenCL 예외 처리 (`backend_kind_ != kGgufBackendOpenCl`)**: Adreno OpenCL에서는 `band_in`이 연속이 되면 372개 `mlp.0` 행렬곱이 모두 `adreno_xmem`(`ggml-opencl.cpp:25611-25777`)으로 전환되어 호출마다 `CL_HALF_FLOAT` 이미지 2개·버퍼 1개 생성/해제 오버헤드로 **오히려 `graph`가 +55~130 ms 악화되고 출력 비트 일치도 깨짐(SNR 65.2~71.7 dB)**. OpenCL에서만 기존 비연속 뷰를 유지하도록 분기해 3백엔드 모두 무손실 이득을 달성.
+2. **CPU 후처리·iSTFT·JNI 버퍼 재사용 (`inference.h`, `inference.cpp`, `stft.h`, `bsroformer_jni.cpp`)**:
+   - `EnsureChannelFreqMaps` 사전 매핑 + Pass-1 루프 역전(`t`-외부/`f`-내부)으로 34 MB `mask_output`을 순차 읽기로 전환(부동소수점 누적 순서 유지 → 비트 동일).
+   - `compute_istft`의 `frames_time_domain`(청크당 ~34 MB 복사) 제거(IFFT 직후 직접 overlap-add) + `EnsureIstftWindowSum` 1회 캐시 + `make_padded_window` 헬퍼 통합 + `n_frames <= 0 || expected_len <= 0` 통일.
+   - `ProcessChunkInto` 도입 및 `CpuScratch`/`Session` 단위 대형 버퍼(`mask`, `model_input`, `stft_outputs`, JNI `input`/`output`) 재사용, 미사용 `ProcessChunk()` 래퍼 제거, `written > session->output.size()` 경계 검사 교정.
+3. **독립 서브에이전트 3단계 교차 검증 결과 (PASS)**:
+   - 1차 코드·3백엔드 감사에서 Adreno `adreno_xmem` 발동 위험을 사전 포착하고, 정리 3건(미사용 `ProcessChunk` 제거, `stft.h` 정리, JNI 경계 검사) 반영(`27f5709`).
+   - 2차 필요성 감사(`PASS`) 및 3차 OpenCL 분기 타당성 감사(대안 3개 기각 확인, `kGgufBackendCpu` 상수·주석 보강) 완료.
 
-### 4.2 미착수 / 보류 항목 (`TODO`)
+### 4.2 실기기 결과물(출력) 일치성 검증 (`SM-S931N`)
+
+기기 내 C++ 비교 도구(`compare_bsr`)로 최종 코드(`backend_kind_ != kGgufBackendOpenCl`) vs `main` 출력 전수 비교 (`non_finite = 0` 전 조합 확인):
+
+| 백엔드 | 비교 대상 | 분량 (총 샘플) | float32 비트 일치 | `max_abs` (f32) | SNR (dB) | PCM16 `max_lsb` | 비고 |
+|---|---|---:|---|---:|---:|---:|---|
+| **OpenCL (최종 분기)** | `main` vs `opt` | 2구간 (4,233,600) | **True (0 byte)** | `0.000e+00` | `∞` | **0** | 6스템 전수 0-bit 동일 |
+| **Vulkan (`max_nodes=20`)** | `main` vs `opt` | 2구간 (4,233,600) | **True (0 byte)** | `0.000e+00` | `∞` | **0** | 6스템 전수 0-bit 동일, TDR 무발생 |
+| **CPU (4T)** | `main` vs `opt` | 1구간 (2,116,800) | **True (0 byte)** | `0.000e+00` | `∞` | **0** | 6스템 전수 0-bit 동일 |
+| *(참고: OpenCL 분기 전 `prepack=true`)* | `main` vs `opt(prepack)` | 2구간 (4,233,600) | False | `3.27e-4` | 65.2~71.7 *(주 3스템)* | 8~11 | `adreno_xmem` `CL_HALF_FLOAT` 이미지 양자화 원인 (분기 적용으로 제거됨) |
+
+### 4.3 실기기 5단계 분리 성능 실측 (`SM-S931N`)
+
+#### A. Vulkan (`max_nodes=20`, 2구간) & CPU (4T, 1구간) — 대폭 단축
+
+| 백엔드 | 변형 (초기 온도) | 노드 수 | `stft_prep` (ms) | `graph` (ms) | `get` (ms) | `post_istft` (ms) | **전체 (`total`, ms)** | `cpu_sec` (초) | 피크 `VmHWM` (MiB) |
+|---|---|---:|---:|---|---:|---:|---|---:|---:|
+| **Vulkan** | `main` (36.4℃) | 6,134 | 12.8 / 25.2 | 17,382.5 / 26,256.1 | 19.9 / 14.1 | 163.2 / 148.3 | 17,636.4 / 26,444.5 (**합 44.08초**) | 16.92 | 577.3 |
+| **Vulkan** | **`opt` (37.0℃)** | 6,136 | 15.4 / 22.6 | **13,273.4 / 20,683.3** | 18.5 / **3.2** | 144.3 / 142.2 | **13,537.6 / 20,852.2 (합 34.39초, −22.0%)** | **3.40 (5.0×↓)** | **569.3 (−8.0 MiB)** |
+| **CPU (4T)** | `main` (38.0℃) | 6,134 | 28.1 | 32,873.4 | 12.9 | 193.0 | 33,128.0 (**33.13초**) | 130.95 | 634.9 |
+| **CPU (4T)** | **`opt` (38.0℃)** | 6,136 | 22.5 | **29,711.9** | 12.4 | **168.2** | **29,928.2 (29.93초, −9.7%)** | **118.39 (−12.6s)** | **625.6 (−9.3 MiB)** |
+
+#### B. OpenCL (캐시 히트, 3구간 ABBA, 비쓰로틀 2~3청크 기준) — 분기 전 역효과 vs 최종 분기 순이득
+
+| 테스트 단계 | 변형 (온도) | 노드 수 | `graph` (ms) | `get` (ms) | `post_istft` (ms) | **전체 (`total`, ms)** | `cpu_sec` (초) | 피크 `VmHWM` (MiB) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **분기 전 진단** (34.7~37.1℃) | `main` (`cl_1, cl_4`) | 6,134 | 3,037.2~3,042.0 | 12.6~16.8 | 96.1~117.2 | 3,164.4~3,186.6 | 2.19~2.89 | 535.7~541.0 |
+| **분기 전 진단** | `opt(prepack=true)` (`cl_2, cl_3`) | 6,136 | **3,092.9~3,169.4 (+55~130 ms 악화)** | **1.4~1.5** | 91.0~105.3 | 3,205.7~3,290.6 *(악화)* | 3.63~3.64 *(+1s)* | 527.2~531.9 |
+| **분기 전 진단** | `opt` + `XMEM_GEMM=0` (`cl_noxmem`) | 6,136 | 3,047.5~3,051.4 | 7.2~7.3 | 143.7~166.5 | 3,218.7~3,245.2 *(별도 2구간 실행 시 graph 5.9~7.1s 급증)* | 2.33 | 527.2 |
+| **최종 분기 적용** (38.1~39.6℃) | `main` (`cl_fix_1, cl_fix_4`) | 6,134 | 3,039.9~3,043.3 | 16.4~19.5 | 172.7~218.2 | 3,255.8~3,306.8 | 2.91~3.67 | 536.1~536.8 |
+| **최종 분기 적용** | **`opt` (`cl_fix_2, cl_fix_3`)** | 6,134 | **3,037.4~3,097.3** *(안정 3,037.4~3,039.9)* | **4.2~6.4 (평균 3.5×↓)** | **162.9~188.2** | **3,233.6~3,287.5 (평균 −19~33 ms, 안정 구간 −20~50 ms)** | 3.24~3.44 | **526.9~527.3 (−9.3 MiB)** |
+
+### 4.4 최종 판정 — "하는 게 무조건 이득인가?"
+
+**판정: 예, 강력 채택 권장 (OpenCL 분기 적용 기준).**
+
+- **3개 백엔드 모두 무손실(100% 0-bit 동일) 성능 향상 + 피크 RAM 절감**:
+  - **Vulkan (`max_nodes=20`, 기본 GPU)**: **−22.0% 단축** (30초 10구간 기준 약 **−40초**, 3분 곡 60구간 기준 약 **3~4분 단축** 예상), `cpu_sec` **5배 감소**, RAM **−8.0 MiB**.
+  - **CPU (4T)**: **−9.7% 단축** (30초 10구간 기준 약 **−32초**), RAM **−9.3 MiB**.
+  - **OpenCL (퀄컴 Adreno)**: `adreno_xmem` 회귀를 차단하면서 `get` **평균 3.5배 단축** + `post_istft` 단축으로 **청크당 평균 −19~33 ms (안정 구간 −20~50 ms) 순이득** (3분 곡 60구간 약 **−1.2~3.0초**), RAM **−9.3 MiB**.
+- 코드 리뷰 3단계 독립 서브에이전트 교차 검증 완료, 오버엔지니어링 없음.
+
+---
+
+## 5. 미착수 / 보류 항목 (`TODO`)
 
 - [ ] `ggml-cpu` 빌드 설정 (`GGML_LLAMAFILE=ON`, `arm64-v8a` 베이스라인 호환성 확인 + Demucs/BS-Roformer CPU 실측)
 - [ ] `BeatAnalyzer` 4스레드 + 하프밴드 FIR 홀수 탭 순회

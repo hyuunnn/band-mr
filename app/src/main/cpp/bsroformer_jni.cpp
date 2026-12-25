@@ -2,6 +2,7 @@
 #include "gguf_backend.h"
 #include <android/log.h>
 #include <jni.h>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <string>
@@ -9,6 +10,15 @@
 
 namespace {
 constexpr const char* kTag = "BsRoformerNative";
+
+struct Session {
+    Inference engine;
+    std::vector<float> input;
+    std::vector<float> output;
+
+    Session(const std::string& model_path, int backend_kind, int num_threads)
+        : engine(model_path, backend_kind, num_threads) {}
+};
 
 void ThrowIllegalState(JNIEnv* env, const char* msg) {
     if (env->ExceptionCheck()) return;
@@ -19,8 +29,8 @@ void ThrowIllegalState(JNIEnv* env, const char* msg) {
     }
 }
 
-Inference* FromHandle(jlong handle) {
-    return reinterpret_cast<Inference*>(static_cast<intptr_t>(handle));
+Session* FromHandle(jlong handle) {
+    return reinterpret_cast<Session*>(static_cast<intptr_t>(handle));
 }
 } // namespace
 
@@ -46,13 +56,13 @@ Java_com_bandmr_app_separation_BsRoformerNative_nativeOpen(
     std::string modelPath(pathChars);
     env->ReleaseStringUTFChars(jModelPath, pathChars);
     try {
-        auto* engine = new Inference(modelPath, static_cast<int>(jBackend), static_cast<int>(jNumThreads));
+        auto* session = new Session(modelPath, static_cast<int>(jBackend), static_cast<int>(jNumThreads));
         __android_log_print(
             ANDROID_LOG_INFO, kTag,
             "Opened BS-Roformer GGUF: backend=%s stems=%d sr=%d",
-            engine->GetBackendName(), engine->GetNumStems(), engine->GetSampleRate()
+            session->engine.GetBackendName(), session->engine.GetNumStems(), session->engine.GetSampleRate()
         );
-        return static_cast<jlong>(reinterpret_cast<intptr_t>(engine));
+        return static_cast<jlong>(reinterpret_cast<intptr_t>(session));
     } catch (const std::exception& e) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "nativeOpen failed: %s", e.what());
         ThrowIllegalState(env, e.what());
@@ -71,14 +81,14 @@ Java_com_bandmr_app_separation_GgufNativeLibrary_nativeOpenClAvailable(JNIEnv*, 
 
 JNIEXPORT jint JNICALL
 Java_com_bandmr_app_separation_BsRoformerNative_nativeGetNumStems(JNIEnv*, jclass, jlong handle) {
-    Inference* engine = FromHandle(handle);
-    return engine != nullptr ? static_cast<jint>(engine->GetNumStems()) : 0;
+    Session* session = FromHandle(handle);
+    return session != nullptr ? static_cast<jint>(session->engine.GetNumStems()) : 0;
 }
 
 JNIEXPORT jint JNICALL
 Java_com_bandmr_app_separation_BsRoformerNative_nativeGetSampleRate(JNIEnv*, jclass, jlong handle) {
-    Inference* engine = FromHandle(handle);
-    return engine != nullptr ? static_cast<jint>(engine->GetSampleRate()) : 0;
+    Session* session = FromHandle(handle);
+    return session != nullptr ? static_cast<jint>(session->engine.GetSampleRate()) : 0;
 }
 
 JNIEXPORT jint JNICALL
@@ -89,8 +99,8 @@ Java_com_bandmr_app_separation_BsRoformerNative_nativeProcessChunk(
     jfloatArray jInputInterleaved,
     jfloatArray jOutputStems
 ) {
-    Inference* engine = FromHandle(handle);
-    if (engine == nullptr) {
+    Session* session = FromHandle(handle);
+    if (session == nullptr) {
         ThrowIllegalState(env, "BS-Roformer engine is closed");
         return 0;
     }
@@ -106,26 +116,33 @@ Java_com_bandmr_app_separation_BsRoformerNative_nativeProcessChunk(
         return 0;
     }
 
+    const int numStems = session->engine.GetNumStems();
+    if (numStems <= 0 || outCapacity < 0 ||
+        static_cast<size_t>(inLen) > static_cast<size_t>(outCapacity) / static_cast<size_t>(numStems)) {
+        ThrowIllegalState(env, "Output buffer too small for separated stems");
+        return 0;
+    }
+    const size_t expectedOut = static_cast<size_t>(inLen) * static_cast<size_t>(numStems);
+
     try {
-        std::vector<float> input(static_cast<size_t>(inLen));
-        env->GetFloatArrayRegion(jInputInterleaved, 0, inLen, input.data());
+        session->input.resize(static_cast<size_t>(inLen));
+        env->GetFloatArrayRegion(jInputInterleaved, 0, inLen, session->input.data());
         if (env->ExceptionCheck()) return 0;
 
-        std::vector<std::vector<float>> stems = engine->ProcessChunk(input);
-        jsize offset = 0;
-        for (const auto& stem : stems) {
-            if (stem.size() > static_cast<size_t>(outCapacity - offset)) {
-                ThrowIllegalState(env, "Output buffer too small for separated stems");
-                return 0;
-            }
-            const jsize stemLen = static_cast<jsize>(stem.size());
-            if (stemLen > 0) {
-                env->SetFloatArrayRegion(jOutputStems, offset, stemLen, stem.data());
-                if (env->ExceptionCheck()) return 0;
-                offset += stemLen;
-            }
+        session->output.resize(expectedOut);
+        const size_t written = session->engine.ProcessChunkInto(
+            session->input.data(), session->input.size(),
+            session->output.data(), session->output.size()
+        );
+        if (written > session->output.size()) {
+            ThrowIllegalState(env, "Output buffer too small for separated stems");
+            return 0;
         }
-        return offset;
+        if (written > 0) {
+            env->SetFloatArrayRegion(jOutputStems, 0, static_cast<jsize>(written), session->output.data());
+            if (env->ExceptionCheck()) return 0;
+        }
+        return static_cast<jsize>(written);
     } catch (const std::exception& e) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "nativeProcessChunk failed: %s", e.what());
         ThrowIllegalState(env, e.what());
