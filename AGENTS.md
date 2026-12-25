@@ -131,7 +131,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 분리·내보내기 입력은 MixCache WAV. 별도 raw 디코딩을 만들지 않는다.
 - ONNX의 `OrtSession`과 GGUF 모델의 ggml 엔진은 분리 시도마다 열고 닫는다. 세션·엔진을 캐시하지 않는다.
 - AI 분리는 설정(`gpuAcceleration`, 기본 켜짐)이 켜져 있으면 GPU로만, 꺼져 있으면 CPU로만 한다. 초기화·추론 오류나 비유한 출력(NaN/Inf) 시 GPU 세션이나 엔진을 닫고 부분 파일을 지운 뒤 `GpuSeparationException`의 안내로 끝낸다. CPU나 다른 GPU 방식으로 자동으로 넘기지 않으며, 사용자가 설정을 바꿔 고른다. 사용자 취소(`CancellationException`)와 WAV 입출력 오류는 GPU 실패로 바꾸지 않는다.
-- GPU 방식은 설정(`GpuMethod`, 기본 Vulkan)으로 고른다. Vulkan이면 ONNX 모델은 WebGPU, GGUF 모델은 ggml Vulkan을 쓴다. OpenCL이면 `ModelRuntime.openCl`인 모델(BS-Roformer)만 ggml OpenCL로 분리하고, 나머지는 입력을 준비하기 전에 `gpuMethodBlocker`의 안내로 끝낸다. 방식에 따른 속도 차이는 앱이 판단해 바꾸지 않는다(SM-S931N의 BS-Roformer는 구간당 OpenCL 약 3.4초, Vulkan 약 20초).
+- GPU 방식은 설정(`GpuMethod`, 기본 Vulkan)으로 고른다. Vulkan이면 ONNX 모델은 WebGPU, GGUF 모델은 ggml Vulkan을 쓴다. OpenCL이면 `ModelRuntime.openCl`인 모델(BS-Roformer)만 ggml OpenCL로 분리하고, 나머지는 입력을 준비하기 전에 `gpuMethodBlocker`의 안내로 끝낸다. 방식에 따른 속도 차이는 앱이 판단해 바꾸지 않는다(SM-S931N의 BS-Roformer는 `v0.1.35` 기준 구간당 OpenCL 약 3.3초, Vulkan 약 13.5~20.9초).
 - 설정에서 OpenCL은 고를 때 `GgufNativeLibrary.openClAvailable`로 확인하고, 쓸 수 없는 기기에서는 선택을 바꾸지 않는다. 퀄컴 칩셋(`isAdrenoSoc`)이 아니면 기기의 OpenCL 드라이버를 열지 않는다(ggml OpenCL은 Adreno만 지원한다).
 - GGUF는 GPU 시도 마커(`gpuAttemptMarkerFile`)를 기록한 뒤 GPU 백엔드를 초기화한다. 크래시로 남은 마커는 앱 시작 정리(`BandMrApp.cleanUpStaleFiles`)에서 소비해 GPU 설정을 끄며, `SeparationService.run`은 `startupCleanup.await()` 뒤에 설정을 읽고 분리를 시작한다. CPU 모드에서는 ggml CPU 백엔드를 직접 연다.
 - `OpenGgufBackend(kGgufBackendVulkan)`은 `ggml_backend_vk_init` 전에 물리 GPU의 Vulkan 1.2와 `timelineSemaphore` 지원을 확인한다. 현재 핀된 ggml은 로더 버전만 봐서 Vulkan 1.1 기기(Adreno 650 등)에서 SIGSEGV가 난다.

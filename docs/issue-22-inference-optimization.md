@@ -11,14 +11,14 @@
 
 ## 1. 전체 현황 요약
 
-| 항목 / 브랜치 | 대상 | 상태 | 출력 일치성 | 실기기 실측 요약 | 채택 판정 |
+| 항목 / 브랜치 | 대상 | 상태 | 출력 일치성 | 실기기 실측 요약 | 반영 결과 |
 |---|---|---|---|---|---|
-| **`perf/demucs-graph-safe`** (`f878278`) | `htdemucs.cpp` 안전 그래프 정리 3건 | **실기기 검증 완료** | **100% 비트 동일** (`0 byte`, `0 LSB`, 4조합 2,621만 샘플) | 노드 `−60`(−3.2%), 비쓰로틀 Vulkan `graph_compute` **−16~18 ms/청크 (−0.7~0.8%)** | **채택 권장** (리스크 0, 코드 간결화, 단독 체감은 극소폭) |
-| **`perf/demucs-stft`** (`15e0263`) | Demucs GGUF CPU STFT/iSTFT 최적화 | **실기기 검증 완료** | CPU **SNR 103.6~133.9 dB (`max 1 LSB`)**, Vulkan **SNR 55.4~70.8 dB**(`F16` matmul 경계), `1T≡4T` **0-bit** | CPU DSP(`stft+get+istft`) **3.2~4.3× 단축**, Vulkan 전체 **−73~222 ms/청크**(44구간 **−3.2~9.8초**), 피크 RAM **−11~13 MiB** | **강력 채택 권장** (속도·메모리 모두 확실한 이득, 음질 저하 없음) |
-| **`perf/bs-roformer-mask-cpu`** (`ec0c762`) | BS-Roformer MaskEstimator 연속 입력(Vulkan/CPU) + CPU/iSTFT/JNI | **실기기 검증 완료** | **3백엔드 모두 100% 비트 동일** (`0 byte`, `0 LSB`) | **Vulkan −22.0%** (`cpu_sec` 5×↓), **CPU −9.7%**, **OpenCL 평균 −19~33 ms/청크** (`get` 평균 3.5×↓), RAM **−8~9 MiB** | **강력 채택 권장** (3백엔드 모두 무손실 단축·RAM 절감) |
-| **`perf/ggml-llamafile`** (`228bbde`) | `CMakeLists.txt` `GGML_LLAMAFILE=ON` (CPU NEON GEMM) | **실기기 검증 완료** | 전 모델 **`max 1 LSB`**, 활성 **SNR 102.9~133.5 dB** | **BS-Roformer CPU 2.14× (−53.2%)**, **Demucs 6s CPU 1.41× (−29.0%)**, **Demucs 4s CPU 1.12× (`cpu_sec` −20.2%)**, RAM 변화 0, 바이너리 +68 KB | **강력 채택 권장** (CMake 1줄, 기본 ISA 유지, CPU 대폭 단축) |
-| `BeatAnalyzer` 경량화 | `BeatAnalyzer.kt` 4스레드 + 홀수 탭 FIR | 미진행 (현 속도 충분) | — | — | 현 상태 충분하여 보류 |
-| 보류 GPU 그래프 항목 | Demucs `conv_2d_direct` / `flash_attn_ext` / OpenCL, BS-Roformer `glu_b cont` / 2D 평탄화 | **보류** (트레이드오프·A/B 필수) | — | — | 별도 실측 후 결정 |
+| **`perf/demucs-graph-safe`** (`f878278`, PR #23) | `htdemucs.cpp` 안전 그래프 정리 3건 | **반영 완료 (`v0.1.35`)** | **100% 비트 동일** (`0 byte`, `0 LSB`, 4조합 2,621만 샘플) | 노드 `−60`(−3.2%), 비쓰로틀 Vulkan `graph_compute` **−16~18 ms/청크 (−0.7~0.8%)** | **반영 완료** (리스크 0, 코드 간결화, 단독 체감은 극소폭) |
+| **`perf/demucs-stft`** (`15e0263`, PR #24) | Demucs GGUF CPU STFT/iSTFT 최적화 | **반영 완료 (`v0.1.35`)** | CPU **SNR 103.6~133.9 dB (`max 1 LSB`)**, Vulkan **SNR 55.4~70.8 dB**(`F16` matmul 경계), `1T≡4T` **0-bit** | CPU DSP(`stft+get+istft`) **3.2~4.3× 단축**, Vulkan 전체 **−73~222 ms/청크**(44구간 **−3.2~9.8초**), 피크 RAM **−11~13 MiB** | **반영 완료** (속도·메모리 모두 확실한 이득, 음질 저하 없음) |
+| **`perf/bs-roformer-mask-cpu`** (`ec0c762`, PR #25) | BS-Roformer MaskEstimator 연속 입력(Vulkan/CPU) + CPU/iSTFT/JNI | **반영 완료 (`v0.1.35`)** | **3백엔드 모두 100% 비트 동일** (`0 byte`, `0 LSB`) | **Vulkan −22.0%** (`cpu_sec` 5×↓), **CPU −9.7%**, **OpenCL 평균 −19~33 ms/청크** (`get` 평균 3.5×↓), 독립 CLI 피크 RAM **−8~9 MiB** | **반영 완료** (3백엔드 모두 무손실 단축·RAM 절감) |
+| **`perf/ggml-llamafile`** (`228bbde`, PR #26) | `CMakeLists.txt` `GGML_LLAMAFILE=ON` (CPU NEON GEMM) | **반영 완료 (`v0.1.35`)** | 전 모델 **`max 1 LSB`**, 활성 **SNR 102.9~133.5 dB** | **BS-Roformer CPU 2.14× (−53.2%)**, **Demucs 6s CPU 1.41× (−29.0%)**, **Demucs 4s CPU 1.12× (`cpu_sec` −20.2%)**, RAM 변화 0, 바이너리 +68 KB | **반영 완료** (CMake 1줄, 기본 ISA 유지, CPU 대폭 단축) |
+| `BeatAnalyzer` 경량화 | `BeatAnalyzer.kt` 4스레드 + 홀수 탭 FIR | 미진행 (현 속도 충분) | — | — | 보류 |
+| 보류 GPU 그래프 항목 | Demucs `conv_2d_direct` / `flash_attn_ext` / OpenCL, BS-Roformer `glu_b cont` / 2D 평탄화 | **후속 검증 완료** ([#28](https://github.com/hyuunnn/band-mr/issues/28)) | — | — | 후속 이슈 #27·#28로 이관 |
 
 ### 제외 / 금지 항목 (재검토 방지)
 
@@ -265,10 +265,11 @@
 
 **판정: 예, 강력 채택 권장 (OpenCL 분기 적용 기준).**
 
-- **3개 백엔드 모두 무손실(100% 0-bit 동일) 성능 향상 + 피크 RAM 절감**:
+- **3개 백엔드 모두 무손실(100% 0-bit 동일) 성능 향상 + 독립 CLI 피크 RAM 절감**:
   - **Vulkan (`max_nodes=20`, 기본 GPU)**: **−22.0% 단축** (30초 10구간 기준 약 **−40초**, 3분 곡 60구간 기준 약 **3~4분 단축** 예상), `cpu_sec` **5배 감소**, RAM **−8.0 MiB**.
   - **CPU (4T)**: **−9.7% 단축** (30초 10구간 기준 약 **−32초**), RAM **−9.3 MiB**.
   - **OpenCL (퀄컴 Adreno)**: `adreno_xmem` 회귀를 차단하면서 `get` **평균 3.5배 단축** + `post_istft` 단축으로 **청크당 평균 −19~33 ms (안정 구간 −20~50 ms) 순이득** (3분 곡 60구간 약 **−1.2~3.0초**), RAM **−9.3 MiB**.
+  - *(참고: `VmHWM` −8.0~9.3 MiB는 독립 네이티브 바이너리 기준이며, 실제 Android JNI 경로는 `Session::output`(8.07 MiB)을 유지하므로 실사용 RSS 절감폭은 이보다 작다.)*
 - 코드 리뷰 3단계 독립 서브에이전트 교차 검증 완료, 오버엔지니어링 없음.
 
 ---
