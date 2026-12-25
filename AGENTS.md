@@ -139,7 +139,9 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - ggml 백엔드는 `OpenGgufBackend`로 하나만 직접 연다. `ggml_backend_init_by_type` 같은 전역 레지스트리 함수는 등록된 백엔드를 모두 조회해 Vulkan만 쓸 때도 OpenCL 드라이버를 건드리므로 쓰지 않는다.
 - `libOpenCL.so`는 링크 의존성으로 두지 않고 `opencl/cl_loader.cpp`가 런타임에 연다. 링크 의존성으로 두면 OpenCL이 없는 기기에서 JNI 라이브러리 전체가 로드되지 않는다. ggml이 새 OpenCL 함수를 쓰면 링크 오류가 나므로 `cl_functions.def`에 추가한다. OpenCL 2.0 드라이버에 없는 함수는 ggml이 그 드라이버에서 부르지 않거나 오류 반환을 처리하는지 확인한 뒤 `CL_FN_OPTIONAL`로 둔다. 매니페스트의 `uses-native-library`를 빼면 앱에서 드라이버를 열 수 없다.
 - ggml-opencl은 커널 빌드 실패 등에서 `exit(1)`을 부른다. 링커 옵션 `--wrap=exit`와 `__wrap_exit`이 이를 예외로 바꿔 분리 오류로 끝나게 하므로 빼지 않는다. 빼면 앱이 말없이 종료된다.
-- Demucs GGUF는 OpenCL로 실행할 수 없다. 그래프의 `ROLL` 연산을 ggml OpenCL이 지원하지 않는다. OpenCL 대상 모델을 넓힐 때는 실기기에서 속도와 CPU 출력 대비 오차를 잰 뒤 `ModelRuntime.openCl`을 켠다.
+- Demucs GGUF의 `ROLL` 연산은 `ggml_pad_ext`로 제거했으나, 핀 고정 `ggml-opencl`의 `ggml_cl_pad` 스택 UB·소형 `MUL_MAT` 성능·종료 후 메모리 잔류 트레이드오프가 미검증이라 `ModelRuntime.openCl`을 꺼 둔다. OpenCL 대상 모델을 넓힐 때는 실기기에서 속도와 CPU 출력 대비 오차를 잰 뒤 `ModelRuntime.openCl`을 켠다.
+- BS-Roformer `MaskEstimator`의 `band_in` 사전 연속화는 `backend_kind_ != kGgufBackendOpenCl` 분기를 유지한다. OpenCL에서 연속화하면 372개 `mlp.0` 행렬곱에 Adreno `adreno_xmem`이 발동해 속도가 느려지고 출력 오차가 생긴다.
+- `app/src/main/cpp/CMakeLists.txt`의 `GGML_LLAMAFILE=ON`을 유지한다. 선택적 ARM ISA 플래그 없이 `arm64-v8a` 기본 NEON `tinyBLAS`(FP32 누산) 경로로 CPU 모드 분리를 크게 단축한다. 상세 실측은 [추론 최적화 기록](docs/issue-22-inference-optimization.md).
 - OpenCL 커널 캐시는 `codeCacheDir/opencl-kernels`에 둔다(`GGML_OPENCL_KERNEL_CACHE_DIR`). 캐시가 없으면 엔진을 열 때마다 커널을 30초가량 다시 컴파일한다.
 - ggml OpenCL은 컨텍스트·커널·사전 할당 버퍼를 프로세스가 끝날 때까지 쥐고 있고 해제하는 API가 없다. OpenCL로 분리한 뒤 엔진을 닫아도 GPU 메모리가 남는다(SM-S931N 약 436MB, Vulkan은 약 26MB). 엔진을 닫는 코드의 결함으로 보고 고치지 않는다.
 - 양자화(Q8_0) GGUF는 ggml Vulkan에서 값이 유한한 채로 출력이 깨지고(NaN/Inf 검사에 걸리지 않음), ggml OpenCL에서도 FP16보다 25~30% 느리다(SM-S931N의 BS-Roformer). OpenCL 전용으로도 Q8_0으로 바꾸지 않고 FP16을 유지한다. 측정과 원인은 [벤치마크 문서](docs/onnx-gguf-runtime-benchmark.md) 8장.

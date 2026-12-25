@@ -48,7 +48,7 @@ Demucs와 SCNet-Roformer는 약 6초 길이의 구간을 처리합니다. BS-Rof
 GPU 가속은 기본으로 켜져 있으며 설정에서 끌 수 있습니다. 켜져 있으면 GPU로만, 꺼져 있으면 CPU로만 분리합니다. GPU로 분리하지 못하면 CPU로 넘어가지 않고 분리를 멈춘 뒤 안내하며, GPU 가속을 끄면 CPU로 분리할 수 있습니다. GPU 초기화나 추론 도중 앱이 종료되면 앱을 다시 열 때 GPU 가속을 끕니다.
 GPU 방식은 설정에서 Vulkan(기본)과 OpenCL 중에 고릅니다. Vulkan은 모든 모델을 지원합니다(ONNX Runtime은 WebGPU, ggml은 Vulkan). OpenCL은 퀄컴 Adreno GPU 기기에서만 고를 수 있고 BS-Roformer SW만 분리합니다. 갤럭시 S25에서는 BS-Roformer SW가 Vulkan보다 구간당 약 6배 빠릅니다. OpenCL을 고른 상태에서 다른 모델을 분리하면 Vulkan으로 바꾸라고 안내합니다. OpenCL을 처음 쓸 때는 커널 준비에 30초가량 더 걸립니다.
 BPM 측정 모델은 설정에서 `소형 (small0)` 또는 `일반 (final0)`을 내려받아 선택하며, 공용 전처리(`logmel.onnx`)는 처음 하나를 받을 때 함께 받아 공유합니다. 플레이어에서 선택한 모델로 원곡의 박자를 측정할 수 있습니다.
-분리·분석 시간은 곡·모델·기기에 따라 달라집니다([실기기 벤치마크](docs/onnx-gguf-runtime-benchmark.md)).
+분리·분석 시간은 곡·모델·기기에 따라 달라집니다([실기기 벤치마크](docs/onnx-gguf-runtime-benchmark.md) · [추론 최적화 기록](docs/issue-22-inference-optimization.md)).
 모델은 [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)에서 내려받으며 SHA-256을 검증합니다.
 
 ## 동작 안내
