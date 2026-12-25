@@ -119,10 +119,7 @@ object AudioDecode {
                 sawOutputEos
             }
             // 리샘플 지연분 플러시 (마지막 샘플 손실 방지)
-            outFrames += resampler.flush { lo, ro ->
-                out.add(DspChain.clampShort(lo))
-                out.add(DspChain.clampShort(ro))
-            }
+            outFrames += resampler.flushTo(out)
             out.flush()
             return outFrames
         } finally {
@@ -263,10 +260,7 @@ object AudioDecode {
                 l[i] = sumL / leftCount; r[i] = sumR / rightCount
             }
         }
-        return resampler.process(l, r, framesIn) { lo, ro ->
-            out.add(DspChain.clampShort(lo))
-            out.add(DspChain.clampShort(ro))
-        }
+        return resampler.processTo(l, r, framesIn, out)
     }
 
     /**
@@ -315,7 +309,33 @@ object AudioDecode {
             setupAntiAlias(inRate, outRate)
         }
 
-        fun process(l: FloatArray, r: FloatArray, n: Int, sink: (Float, Float) -> Unit): Long {
+        fun process(l: FloatArray, r: FloatArray, n: Int, sink: (Float, Float) -> Unit): Long =
+            processLoop(l, r, n, sink)
+
+        /** 람다/Pair 박싱 없이 [ShortSink]로 직접 클램프·기록한다(프로덕션 디코드 핫패스). */
+        internal fun processTo(l: FloatArray, r: FloatArray, n: Int, out: ShortSink): Long =
+            processLoop(l, r, n) { lo, ro ->
+                out.add(DspChain.clampShort(lo))
+                out.add(DspChain.clampShort(ro))
+            }
+
+        /** 마지막 블록 처리 후 남은 출력 샘플 플러시 */
+        fun flush(sink: (Float, Float) -> Unit): Long =
+            flushLoop(sink)
+
+        /** [flush]의 박싱 없는 [ShortSink] 직결판. */
+        internal fun flushTo(out: ShortSink): Long =
+            flushLoop { lo, ro ->
+                out.add(DspChain.clampShort(lo))
+                out.add(DspChain.clampShort(ro))
+            }
+
+        private inline fun processLoop(
+            l: FloatArray,
+            r: FloatArray,
+            n: Int,
+            emit: (Float, Float) -> Unit,
+        ): Long {
             curL = l; curR = r
             aaL.forEach { f -> for (i in 0 until n) l[i] = f.process(l[i]) }
             aaR.forEach { f -> for (i in 0 until n) r[i] = f.process(r[i]) }
@@ -323,12 +343,15 @@ object AudioDecode {
             len = n
             baseOfNextBlock += n
             var emitted = 0L
-            while (pos < base + n - 1) {
+            val limit = base + n - 1
+            while (pos < limit) {
                 val i0 = pos.toLong()
                 val frac = (pos - i0).toFloat()
-                val a = sampleAt(i0)
-                val b = sampleAt(i0 + 1)
-                sink(a.first + (b.first - a.first) * frac, a.second + (b.second - a.second) * frac)
+                val al = sampleL(i0)
+                val ar = sampleR(i0)
+                val bl = sampleL(i0 + 1)
+                val br = sampleR(i0 + 1)
+                emit(al + (bl - al) * frac, ar + (br - ar) * frac)
                 pos += step
                 emitted++
             }
@@ -341,34 +364,46 @@ object AudioDecode {
             return emitted
         }
 
-        /** 마지막 블록 처리 후 남은 출력 샘플 플러시 */
-        fun flush(sink: (Float, Float) -> Unit): Long {
+        private inline fun flushLoop(emit: (Float, Float) -> Unit): Long {
             if (!hasHist || len == 0) return 0
             var emitted = 0L
-            while (pos <= base + len - 1) {
+            val lastIdx = base + len - 1
+            while (pos <= lastIdx) {
                 val i0 = pos.toLong()
                 val frac = (pos - i0).toFloat()
-                val a = sampleAt(i0)
-                val b = if (i0 + 1 > base + len - 1) 0f to 0f else sampleAt(i0 + 1)
-                sink(a.first + (b.first - a.first) * frac, a.second + (b.second - a.second) * frac)
+                val al = sampleL(i0)
+                val ar = sampleR(i0)
+                val bl: Float
+                val br: Float
+                if (i0 + 1 > lastIdx) {
+                    bl = 0f
+                    br = 0f
+                } else {
+                    bl = sampleL(i0 + 1)
+                    br = sampleR(i0 + 1)
+                }
+                emit(al + (bl - al) * frac, ar + (br - ar) * frac)
                 pos += step
                 emitted++
             }
             return emitted
         }
 
-        private fun sampleAt(idx: Long): Pair<Float, Float> {
-            return if (idx >= base) {
-                val i = (idx - base).toInt()
-                curL[i] to curR[i]
-            } else {
-                when (idx - (base - 1)) {
-                    0L -> hist1L to hist1R
-                    -1L -> hist2L to hist2R
-                    else -> 0f to 0f
-                }
+        private fun sampleL(idx: Long): Float =
+            if (idx >= base) curL[(idx - base).toInt()]
+            else when (idx - (base - 1)) {
+                0L -> hist1L
+                -1L -> hist2L
+                else -> 0f
             }
-        }
+
+        private fun sampleR(idx: Long): Float =
+            if (idx >= base) curR[(idx - base).toInt()]
+            else when (idx - (base - 1)) {
+                0L -> hist1R
+                -1L -> hist2R
+                else -> 0f
+            }
 
         private var baseOfNextBlock = 0L
 

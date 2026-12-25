@@ -124,3 +124,14 @@
 
 - 1개 파일 12줄 순증의 단순한 변경으로 **Vulkan BS-Roformer 출력 0-bit 완전 동일**, **피크 RAM 변화 없음**, **첫 구간 TDR 무발생**을 유지하면서 **비쓰로틀 청크당 −1.19~1.35초 (−8.9~10.6%)**, **FA 커널 1.85× 단축**을 실기기에서 재현·확인했다.
 - OpenCL·CPU 경로는 그래프 변경 없이 0-bit 무회귀가 확인됐다.
+
+---
+
+## 8. 함께 반영한 이슈 #28 ② — `AudioDecode.kt` `LinearResampler` 박싱 제거
+
+- **대상**: `app/src/main/java/com/bandmr/app/separation/AudioDecode.kt`, `app/src/test/java/com/bandmr/app/separation/AudioDecodeSinkTest.kt`
+- **변경**: `sampleAt(): Pair<Float, Float>`를 원시 `Float` 반환 헬퍼(`sampleL`/`sampleR`)로 분리하고, `private inline fun processLoop` / `flushLoop`로 공통 루프를 묶어 프로덕션 경로(`decodeTo44kStereo`, `emitStereo44k`)가 `ShortSink` 직결 메서드(`processTo`, `flushTo`)를 호출하도록 변경. 기존 공개 API(`process`, `flush`) 시그니처 유지.
+- **검증**:
+  - `javap -c -p AudioDecode$LinearResampler.class` 확인: `processTo`·`flushTo` 내 `Pair`·`Float.valueOf`·`Function2.invoke`·`new` 할당 **0건** (기존 출력 프레임당 힙 객체 8개 → 0개).
+  - 독립 서브에이전트 교차 검증 **PASS** (FP64/FP32 연산 순서·경계 조건 `n=0/1/≥2`·`flush` 꼬리·공개 API 호환성 확인).
+  - `AudioDecodeSinkTest`에 `processTo`/`flushTo` vs `process`/`flush` 3개 샘플레이트(44.1k/48k/22.05k) 0-bit 동일성 테스트 추가, `./gradlew :app:testDebugUnitTest :app:assembleDebug` 통과.
