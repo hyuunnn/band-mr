@@ -148,6 +148,8 @@ Copyright The Khronos Group Inc.
 
 앱 내 추론에 [onnxruntime-android](https://github.com/microsoft/onnxruntime) 사용.
 MIT License — Copyright (c) Microsoft Corporation.
+WebGPU 실행에 쓰는 Dawn(BSD-3-Clause) 등 ONNX Runtime에 포함된 서드파티 구성 요소는
+[ONNX Runtime ThirdPartyNotices](https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt)를 따릅니다.
 
 ## Beat This!
 
@@ -184,6 +186,7 @@ SOFTWARE.
 ## Android Jetpack (Compose, Room, DataStore 등)
 
 Apache License 2.0 — Copyright The Android Open Source Project.
+Jetpack이 함께 포함하는 Guava `listenablefuture`, JSpecify, Okio도 Apache License 2.0입니다.
 [https://www.apache.org/licenses/LICENSE-2.0](https://www.apache.org/licenses/LICENSE-2.0)
 
 ## Kotlin / Kotlin Coroutines
