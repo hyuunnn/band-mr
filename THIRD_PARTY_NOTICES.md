@@ -113,6 +113,7 @@ MIT License
 
 Copyright (c) 2026 沉默の金 <cmzj@cmzj.org>
 Copyright (c) 2023-2026 The ggml authors
+Copyright (c) 2024 Mozilla Foundation (ggml-cpu/llamafile)
 Copyright (c) 2026 ath (tinycrops)
 Portions (src/gguf_model.h, src/wav.h, src/serve/http.h, CMakeLists.txt, build.sh, build.cmd)
 Copyright (c) 2026 betweentwomidnights
