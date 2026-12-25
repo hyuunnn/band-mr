@@ -167,6 +167,49 @@ class AudioDecodeSinkTest {
         }
     }
 
+    @Test
+    fun `processTo와 flushTo는 람다 기반 process와 flush와 비트 단위로 같다`() {
+        for (inRate in intArrayOf(PIPELINE_SAMPLE_RATE, 48_000, 22_050)) {
+            val chunks = split(pcm(frames = 6000, channels = 2), chunkShorts = 1024)
+            val viaLambda = ArrayList<Short>()
+            val viaDirect = ArrayList<Short>()
+            val lambdaSink = AudioDecode.ShortSink { buf, n -> for (i in 0 until n) viaLambda.add(buf[i]) }
+            val directSink = AudioDecode.ShortSink { buf, n -> for (i in 0 until n) viaDirect.add(buf[i]) }
+            val rLambda = AudioDecode.LinearResampler(inRate, PIPELINE_SAMPLE_RATE)
+            val rDirect = AudioDecode.LinearResampler(inRate, PIPELINE_SAMPLE_RATE)
+            var countLambda = 0L
+            var countDirect = 0L
+
+            chunks.forEach { chunk ->
+                val frames = chunk.size / 2
+                val l1 = FloatArray(frames) { chunk[it * 2] / 32768f }
+                val r1 = FloatArray(frames) { chunk[it * 2 + 1] / 32768f }
+                val l2 = l1.copyOf()
+                val r2 = r1.copyOf()
+                countLambda += rLambda.process(l1, r1, frames) { lo, ro ->
+                    lambdaSink.add(DspChain.clampShort(lo))
+                    lambdaSink.add(DspChain.clampShort(ro))
+                }
+                countDirect += rDirect.processTo(l2, r2, frames, directSink)
+            }
+            countLambda += rLambda.flush { lo, ro ->
+                lambdaSink.add(DspChain.clampShort(lo))
+                lambdaSink.add(DspChain.clampShort(ro))
+            }
+            countDirect += rDirect.flushTo(directSink)
+            lambdaSink.flush()
+            directSink.flush()
+
+            assertTrue("inRate=$inRate 출력이 비어 있으면 비교가 무의미하다", viaLambda.isNotEmpty())
+            assertEquals("inRate=$inRate 프레임 수 일치", countLambda, countDirect)
+            assertArrayEquals(
+                "inRate=$inRate 출력 PCM 비트 일치",
+                viaLambda.toShortArray(),
+                viaDirect.toShortArray(),
+            )
+        }
+    }
+
     // ---------- 헬퍼 ----------
 
     private fun assertSplitInvariant(inRate: Int) {
@@ -231,10 +274,7 @@ class AudioDecodeSinkTest {
             AudioDecode.emitStereo44k(reuse, chunk.size, channels, resampler, sink, mix)
         }
         // 프로덕션과 동일한 마무리: 리샘플 지연분 플러시 → 싱크 플러시
-        resampler.flush { l, r ->
-            sink.add(DspChain.clampShort(l))
-            sink.add(DspChain.clampShort(r))
-        }
+        resampler.flushTo(sink)
         sink.flush()
         return out.toShortArray()
     }
