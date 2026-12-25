@@ -221,6 +221,17 @@ inline void irfft(const Complex* input, float* output, int n_out, STFTBuffer& bu
     }
 }
 
+inline std::vector<float> make_padded_window(int n_fft, int win_length, const float* window) {
+    std::vector<float> window_padded(n_fft, 0.0f);
+    if (win_length < n_fft) {
+        int left = (n_fft - win_length) / 2;
+        std::memcpy(window_padded.data() + left, window, win_length * sizeof(float));
+    } else {
+        std::memcpy(window_padded.data(), window, n_fft * sizeof(float));
+    }
+    return window_padded;
+}
+
 inline void compute_stft(
     const float* audio,
     int n_samples,
@@ -266,14 +277,7 @@ inline void compute_stft(
     int n_freq = n_fft / 2 + 1;
     std::shared_ptr<const TableFFT> fft = TableFFT::GetInstance(n_fft);
     
-    // Prepare window (Single copy)
-    std::vector<float> window_padded(n_fft, 0.0f);
-    if (win_length < n_fft) {
-        int left = (n_fft - win_length) / 2;
-        std::memcpy(window_padded.data() + left, window, win_length * sizeof(float));
-    } else {
-        std::memcpy(window_padded.data(), window, n_fft * sizeof(float));
-    }
+    std::vector<float> window_padded = make_padded_window(n_fft, win_length, window);
     
     STFTBuffer buffer;
     buffer.Resize(n_fft);
@@ -313,13 +317,7 @@ inline void compute_istft_window_sum(
     window_sum_out.assign(expected_len > 0 ? static_cast<size_t>(expected_len) : 0, 0.0f);
     if (n_frames <= 0 || expected_len <= 0) return;
 
-    std::vector<float> window_padded(n_fft, 0.0f);
-    if (win_length < n_fft) {
-        int left = (n_fft - win_length) / 2;
-        std::memcpy(window_padded.data() + left, window, win_length * sizeof(float));
-    } else {
-        std::memcpy(window_padded.data(), window, n_fft * sizeof(float));
-    }
+    std::vector<float> window_padded = make_padded_window(n_fft, win_length, window);
 
     for (int f = 0; f < n_frames; ++f) {
         int start = f * hop_length;
@@ -346,7 +344,7 @@ inline void compute_istft(
     int expected_len = n_fft + hop_length * (n_frames - 1);
     int pad_amount = center ? n_fft / 2 : 0;
     int output_len = (length > 0) ? length : (expected_len - 2 * pad_amount);
-    if (expected_len <= 0) {
+    if (n_frames <= 0 || expected_len <= 0) {
         if (output_len > 0) {
             std::fill(output, output + output_len, 0.0f);
         }
@@ -354,13 +352,7 @@ inline void compute_istft(
     }
     
     // Prepare padded window
-    std::vector<float> window_padded(n_fft, 0.0f);
-    if (win_length < n_fft) {
-        int left = (n_fft - win_length) / 2;
-        std::memcpy(window_padded.data() + left, window, win_length * sizeof(float));
-    } else {
-        std::memcpy(window_padded.data(), window, n_fft * sizeof(float));
-    }
+    std::vector<float> window_padded = make_padded_window(n_fft, win_length, window);
     
     std::shared_ptr<const TableFFT> fft = TableFFT::GetInstance(n_fft);
     STFTBuffer buffer;
@@ -390,9 +382,13 @@ inline void compute_istft(
         
         // Overlap Add directly from frame_out
         int start = f * hop_length;
-        for (int i = 0; i < n_fft; ++i) {
-            y[start + i] += frame_out[i] * window_padded[i];
-            if (local_ws_ptr != nullptr) {
+        if (local_ws_ptr == nullptr) {
+            for (int i = 0; i < n_fft; ++i) {
+                y[start + i] += frame_out[i] * window_padded[i];
+            }
+        } else {
+            for (int i = 0; i < n_fft; ++i) {
+                y[start + i] += frame_out[i] * window_padded[i];
                 local_ws_ptr[start + i] += window_padded[i] * window_padded[i];
             }
         }

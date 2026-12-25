@@ -16,9 +16,6 @@ public:
     int GetSampleRate() const;
     int GetNumStems() const;
 
-    // One interleaved stereo chunk in, one interleaved stereo vector per stem out.
-    std::vector<std::vector<float>> ProcessChunk(const std::vector<float>& chunk_audio);
-
     // One interleaved stereo chunk in, concatenated interleaved stereo stems written into out_stems.
     // Single-threaded per Inference instance (reuses internal scratch buffers).
     size_t ProcessChunkInto(const float* chunk_audio, size_t in_len, float* out_stems, size_t out_capacity);

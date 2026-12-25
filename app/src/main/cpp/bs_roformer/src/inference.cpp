@@ -390,19 +390,3 @@ size_t Inference::ProcessChunkInto(const float* chunk_audio,
     PostProcessAndISTFT(scratch.mask, scratch.stft_outputs, n_frames, in_len, out_stems, scratch);
     return static_cast<size_t>(num_stems) * in_len;
 }
-
-std::vector<std::vector<float>> Inference::ProcessChunk(const std::vector<float>& chunk_audio) {
-    if (chunk_audio.empty()) return {};
-
-    const int num_stems = model_->GetNumStems();
-    const size_t in_len = chunk_audio.size();
-    std::vector<float> flat(static_cast<size_t>(num_stems) * in_len);
-    ProcessChunkInto(chunk_audio.data(), in_len, flat.data(), flat.size());
-
-    std::vector<std::vector<float>> output(static_cast<size_t>(num_stems));
-    for (int s = 0; s < num_stems; ++s) {
-        const float* src = flat.data() + static_cast<size_t>(s) * in_len;
-        output[s].assign(src, src + in_len);
-    }
-    return output;
-}

@@ -134,7 +134,7 @@ Java_com_bandmr_app_separation_BsRoformerNative_nativeProcessChunk(
             session->input.data(), session->input.size(),
             session->output.data(), session->output.size()
         );
-        if (written > static_cast<size_t>(outCapacity)) {
+        if (written > session->output.size()) {
             ThrowIllegalState(env, "Output buffer too small for separated stems");
             return 0;
         }
