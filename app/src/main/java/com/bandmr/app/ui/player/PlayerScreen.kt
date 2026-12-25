@@ -956,7 +956,7 @@ private fun StemCard(
                     }
                 }
             }
-            Text("빠른 제거는 주변 악기 소리에도 영향을 줄 수 있어요. 정교한 조절이 필요하면 AI 분리를 사용해 주세요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("빠른 제거는 다른 악기 소리에도 영향을 줄 수 있어요. 정교한 조절이 필요하면 AI 분리를 사용해 주세요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
