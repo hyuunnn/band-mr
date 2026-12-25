@@ -15,7 +15,7 @@
 |---|---|---|---|---|---|
 | **`perf/demucs-graph-safe`** (`f878278`) | `htdemucs.cpp` 안전 그래프 정리 3건 | **실기기 검증 완료** | **100% 비트 동일** (`0 byte`, `0 LSB`, 4조합 2,621만 샘플) | 노드 `−60`(−3.2%), 비쓰로틀 Vulkan `graph_compute` **−16~18 ms/청크 (−0.7~0.8%)** | **채택 권장** (리스크 0, 코드 간결화, 단독 체감은 극소폭) |
 | **`perf/demucs-stft`** (`15e0263`) | Demucs GGUF CPU STFT/iSTFT 최적화 | **실기기 검증 완료** | CPU **SNR 103.6~133.9 dB (`max 1 LSB`)**, Vulkan **SNR 55.4~70.8 dB**(`F16` matmul 경계), `1T≡4T` **0-bit** | CPU DSP(`stft+get+istft`) **3.2~4.3× 단축**, Vulkan 전체 **−73~222 ms/청크**(44구간 **−3.2~9.8초**), 피크 RAM **−11~13 MiB** | **강력 채택 권장** (속도·메모리 모두 확실한 이득, 음질 저하 없음) |
-| **`perf/bs-roformer-mask-cpu`** (`ec0c762`) | BS-Roformer MaskEstimator 연속 입력(Vulkan/CPU) + CPU/iSTFT/JNI | **실기기 검증 완료** | **3백엔드 모두 100% 비트 동일** (`0 byte`, `0 LSB`) | **Vulkan −22.0%** (`cpu_sec` 5×↓), **CPU −9.7%**, **OpenCL 평균 −20~33 ms/청크** (`get` 평균 3.5×↓), RAM **−8~9 MiB** | **강력 채택 권장** (3백엔드 모두 무손실 단축·RAM 절감) |
+| **`perf/bs-roformer-mask-cpu`** (`ec0c762`) | BS-Roformer MaskEstimator 연속 입력(Vulkan/CPU) + CPU/iSTFT/JNI | **실기기 검증 완료** | **3백엔드 모두 100% 비트 동일** (`0 byte`, `0 LSB`) | **Vulkan −22.0%** (`cpu_sec` 5×↓), **CPU −9.7%**, **OpenCL 평균 −19~33 ms/청크** (`get` 평균 3.5×↓), RAM **−8~9 MiB** | **강력 채택 권장** (3백엔드 모두 무손실 단축·RAM 절감) |
 | `ggml-cpu` (`GGML_LLAMAFILE=ON`) | `CMakeLists.txt` CPU GEMM 가속 | 미착수 | — | — | 미착수 |
 | `BeatAnalyzer` 경량화 | `BeatAnalyzer.kt` 4스레드 + 홀수 탭 FIR | 미착수 | — | — | 미착수 |
 | 보류 GPU 그래프 항목 | Demucs `conv_2d_direct` / `flash_attn_ext` / OpenCL, BS-Roformer `glu_b cont` / 2D 평탄화 | **보류** (트레이드오프·A/B 필수) | — | — | 별도 실측 후 결정 |
