@@ -18,7 +18,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - AGP 내장 Kotlin을 사용한다. `kotlin.android`를 추가하거나 KSP를 Kotlin과 같은 버전으로 맞추지 않는다.
 - 로직 수정 후 `testDebugUnitTest` 필수. DSP 수정은 기존 구현과 수치·바이트 비교 테스트를 추가한다(`LegacyDspReference.kt`는 비교용이라 지우지 않는다).
 - 연결된 SM-S931N(Android 17)에서 실기기 검증 가능. 미연결 시 빌드·JVM 테스트로 검증한다.
-- 네이티브 빌드는 ggml OpenCL 커널을 소스에 넣는 데 호스트의 `python3`를 쓴다.
+- 네이티브 빌드는 ggml OpenCL 커널을 소스에 넣는 데 호스트의 `python3`를 쓰고, `testDebugUnitTest`의 호스트 C++ 회귀 테스트(`testDemucsStftNative`)는 호스트 `c++` 컴파일러를 쓴다.
 
 ## 코드 지도
 

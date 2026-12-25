@@ -40,8 +40,8 @@ GPL-3.0 오픈소스로, 비상업적으로 배포합니다. Demucs 가중치는
 | Beat This! small0 / final0 | BPM·박자 분석(빠름 / 정밀) | 15 MB / 88 MB |
 
 - **GPU 가속**(기본 켜짐): 켜면 GPU로만, 끄면 CPU로만 분리합니다. GPU로 분리하지 못하면 CPU로 넘어가지 않고 멈춘 뒤 안내합니다.
-- **GPU 방식**: 기본값인 Vulkan은 모든 모델을 지원합니다. OpenCL은 퀄컴(Adreno) 기기에서 BS-Roformer SW만 지원하며, 갤럭시 S25 기준 Vulkan보다 4~6배 빠릅니다.
-- 모델은 [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)에서 받으며 SHA-256으로 검증합니다. 처리 속도는 [실기기 벤치마크](docs/onnx-gguf-runtime-benchmark.md)와 [추론 최적화 기록](docs/issue-22-inference-optimization.md)을 참고하세요.
+- **GPU 방식**: 기본값인 Vulkan은 모든 모델을 지원합니다. OpenCL은 퀄컴(Adreno) 기기에서 BS-Roformer SW만 지원하며, 갤럭시 S25 기준 Vulkan보다 약 3.5~5배 빠릅니다.
+- 모델은 [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)에서 받으며 SHA-256으로 검증합니다. 처리 속도는 [실기기 벤치마크](docs/onnx-gguf-runtime-benchmark.md), [추론 최적화 기록](docs/issue-22-inference-optimization.md), [이슈 #28 기록](docs/issue-28-bs-roformer-vulkan-fa.md)을 참고하세요.
 
 ## 참고
 
@@ -51,7 +51,7 @@ GPL-3.0 오픈소스로, 비상업적으로 배포합니다. Demucs 가중치는
 
 ## 개발
 
-JDK 17, Android SDK 37, Python 3가 필요합니다. NDK·CMake 버전은 [build.gradle.kts](app/build.gradle.kts)에 지정되어 있습니다. 앱은 Android 13 이상을 지원합니다.
+JDK 17, Android SDK 37, Python 3, 호스트 C++ 컴파일러(`c++`)가 필요합니다. NDK·CMake 버전은 [build.gradle.kts](app/build.gradle.kts)에 지정되어 있습니다. 앱은 Android 13 이상을 지원합니다.
 
 ```bash
 ./gradlew :app:testDebugUnitTest
