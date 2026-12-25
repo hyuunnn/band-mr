@@ -33,7 +33,7 @@ struct Session {
 
     Session(const std::string& path, int segment, int backendKind, int threads)
         : backend(openBackend(backendKind, threads)),
-          engine(path, backend.get(), segment),
+          engine(path, backend.get(), segment, threads),
           input(static_cast<size_t>(segment) * 2),
           output(input.size() * engine.stem_count()) {}
 };
