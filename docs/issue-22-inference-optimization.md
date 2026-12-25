@@ -16,8 +16,8 @@
 | **`perf/demucs-graph-safe`** (`f878278`) | `htdemucs.cpp` 안전 그래프 정리 3건 | **실기기 검증 완료** | **100% 비트 동일** (`0 byte`, `0 LSB`, 4조합 2,621만 샘플) | 노드 `−60`(−3.2%), 비쓰로틀 Vulkan `graph_compute` **−16~18 ms/청크 (−0.7~0.8%)** | **채택 권장** (리스크 0, 코드 간결화, 단독 체감은 극소폭) |
 | **`perf/demucs-stft`** (`15e0263`) | Demucs GGUF CPU STFT/iSTFT 최적화 | **실기기 검증 완료** | CPU **SNR 103.6~133.9 dB (`max 1 LSB`)**, Vulkan **SNR 55.4~70.8 dB**(`F16` matmul 경계), `1T≡4T` **0-bit** | CPU DSP(`stft+get+istft`) **3.2~4.3× 단축**, Vulkan 전체 **−73~222 ms/청크**(44구간 **−3.2~9.8초**), 피크 RAM **−11~13 MiB** | **강력 채택 권장** (속도·메모리 모두 확실한 이득, 음질 저하 없음) |
 | **`perf/bs-roformer-mask-cpu`** (`ec0c762`) | BS-Roformer MaskEstimator 연속 입력(Vulkan/CPU) + CPU/iSTFT/JNI | **실기기 검증 완료** | **3백엔드 모두 100% 비트 동일** (`0 byte`, `0 LSB`) | **Vulkan −22.0%** (`cpu_sec` 5×↓), **CPU −9.7%**, **OpenCL 평균 −19~33 ms/청크** (`get` 평균 3.5×↓), RAM **−8~9 MiB** | **강력 채택 권장** (3백엔드 모두 무손실 단축·RAM 절감) |
-| `ggml-cpu` (`GGML_LLAMAFILE=ON`) | `CMakeLists.txt` CPU GEMM 가속 | 미착수 | — | — | 미착수 |
-| `BeatAnalyzer` 경량화 | `BeatAnalyzer.kt` 4스레드 + 홀수 탭 FIR | 미착수 | — | — | 미착수 |
+| **`perf/ggml-llamafile`** (`228bbde`) | `CMakeLists.txt` `GGML_LLAMAFILE=ON` (CPU NEON GEMM) | **실기기 검증 완료** | 전 모델 **`max 1 LSB`**, 활성 **SNR 102.9~133.5 dB** | **BS-Roformer CPU 2.14× (−53.2%)**, **Demucs 6s CPU 1.41× (−29.0%)**, **Demucs 4s CPU 1.12× (`cpu_sec` −20.2%)**, RAM 변화 0, 바이너리 +68 KB | **강력 채택 권장** (CMake 1줄, 기본 ISA 유지, CPU 대폭 단축) |
+| `BeatAnalyzer` 경량화 | `BeatAnalyzer.kt` 4스레드 + 홀수 탭 FIR | 미진행 (현 속도 충분) | — | — | 현 상태 충분하여 보류 |
 | 보류 GPU 그래프 항목 | Demucs `conv_2d_direct` / `flash_attn_ext` / OpenCL, BS-Roformer `glu_b cont` / 2D 평탄화 | **보류** (트레이드오프·A/B 필수) | — | — | 별도 실측 후 결정 |
 
 ### 제외 / 금지 항목 (재검토 방지)
@@ -273,8 +273,48 @@
 
 ---
 
-## 5. 미착수 / 보류 항목 (`TODO`)
+## 5. `perf/ggml-llamafile` — `ggml-cpu` `GGML_LLAMAFILE=ON` 활성화
 
-- [ ] `ggml-cpu` 빌드 설정 (`GGML_LLAMAFILE=ON`, `arm64-v8a` 베이스라인 호환성 확인 + Demucs/BS-Roformer CPU 실측)
-- [ ] `BeatAnalyzer` 4스레드 + 하프밴드 FIR 홀수 탭 순회
-- [ ] 보류 GPU 그래프 항목 A/B (BS-Roformer `glu_b cont` 제거 · Transformer 2D 평탄화, Demucs `ggml_conv_2d_direct` · `ggml_flash_attn_ext` · OpenCL 개방)
+- **브랜치 / 커밋**: `perf/ggml-llamafile` (`228bbde`) vs 기준선 `main` (`2d804f5`)
+- **수정 범위**: `app/src/main/cpp/CMakeLists.txt` **1줄 (`set(GGML_LLAMAFILE ON CACHE BOOL "" FORCE)`)**
+- **실기기 검증 일시**: 2026-12-25 (`SM-S931N`)
+
+### 5.1 배경 및 `arm64-v8a` 호환성 검증
+
+기존 빌드에서는 `ggml` 기본값 `GGML_LLAMAFILE=OFF`가 적용되어, CPU 모드(GPU 가속 해제·미지원 기기)의 `F16×F32` 및 `F32×F32` 행렬곱이 행 단위 `vec_dot` 경로로만 실행되고 있었다.
+
+- **호환성 확인**: `ggml-cpu/CMakeLists.txt:84-90`에서 `GGML_LLAMAFILE=ON`은 `GGML_USE_LLAMAFILE` 정의와 `llamafile/sgemm.cpp` 추가만 수행하며 선택적 ARM ISA 컴파일 플래그(`-march=...`)를 추가하지 않는다(`AGENTS.md` 규칙 준수).
+- **실행 경로 확인**: `arm64-v8a` 기본 ISA(`__ARM_NEON`, `__aarch64__`; `__ARM_FEATURE_FP16_VECTOR_ARITHMETIC`·`SVE`·`MATMUL_INT8` 미정의)로 NDK Release 컴파일 경고 없이 통과하며, `sgemm.cpp:4543`의 기본 NEON `tinyBLAS<4, float32x4_t, float32x4_t, ggml_fp16_t, float, float>` FP32 누산 경로가 활성화된다.
+- **바이너리 크기 증가**: 스트립 기준 **+68 KB** (`1.42 → 1.49 MB`). GPU(Vulkan·OpenCL) 경로 영향 0.
+
+### 5.2 실기기 결과물(출력) 일치성 검증 (`SM-S931N`, CPU 4스레드)
+
+| 모델 | 분량 (총 샘플) | 활성 스템 f32 SNR (dB) | 최소 상관계수 `r` | 최악 `diff_rms` (dBFS) | PCM16 `max_lsb` / `mean_lsb` | 비고 |
+|---|---:|---:|---:|---:|---:|---|
+| **BS-Roformer 6스템 CPU** | 1구간 (2,116,800) | **107.1 ~ 133.5** *(전 6스템)* | `1.0000000000` | −120.0 | **1** / `0.0000~0.0011` | `vocals/guitar/piano` 3스템 **0 LSB** |
+| **Demucs 6스템 CPU** | 2구간 (6,291,456) | **119.4 ~ 132.3** *(주 3스템)* | `1.0000000000` | −118.0 | **1** / `0.0010~0.0017` | 저레벨 3스템 `diff_rms` −125.5~−127.2 dBFS, `max 1 LSB` (`mean 0.0002~0.0003`, `r ≥ 0.9999999921`) |
+| **Demucs 4스템 CPU** | 2구간 (4,194,304) | **102.9 ~ 132.0** *(전 4스템)* | `1.0000000000` | −118.0 | **1** / `0.0003~0.0017` | 다른 샘플 0.03~0.17% |
+
+*(전 모델 `non_finite = 0`, 전 스템 `max 1 LSB`로 청감상 차이 0.)*
+
+### 5.3 실기기 ABBA 성능 실측 (`SM-S931N`, CPU 4스레드)
+
+| 모델 (측정 분량) | `OFF` 추론 시간 (ABBA 2회 · 평균) | **`ON` 추론 시간 (ABBA 2회 · 평균)** | **속도 향상 (단축률)** | `cpu_sec` 평균 (`OFF → ON`) | 피크 `VmHWM` (`OFF → ON`) |
+|---|---|---|---:|---:|---:|
+| **BS-Roformer 6스템** (1구간) | 25.04s, 26.40s (**평균 25.72s**) | **11.88s, 12.17s (평균 12.03s)** | **2.14× (−53.2%)** | 102.07s → **47.51s (−53.5%)** | 619.5 → 619.7 MiB |
+| **Demucs 6스템** (2구간) | 7.98s, 10.18s (**평균 9.08s**) | **7.33s, 5.57s (평균 6.45s)** | **1.41× (−29.0%)** | 36.15s → **25.48s (−29.5%)** | 537.7 → 537.5 MiB |
+| **Demucs 4스템** (2구간) | 8.78s, 10.37s (**평균 9.58s**) | **9.36s, 7.74s (평균 8.55s)** | **1.12× (−10.7%)** | 38.05s → **30.37s (−20.2%)** | 549.6 → 549.4 MiB |
+
+### 5.4 최종 판정 — "하는 게 무조건 이득인가?"
+
+**판정: 예, 강력 채택 권장.**
+
+- CMake 옵션 **딱 1줄**, 바이너리 **+68 KB**, 피크 RAM 변화 **0**, `arm64-v8a` 기본 ISA 준수, 음질 저하 **0**(`max 1 LSB`, 활성 SNR 102.9~133.5 dB).
+- BS-Roformer CPU 모드가 **2.14배(−53.2%, 1구간 25.7초 → 12.0초)** 빨라져 CPU 30초 분리가 약 4분 17초 → **약 2분**(10구간 기준)으로 절반 이하로 줄며, Demucs 6스템 CPU도 **1.41배(−29.0%)**, 4스템 CPU도 **1.12배 (`cpu_sec` −20.2%)** 단축된다.
+
+---
+
+## 6. 보류 / 미진행 항목 (현 시점 마무리)
+
+- `BeatAnalyzer` 경량화: 현 기본 2스레드 속도로 체감 불편이 없어 미진행.
+- 보류 GPU 그래프 항목 A/B (BS-Roformer `glu_b cont` 제거 · Transformer 2D 평탄화, Demucs `ggml_conv_2d_direct` · `ggml_flash_attn_ext` · OpenCL 개방): 트레이드오프·유지보수 대비 우선순위가 낮아 현 단계에서 보류.
