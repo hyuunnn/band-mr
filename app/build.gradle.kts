@@ -1,4 +1,6 @@
 import java.util.Properties
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
 
 plugins {
     id("com.android.application")
@@ -108,6 +110,60 @@ androidComponents {
         }
         variant.sources.assets?.addGeneratedSourceDirectory(copy, CopyLicenseNotices::outputDir)
     }
+}
+
+/** 호스트 C++ 컴파일러로 Android/ggml 의존성 없는 네이티브 DSP 헤더(`htdemucs/stft.h`)의 수치 회귀를 검증한다 */
+abstract class RunHostNativeTest : DefaultTask() {
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val headerFiles: ConfigurableFileCollection
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val testSource: RegularFileProperty
+
+    @get:Internal
+    abstract val includeDir: DirectoryProperty
+
+    @get:OutputFile
+    abstract val resultStamp: RegularFileProperty
+
+    @TaskAction
+    fun run() {
+        val stamp = resultStamp.get().asFile
+        val source = testSource.get().asFile
+        val bin = File(stamp.parentFile, source.nameWithoutExtension)
+        stamp.parentFile.mkdirs()
+        stamp.delete()
+        bin.delete()
+        execOperations.exec {
+            commandLine(
+                "c++", "-O2", "-std=c++17", "-Wall", "-Wextra",
+                "-I", includeDir.get().asFile.absolutePath,
+                source.absolutePath,
+                "-lm",
+                "-o", bin.absolutePath,
+            )
+        }
+        execOperations.exec {
+            commandLine(bin.absolutePath)
+        }
+        stamp.writeText("PASSED\n")
+    }
+}
+
+val testDemucsStftNative = tasks.register<RunHostNativeTest>("testDemucsStftNative") {
+    headerFiles.from(file("src/main/cpp/htdemucs/stft.h"))
+    testSource.set(file("src/test/cpp/htdemucs_stft_test.cpp"))
+    includeDir.set(file("src/main/cpp"))
+    resultStamp.set(layout.buildDirectory.file("intermediates/host-native-tests/htdemucs_stft_test.passed"))
+}
+
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
+    dependsOn(testDemucsStftNative)
 }
 
 dependencies {
