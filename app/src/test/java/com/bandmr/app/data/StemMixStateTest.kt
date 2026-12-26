@@ -182,4 +182,65 @@ class StemMixStateTest {
         assertEquals(Stem.DEFAULT_PACKED, reset.rememberedLevelsPacked)
         assertEquals(0, reset.soloMask)
     }
+
+    @Test
+    fun `솔로 중인 스템을 0퍼센트로 드래그해도 솔로가 유지되고 뮤트 해제로 복원되거나 솔로 해제로 빠져나온다`() {
+        val soloMuted = StemMixState()
+            .setLevel(Stem.GUITAR, 74)
+            .toggleSolo(Stem.GUITAR, sixStems)
+            .setLevel(Stem.GUITAR, 0, remember = false)
+            .commitRemembered()
+
+        assertEquals(Stem.GUITAR.bit, soloMuted.soloMask)
+        assertEquals(0, Stem.percentOf(soloMuted.levelsPacked, Stem.GUITAR))
+        assertEquals(0L, soloMuted.effectiveLevelsPacked(sixStems, aiSeparated = true))
+
+        val unmuted = soloMuted.toggleMute(Stem.GUITAR, sixStems)
+        assertEquals(Stem.GUITAR.bit, unmuted.soloMask)
+        assertEquals(74, Stem.percentOf(unmuted.levelsPacked, Stem.GUITAR))
+        assertEquals(74, Stem.percentOf(unmuted.effectiveLevelsPacked(sixStems, aiSeparated = true), Stem.GUITAR))
+
+        val unsoloed = soloMuted.toggleSolo(Stem.GUITAR, sixStems)
+        assertEquals(0, unsoloed.soloMask)
+        assertEquals(0, Stem.percentOf(unsoloed.levelsPacked, Stem.GUITAR))
+        assertEquals(Stem.GAIN_FULL, Stem.percentOf(unsoloed.effectiveLevelsPacked(sixStems, aiSeparated = true), Stem.DRUMS))
+    }
+
+    @Test
+    fun `다른 스템이 솔로 중일 때 비솔로 스템을 뮤트하거나 해제해도 솔로 상태는 유지된다`() {
+        val drumsSolo = StemMixState()
+            .setLevel(Stem.GUITAR, 65)
+            .toggleSolo(Stem.DRUMS, sixStems)
+
+        val guitarMuted = drumsSolo.toggleMute(Stem.GUITAR, sixStems)
+        assertEquals(Stem.DRUMS.bit, guitarMuted.soloMask)
+        assertEquals(0, Stem.percentOf(guitarMuted.levelsPacked, Stem.GUITAR))
+        assertEquals(65, Stem.percentOf(guitarMuted.rememberedLevelsPacked, Stem.GUITAR))
+
+        val guitarRestored = guitarMuted.toggleMute(Stem.GUITAR, sixStems)
+        assertEquals(Stem.DRUMS.bit, guitarRestored.soloMask)
+        assertEquals(65, Stem.percentOf(guitarRestored.levelsPacked, Stem.GUITAR))
+    }
+
+    @Test
+    fun `처음부터 0퍼센트로 저장된 스템을 솔로하면 100퍼센트로 복원해 들려준다`() {
+        val savedMuted = StemMixState(levelsPacked = Stem.withPercent(Stem.DEFAULT_PACKED, Stem.VOCAL, 0))
+        val soloed = savedMuted.toggleSolo(Stem.VOCAL, sixStems)
+
+        assertEquals(Stem.VOCAL.bit, soloed.soloMask)
+        assertEquals(Stem.GAIN_FULL, Stem.percentOf(soloed.levelsPacked, Stem.VOCAL))
+        assertEquals(Stem.GAIN_FULL, Stem.percentOf(soloed.effectiveLevelsPacked(sixStems, aiSeparated = true), Stem.VOCAL))
+        assertEquals(0, Stem.percentOf(soloed.effectiveLevelsPacked(sixStems, aiSeparated = true), Stem.DRUMS))
+    }
+
+    @Test
+    fun `AI OFF 체크 해제는 해당 스템의 볼륨과 기억 볼륨을 100퍼센트로 되돌린다`() {
+        val restored = StemMixState()
+            .setLevel(Stem.VOCAL, 70)
+            .setRemoved(Stem.VOCAL, removed = true)
+            .setRemoved(Stem.VOCAL, removed = false)
+
+        assertEquals(Stem.GAIN_FULL, Stem.percentOf(restored.levelsPacked, Stem.VOCAL))
+        assertEquals(Stem.GAIN_FULL, Stem.percentOf(restored.rememberedLevelsPacked, Stem.VOCAL))
+    }
 }

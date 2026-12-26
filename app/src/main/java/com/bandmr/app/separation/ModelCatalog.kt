@@ -26,9 +26,8 @@ enum class StemLayout(
      * 플레이어 목록. [Stem.entries]와 같이 보컬→드럼→베이스→기타→피아노→그 외.
      * 레이아웃에 없는 스템은 뺀다. AI OFF 체크 순서와 맞춘다.
      */
-    val displayStems: List<Stem> get() {
-        val have = stemOrder.toSet()
-        return Stem.entries.filter { it.fileName in have }
+    val displayStems: List<Stem> = stemOrder.toSet().let { have ->
+        Stem.entries.filter { it.fileName in have }
     }
 }
 

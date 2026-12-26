@@ -29,15 +29,6 @@ internal class PlayerParameters(
             soloMask = initialSoloMask,
         ),
     )
-    var stemGainsPacked: Long
-        get() = stemMix.levelsPacked
-        set(value) {
-            stemMix = StemMixState.restore(
-                levelsPacked = value,
-                rememberedLevelsPacked = stemMix.rememberedLevelsPacked,
-                soloMask = stemMix.soloMask,
-            )
-        }
     var semitones by mutableIntStateOf(song?.semitones ?: 0)
     var speed by mutableFloatStateOf(PlaybackSpeed.snap(song?.speed ?: PlaybackSpeed.DEFAULT))
     var loopStartMs by mutableStateOf(song?.loopStartMs)

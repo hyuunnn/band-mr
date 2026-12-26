@@ -73,6 +73,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.bandmr.app.Locator
 import com.bandmr.app.R
 import com.bandmr.app.audio.MixCache
@@ -553,6 +554,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
             aiOn = aiOn,
             separated = separated,
             separating = running,
+            soloActive = separated && aiOn && stemMix.activeSoloMask(mixerStems) != 0,
             stemGainsPacked = effectiveStemGainsPacked,
             semitones = semitones,
             vocalStrength = vocalStrength,
@@ -983,7 +985,7 @@ private fun StemCard(
                 if (separated) {
                     TextButton(
                         onClick = onResetLevels,
-                        enabled = stemMix.levelsPacked != Stem.DEFAULT_PACKED || anySolo,
+                        enabled = stems.any { Stem.percentOf(stemMix.levelsPacked, it) != Stem.GAIN_FULL } || anySolo,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) { Text("초기화", maxLines = 1) }
                 }
@@ -1026,7 +1028,10 @@ private fun StemCard(
                                 statusText,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontFamily = FontFamily.Monospace,
+                                letterSpacing = 0.sp,
                                 color = if (audible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1147,7 +1152,7 @@ private fun StemToggleButton(
 ) {
     Surface(
         modifier = Modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
             .clip(MaterialTheme.shapes.small)
             .toggleable(value = active, role = Role.Checkbox, onValueChange = { onToggle() })
             .semantics { contentDescription = description },
@@ -1161,7 +1166,7 @@ private fun StemToggleButton(
         },
     ) {
         Box(
-            Modifier.padding(horizontal = 10.dp),
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -1252,6 +1257,7 @@ private fun ExportCard(
     aiOn: Boolean,
     separated: Boolean,
     separating: Boolean,
+    soloActive: Boolean,
     stemGainsPacked: Long,
     semitones: Int,
     vocalStrength: Float,
@@ -1312,6 +1318,13 @@ private fun ExportCard(
         ) {
             Icon(painterResource(R.drawable.ic_download), contentDescription = null, modifier = Modifier.size(20.dp))
             Text("현재 믹스 저장", Modifier.padding(start = 8.dp))
+        }
+        if (soloActive) {
+            Text(
+                "솔로가 켜져 있어 솔로로 선택한 악기만 저장돼요.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
         OutlinedButton(
             onClick = { stemsLauncher.launch(null) },

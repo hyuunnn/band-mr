@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.Stem
+import com.bandmr.app.data.StemMixState
 import com.bandmr.app.separation.ModelState
 import com.bandmr.app.separation.SepState
 import com.bandmr.app.separation.Tier
@@ -106,11 +107,11 @@ class PlayerParametersTest {
     fun `재분리 완료 시 아직 저장하지 않은 드래그 볼륨으로 엔진을 다시 연다`() = runTest {
         withPlayer { player ->
             val edited = Stem.withPercent(Stem.DEFAULT_PACKED, Stem.VOCAL, 37)
-            player.parameters.stemGainsPacked = edited
+            player.parameters.stemMix = StemMixState(levelsPacked = edited)
             player.song.value = player.song.value!!.copy(separatedTier = Tier.DEMUCS_4.id)
             player.recompose()
 
-            assertEquals(edited, player.parameters.stemGainsPacked)
+            assertEquals(edited, player.parameters.stemMix.levelsPacked)
             assertEquals(edited, player.loads.last().packed)
             assertEquals(Stem.DEFAULT_PACKED, player.song.value!!.stemGainsPacked)
         }
@@ -120,7 +121,7 @@ class PlayerParametersTest {
     fun `같은 곡의 AI 전환과 해제 후 재준비는 현재 편집값을 유지한다`() = runTest {
         withPlayer { player ->
             val edited = Stem.withPercent(Stem.DEFAULT_PACKED, Stem.DRUMS, 22)
-            player.parameters.stemGainsPacked = edited
+            player.parameters.stemMix = StemMixState(levelsPacked = edited)
             player.parameters.semitones = 5
             player.parameters.speed = 0.75f
             player.parameters.loopStartMs = 1000L
@@ -144,7 +145,7 @@ class PlayerParametersTest {
     @Test
     fun `새 곡은 이전 편집값을 물려받지 않고 자기 저장값으로 연다`() = runTest {
         withPlayer { player ->
-            player.parameters.stemGainsPacked = 0L
+            player.parameters.stemMix = StemMixState(levelsPacked = 0L)
             player.parameters.semitones = 7
             player.parameters.speed = 1.5f
             player.parameters.loopStartMs = 2000L
@@ -173,7 +174,7 @@ class PlayerParametersTest {
             player.recompose()
             assertEquals(packed, player.loads.single().packed)
 
-            player.parameters.stemGainsPacked = 0L
+            player.parameters.stemMix = StemMixState(levelsPacked = 0L)
             player.song.value = player.song.value!!.copy(stemsDir = "/stems/replaced")
             player.recompose()
             assertEquals(2, player.loads.size)
@@ -358,7 +359,7 @@ class PlayerParametersTest {
                     initialRememberedLevelsPacked = player.initialRemembered.longValue,
                 ) { song, current ->
                     player.loads += Load(
-                        song.id, current.stemGainsPacked, current.semitones,
+                        song.id, current.stemMix.levelsPacked, current.semitones,
                         current.speed, current.loopStartMs, current.loopEndMs,
                     )
                 }
