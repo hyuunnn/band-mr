@@ -315,8 +315,11 @@
 
 ---
 
-## 6. 보류 / 미진행 항목 (현 시점 마무리)
+## 6. 보류 / 기각 확정 항목 (최종 정리)
 
-- `BeatAnalyzer` 경량화: 현 기본 2스레드 속도로 체감 불편이 없어 미진행.
+- **`BeatAnalyzer` 경량화 (보류)**: 현 기본 2스레드 속도로 체감 불편이 없어 미진행.
 - **Demucs OpenCL 개방 (기각 확정, 2026-12-26)**: `SM-S931N` 실측 결과 출력 손상은 없으나(`non_finite=0`, SNR ~67 dB) Vulkan보다 15~22% 느리고(6스템 2.23s vs 2.66s, 4스템 2.52s vs 2.89s) 종료 후 ~436 MiB GPU 메모리 잔류·`ggml_cl_pad` 스택 UB 부담만 있어 개방하지 않는다. 상세 실측은 [`docs/onnx-gguf-runtime-benchmark.md`](onnx-gguf-runtime-benchmark.md) 9장.
-- 나머지 보류 GPU 그래프 항목 A/B (BS-Roformer `glu_b cont` 제거 · Transformer 2D 평탄화, Demucs `ggml_conv_2d_direct` · `ggml_flash_attn_ext`): 트레이드오프·유지보수 대비 우선순위가 낮아 현 단계에서 보류.
+- **후속 GPU 그래프 항목 (이슈 #27·#28 실측 기각 확정)**:
+  - Demucs `ggml_conv_2d_direct` (Vulkan/CPU) · `ggml_flash_attn_ext` (Vulkan): 실측 역효과(+14~193% 느림) 및 6스템 `hd=48` Vulkan `ErrorDeviceLost` 크래시.
+  - BS-Roformer Transformer 2D 평탄화 · `glu_b cont` 등: Vulkan FA 입력(`Q/K/V`) 연속화([이슈 #28 기록](issue-28-bs-roformer-vulkan-fa.md) 채택) 제외 단독 이득 1.5~3% 대비 OOB·`adreno_xmem`·0-bit 깨짐 부담 과다.
+  - BS-Roformer `MaskEstimator` 372 MLP 병합 (#27): 1단계 전체 실측 Vulkan −2.45%(−344 ms) · OpenCL 악화(+8~10 ms) · 듀얼 로더(284 MiB) 부담으로 기각.
