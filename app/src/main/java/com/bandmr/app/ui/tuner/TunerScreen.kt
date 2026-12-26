@@ -8,13 +8,15 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,9 +29,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -52,6 +57,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -59,6 +69,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -412,11 +423,10 @@ private fun TunerTopControls(
         }
 
         // A4 기준 주파수 · ♯/♭ · 완료 알림음
-        @OptIn(ExperimentalLayoutApi::class)
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ScrollableChipStrip(
+            edgeColor = MaterialTheme.colorScheme.background,
+            showScrollIndicator = false,
+            spacing = 8.dp,
         ) {
             FilterChip(
                 selected = a4Hz != TunerTheory.DEFAULT_A4_HZ,
@@ -695,12 +705,11 @@ private fun PresetPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text("악기 · 튜닝 선택") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ScrollableChipStrip(
+                    edgeColor = AlertDialogDefaults.containerColor,
+                    showScrollIndicator = true,
+                    spacing = 6.dp,
                 ) {
                     InstrumentGroup.entries.forEach { group ->
                         FilterChip(
@@ -847,4 +856,112 @@ private fun A4CalibrationDialog(
             TextButton(onClick = onDismiss) { Text("취소") }
         },
     )
+}
+
+/**
+ * 가로 드래그가 가능한 칩 바.
+ * 좌우에 더 항목이 남아 있으면 페이드 그라데이션 + 화살표(탭으로 이동 가능)와
+ * 선택적 하단 스크롤 진행 바를 표시해 숨겨진 항목을 직관적으로 알린다.
+ */
+@Composable
+private fun ScrollableChipStrip(
+    edgeColor: Color,
+    showScrollIndicator: Boolean,
+    spacing: Dp,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val canLeft = scrollState.canScrollBackward
+    val canRight = scrollState.canScrollForward
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(scrollState),
+                horizontalArrangement = Arrangement.spacedBy(spacing),
+                verticalAlignment = Alignment.CenterVertically,
+                content = content,
+            )
+
+            if (canLeft) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .height(40.dp)
+                        .width(34.dp)
+                        .background(Brush.horizontalGradient(listOf(edgeColor, edgeColor.copy(alpha = 0f))))
+                        .clickable {
+                            scope.launch {
+                                scrollState.animateScrollTo((scrollState.value - 240).coerceAtLeast(0))
+                            }
+                        },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = "왼쪽으로 이동",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            if (canRight) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .height(40.dp)
+                        .width(34.dp)
+                        .background(Brush.horizontalGradient(listOf(edgeColor.copy(alpha = 0f), edgeColor)))
+                        .clickable {
+                            scope.launch {
+                                scrollState.animateScrollTo((scrollState.value + 240).coerceAtMost(scrollState.maxValue))
+                            }
+                        },
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "오른쪽으로 이동",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+
+        if (showScrollIndicator && scrollState.maxValue > 0) {
+            val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            val thumbColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp),
+            ) {
+                val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(color = trackColor, cornerRadius = radius)
+                val viewport = scrollState.viewportSize.toFloat().coerceAtLeast(1f)
+                val total = viewport + scrollState.maxValue.toFloat()
+                val thumbFraction = (viewport / total).coerceIn(0.22f, 0.85f)
+                val thumbW = size.width * thumbFraction
+                val progress = scrollState.value.toFloat() / scrollState.maxValue.toFloat()
+                val thumbX = (size.width - thumbW) * progress
+                drawRoundRect(
+                    color = thumbColor,
+                    topLeft = Offset(thumbX, 0f),
+                    size = Size(thumbW, size.height),
+                    cornerRadius = radius,
+                )
+            }
+        }
+    }
 }
