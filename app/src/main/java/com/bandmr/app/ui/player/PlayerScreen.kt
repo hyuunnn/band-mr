@@ -1061,9 +1061,10 @@ private fun StemCard(
                         onValueChangeFinished = onLevelDone,
                         valueRange = 0f..Stem.GAIN_FULL.toFloat(),
                         colors = if (silencedByOtherSolo) {
+                            val dimmed = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                             SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.outline,
-                                activeTrackColor = MaterialTheme.colorScheme.outline,
+                                thumbColor = dimmed,
+                                activeTrackColor = dimmed,
                             )
                         } else {
                             SliderDefaults.colors()
