@@ -896,11 +896,6 @@ private fun PresetPickerDialog(
                 }
             }
         },
-        dismissButton = {
-            if (selectedGroup != InstrumentGroup.CUSTOM) {
-                TextButton(onClick = onCreateCustom) { Text("커스텀 만들기") }
-            }
-        },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("닫기") }
         },
