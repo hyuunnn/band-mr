@@ -15,6 +15,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -31,7 +32,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AlertDialogDefaults
@@ -39,8 +43,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -101,11 +107,14 @@ fun TunerScreen() {
     val preferFlats by Locator.settings.tunerPreferFlats.collectAsState(initial = false)
     val soundEnabled by Locator.settings.tunerSoundEnabled.collectAsState(initial = true)
     val presetId by Locator.settings.tunerPresetId.collectAsState(initial = TuningPresets.CHROMATIC.id)
-    val preset = remember(presetId) { TuningPresets.byId(presetId) }
+    val customPresets by Locator.settings.tunerCustomPresets.collectAsState(initial = emptyList())
+    val preset = remember(presetId, customPresets) { TuningPresets.byId(presetId, customPresets) }
 
     var manualStringNumber by remember(preset.id) { mutableStateOf<Int?>(null) }
     var showPresetDialog by remember { mutableStateOf(false) }
     var showA4Dialog by remember { mutableStateOf(false) }
+    /** null이면 닫힘; existingPreset이 있으면 수정, 없으면 seedPreset 기준으로 새로 만들기 */
+    var customEditorTarget by remember { mutableStateOf<CustomEditorTarget?>(null) }
     var chromaticToneOctave by remember { mutableIntStateOf(4) }
 
     val engine = remember { TunerEngine() }
@@ -317,6 +326,7 @@ fun TunerScreen() {
     if (showPresetDialog) {
         PresetPickerDialog(
             currentPreset = preset,
+            customPresets = customPresets,
             onSelect = { chosen ->
                 showPresetDialog = false
                 manualStringNumber = null
@@ -327,7 +337,41 @@ fun TunerScreen() {
                     }
                 }
             },
+            onCreateCustom = {
+                showPresetDialog = false
+                val seed = if (!preset.isChromatic && preset.strings.isNotEmpty()) {
+                    preset
+                } else {
+                    TuningPresets.byId("guitar6_standard")
+                }
+                customEditorTarget = CustomEditorTarget(existing = null, seed = seed)
+            },
+            onEditCustom = { target ->
+                showPresetDialog = false
+                customEditorTarget = CustomEditorTarget(existing = target, seed = target)
+            },
+            onDeleteCustom = { target ->
+                scope.launch { Locator.settings.deleteCustomTuning(target.id) }
+            },
             onDismiss = { showPresetDialog = false },
+        )
+    }
+
+    customEditorTarget?.let { target ->
+        CustomTuningEditorDialog(
+            target = target,
+            a4Hz = a4Hz,
+            preferFlats = preferFlats,
+            onPreviewHz = { hz, key -> engine.playReferenceTone(hz, toneKey = key) },
+            onSave = { saved ->
+                customEditorTarget = null
+                manualStringNumber = null
+                scope.launch {
+                    Locator.settings.saveCustomTuning(saved)
+                    Locator.settings.setTunerPreferFlats(saved.defaultPreferFlats)
+                }
+            },
+            onDismiss = { customEditorTarget = null },
         )
     }
 
@@ -692,14 +736,25 @@ private fun ChromaticReferencePanel(
     }
 }
 
+private data class CustomEditorTarget(
+    val existing: TuningPreset?,
+    val seed: TuningPreset,
+)
+
 @Composable
 private fun PresetPickerDialog(
     currentPreset: TuningPreset,
+    customPresets: List<TuningPreset>,
     onSelect: (TuningPreset) -> Unit,
+    onCreateCustom: () -> Unit,
+    onEditCustom: (TuningPreset) -> Unit,
+    onDeleteCustom: (TuningPreset) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var selectedGroup by remember { mutableStateOf(currentPreset.group) }
-    val presets = remember(selectedGroup) { TuningPresets.byGroup(selectedGroup) }
+    val presets = remember(selectedGroup, customPresets) {
+        TuningPresets.byGroup(selectedGroup, customPresets)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -727,6 +782,29 @@ private fun PresetPickerDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    if (selectedGroup == InstrumentGroup.CUSTOM) {
+                        OutlinedButton(
+                            onClick = onCreateCustom,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                Icons.Default.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("새 커스텀 튜닝 만들기")
+                        }
+                        if (presets.isEmpty()) {
+                            Text(
+                                text = "자주 쓰는 변칙 튜닝을 저장해 두면 줄별 자동 감지와 기준음 듣기를 바로 쓸 수 있어요.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                        }
+                    }
+
                     presets.forEach { item ->
                         val selected = item.id == currentPreset.id
                         Surface(
@@ -747,7 +825,7 @@ private fun PresetPickerDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    .padding(start = 14.dp, end = if (item.isCustom) 4.dp else 14.dp, top = 10.dp, bottom = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -771,7 +849,32 @@ private fun PresetPickerDialog(
                                         },
                                     )
                                 }
-                                if (selected) {
+                                if (item.isCustom) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { onEditCustom(item) },
+                                            modifier = Modifier.size(34.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Edit,
+                                                contentDescription = "수정",
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteCustom(item) },
+                                            modifier = Modifier.size(34.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "삭제",
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                    }
+                                } else if (selected) {
                                     Surface(
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.primary,
@@ -793,8 +896,201 @@ private fun PresetPickerDialog(
                 }
             }
         },
+        dismissButton = {
+            if (selectedGroup != InstrumentGroup.CUSTOM) {
+                TextButton(onClick = onCreateCustom) { Text("커스텀 만들기") }
+            }
+        },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("닫기") }
+        },
+    )
+}
+
+@Composable
+private fun CustomTuningEditorDialog(
+    target: CustomEditorTarget,
+    a4Hz: Int,
+    preferFlats: Boolean,
+    onPreviewHz: (hz: Double, key: Int) -> Unit,
+    onSave: (TuningPreset) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val isEdit = target.existing != null
+    var name by remember(target) { mutableStateOf(target.existing?.name.orEmpty()) }
+    var midis by remember(target) {
+        mutableStateOf(
+            target.seed.strings.map { it.midi }.ifEmpty { listOf(40, 45, 50, 55, 59, 64) },
+        )
+    }
+
+    fun resizeStrings(targetCount: Int) {
+        val current = midis.toMutableList()
+        while (current.size < targetCount) {
+            // 낮은 줄 쪽에 완전4도(5반음) 아래 줄 추가 (6현→7현 B1, 4현→5현 B0)
+            val low = (current.firstOrNull() ?: 40) - 5
+            current.add(0, low.coerceIn(TuningPresets.MIN_CUSTOM_MIDI, TuningPresets.MAX_CUSTOM_MIDI))
+        }
+        while (current.size > targetCount) {
+            current.removeAt(0)
+        }
+        midis = current
+    }
+
+    fun shiftAll(semitones: Int) {
+        val shifted = midis.map { it + semitones }
+        if (shifted.all { it in TuningPresets.MIN_CUSTOM_MIDI..TuningPresets.MAX_CUSTOM_MIDI }) {
+            midis = shifted
+        }
+    }
+
+    val previewSubtitle = midis.joinToString(" ") { TunerTheory.noteLabel(it, preferFlats) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isEdit) "커스텀 튜닝 수정" else "새 커스텀 튜닝") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= 30) name = it },
+                    label = { Text("튜닝 이름 (비우면 음표로 저장)") },
+                    placeholder = { Text(previewSubtitle) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                // 줄 수 선택 + 전체 반음 이동
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    (TuningPresets.MIN_CUSTOM_STRINGS..TuningPresets.MAX_CUSTOM_STRINGS).forEach { count ->
+                        FilterChip(
+                            selected = midis.size == count,
+                            onClick = { resizeStrings(count) },
+                            label = { Text("${count}현") },
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "전체 음정 이동",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = { shiftAll(-1) },
+                            enabled = midis.all { it - 1 >= TuningPresets.MIN_CUSTOM_MIDI },
+                        ) { Text("-1반음") }
+                        OutlinedButton(
+                            onClick = { shiftAll(+1) },
+                            enabled = midis.all { it + 1 <= TuningPresets.MAX_CUSTOM_MIDI },
+                        ) { Text("+1반음") }
+                    }
+                }
+
+                HorizontalDivider()
+
+                // 각 줄 반음 조절 (낮은 줄 → 높은 줄)
+                midis.forEachIndexed { idx, midi ->
+                    val stringNumber = midis.size - idx
+                    val hz = TunerTheory.midiToHz(midi, a4Hz.toDouble())
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${stringNumber}번줄",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.width(46.dp),
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                if (midi > TuningPresets.MIN_CUSTOM_MIDI) {
+                                    midis = midis.toMutableList().also { it[idx] = midi - 1 }
+                                }
+                            },
+                            enabled = midi > TuningPresets.MIN_CUSTOM_MIDI,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        ) { Text("-") }
+
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 6.dp)
+                                .clickable { onPreviewHz(hz, 1000 + stringNumber) },
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    text = TunerTheory.noteLabel(midi, preferFlats),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = String.format("%.1f Hz", hz),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                if (midi < TuningPresets.MAX_CUSTOM_MIDI) {
+                                    midis = midis.toMutableList().also { it[idx] = midi + 1 }
+                                }
+                            },
+                            enabled = midi < TuningPresets.MAX_CUSTOM_MIDI,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        ) { Text("+") }
+                    }
+                }
+
+                Text(
+                    text = "음표를 누르면 기준음을 미리 들을 수 있어요.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val id = target.existing?.id ?: "${TuningPresets.CUSTOM_ID_PREFIX}${System.currentTimeMillis()}"
+                    val saved = TuningPresets.createCustom(
+                        id = id,
+                        name = name,
+                        midisLowToHigh = midis,
+                        preferFlats = preferFlats,
+                    )
+                    onSave(saved)
+                },
+            ) { Text("저장") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("취소") }
         },
     )
 }

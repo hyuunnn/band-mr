@@ -11,7 +11,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.separation.Tier
+import com.bandmr.app.tuner.CustomTuningCodec
 import com.bandmr.app.tuner.TunerTheory
+import com.bandmr.app.tuner.TuningPreset
 import com.bandmr.app.tuner.TuningPresets
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -42,6 +44,7 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     private val tunerPreferFlatsKey = booleanPreferencesKey("tuner_prefer_flats")
     private val tunerSoundEnabledKey = booleanPreferencesKey("tuner_sound_enabled")
     private val tunerPresetIdKey = stringPreferencesKey("tuner_preset_id")
+    private val tunerCustomPresetsKey = stringPreferencesKey("tuner_custom_presets")
 
     val design: Flow<AppDesign> = dataStore.data.map { AppDesign.fromId(it[designKey]) }
 
@@ -149,6 +152,33 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     val tunerPresetId: Flow<String> = dataStore.data.map { it[tunerPresetIdKey] ?: TuningPresets.CHROMATIC.id }
 
     suspend fun setTunerPresetId(presetId: String) {
-        dataStore.edit { it[tunerPresetIdKey] = TuningPresets.byId(presetId).id }
+        dataStore.edit { prefs ->
+            val custom = CustomTuningCodec.decode(prefs[tunerCustomPresetsKey])
+            prefs[tunerPresetIdKey] = TuningPresets.byId(presetId, custom).id
+        }
+    }
+
+    val tunerCustomPresets: Flow<List<TuningPreset>> = dataStore.data.map {
+        CustomTuningCodec.decode(it[tunerCustomPresetsKey])
+    }
+
+    suspend fun saveCustomTuning(preset: TuningPreset) {
+        dataStore.edit { prefs ->
+            val current = CustomTuningCodec.decode(prefs[tunerCustomPresetsKey]).toMutableList()
+            val idx = current.indexOfFirst { it.id == preset.id }
+            if (idx >= 0) current[idx] = preset else current.add(0, preset)
+            prefs[tunerCustomPresetsKey] = CustomTuningCodec.encode(current)
+            prefs[tunerPresetIdKey] = preset.id
+        }
+    }
+
+    suspend fun deleteCustomTuning(id: String) {
+        dataStore.edit { prefs ->
+            val remaining = CustomTuningCodec.decode(prefs[tunerCustomPresetsKey]).filterNot { it.id == id }
+            prefs[tunerCustomPresetsKey] = CustomTuningCodec.encode(remaining)
+            if (prefs[tunerPresetIdKey] == id) {
+                prefs[tunerPresetIdKey] = TuningPresets.CHROMATIC.id
+            }
+        }
     }
 }

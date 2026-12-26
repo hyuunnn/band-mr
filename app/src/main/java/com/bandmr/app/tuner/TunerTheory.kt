@@ -100,6 +100,7 @@ enum class InstrumentGroup(val label: String) {
     BASS_4("베이스 4현"),
     BASS_5("베이스 5현"),
     UKULELE("우쿨렐레"),
+    CUSTOM("커스텀"),
 }
 
 data class TuningPreset(
@@ -109,6 +110,7 @@ data class TuningPreset(
     val subtitle: String,
     val strings: List<TuningString>,
     val defaultPreferFlats: Boolean = false,
+    val isCustom: Boolean = false,
 ) {
     val isChromatic: Boolean get() = group == InstrumentGroup.CHROMATIC
 }
@@ -275,7 +277,118 @@ object TuningPresets {
         ),
     )
 
-    fun byId(id: String?): TuningPreset = ALL.firstOrNull { it.id == id } ?: CHROMATIC
+    fun byId(id: String?, customPresets: List<TuningPreset> = emptyList()): TuningPreset {
+        if (id == null) return CHROMATIC
+        return customPresets.firstOrNull { it.id == id }
+            ?: ALL.firstOrNull { it.id == id }
+            ?: CHROMATIC
+    }
 
-    fun byGroup(group: InstrumentGroup): List<TuningPreset> = ALL.filter { it.group == group }
+    fun byGroup(group: InstrumentGroup, customPresets: List<TuningPreset> = emptyList()): List<TuningPreset> =
+        if (group == InstrumentGroup.CUSTOM) customPresets else ALL.filter { it.group == group }
+
+    fun customSubtitle(strings: List<TuningString>, preferFlats: Boolean): String =
+        strings.joinToString(" ") { it.label(preferFlats) }
+
+    fun createCustom(
+        id: String,
+        name: String,
+        midisLowToHigh: List<Int>,
+        preferFlats: Boolean = false,
+    ): TuningPreset {
+        val clamped = midisLowToHigh
+            .take(MAX_CUSTOM_STRINGS)
+            .map { it.coerceIn(MIN_CUSTOM_MIDI, MAX_CUSTOM_MIDI) }
+        val strings = clamped.mapIndexed { idx, midi ->
+            TuningString(stringNumber = clamped.size - idx, midi = midi)
+        }
+        val subtitle = customSubtitle(strings, preferFlats)
+        val resolvedName = name.trim().ifEmpty { subtitle }
+        return TuningPreset(
+            id = id,
+            group = InstrumentGroup.CUSTOM,
+            name = resolvedName,
+            subtitle = subtitle,
+            strings = strings,
+            defaultPreferFlats = preferFlats,
+            isCustom = true,
+        )
+    }
+
+    const val CUSTOM_ID_PREFIX = "custom_"
+    const val MIN_CUSTOM_STRINGS = 4
+    const val MAX_CUSTOM_STRINGS = 7
+    /** A0 (27.5 Hz) ~ E6 (1318.5 Hz): PitchDetector 감지 범위 내 */
+    const val MIN_CUSTOM_MIDI = 21
+    const val MAX_CUSTOM_MIDI = 88
+}
+
+/**
+ * 커스텀 튜닝 프리셋 목록을 외부 직렬화 라이브러리 없이 DataStore 문자열로 왕복 저장한다.
+ * 한 줄에 하나씩 `id\tescapedName\tpreferFlats(0|1)\tmidi1,midi2,...` 형식을 사용한다.
+ */
+object CustomTuningCodec {
+    fun encode(presets: List<TuningPreset>): String = presets
+        .filter { it.isCustom && it.strings.size in TuningPresets.MIN_CUSTOM_STRINGS..TuningPresets.MAX_CUSTOM_STRINGS }
+        .joinToString("\n") { p ->
+            val midis = p.strings.joinToString(",") { it.midi.toString() }
+            val flats = if (p.defaultPreferFlats) "1" else "0"
+            "${escape(p.id)}\t${escape(p.name)}\t$flats\t$midis"
+        }
+
+    fun decode(raw: String?): List<TuningPreset> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val out = ArrayList<TuningPreset>()
+        val seenIds = HashSet<String>()
+        for (line in raw.lineSequence()) {
+            if (line.isBlank()) continue
+            val parts = line.split('\t')
+            if (parts.size != 4) continue
+            val id = unescape(parts[0]).trim()
+            if (id.isEmpty() || !seenIds.add(id)) continue
+            val name = unescape(parts[1])
+            val preferFlats = parts[2] == "1"
+            val midis = parts[3].split(',').mapNotNull { it.trim().toIntOrNull() }
+            if (midis.size !in TuningPresets.MIN_CUSTOM_STRINGS..TuningPresets.MAX_CUSTOM_STRINGS) continue
+            out += TuningPresets.createCustom(
+                id = id,
+                name = name,
+                midisLowToHigh = midis,
+                preferFlats = preferFlats,
+            )
+        }
+        return out
+    }
+
+    private fun escape(value: String): String = buildString(value.length) {
+        for (ch in value) {
+            when (ch) {
+                '\\' -> append("\\\\")
+                '\t' -> append("\\t")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                else -> append(ch)
+            }
+        }
+    }
+
+    private fun unescape(value: String): String = buildString(value.length) {
+        var i = 0
+        while (i < value.length) {
+            val ch = value[i]
+            if (ch == '\\' && i + 1 < value.length) {
+                when (value[i + 1]) {
+                    '\\' -> append('\\')
+                    't' -> append('\t')
+                    'n' -> append('\n')
+                    'r' -> append('\r')
+                    else -> append(value[i + 1])
+                }
+                i += 2
+            } else {
+                append(ch)
+                i++
+            }
+        }
+    }
 }

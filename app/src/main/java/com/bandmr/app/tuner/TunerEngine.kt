@@ -79,7 +79,7 @@ class TunerEngine {
     fun updateConfig(newConfig: TunerConfig) {
         val old = config
         config = newConfig
-        val presetChanged = old.preset.id != newConfig.preset.id
+        val presetChanged = old.preset.id != newConfig.preset.id || old.preset.strings != newConfig.preset.strings
         val manualChanged = old.manualStringNumber != newConfig.manualStringNumber
         val a4Changed = old.a4Hz != newConfig.a4Hz
 

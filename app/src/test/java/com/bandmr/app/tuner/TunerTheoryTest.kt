@@ -59,4 +59,37 @@ class TunerTheoryTest {
             }
         }
     }
+
+    @Test
+    fun customTuningCodecRoundTripsAndIgnoresMalformedLines() {
+        val facgce = TuningPresets.createCustom(
+            id = "custom_1",
+            name = "Midwest\tEmo\\1",
+            midisLowToHigh = listOf(41, 45, 48, 55, 60, 64),
+            preferFlats = false,
+        )
+        val bassDropC = TuningPresets.createCustom(
+            id = "custom_2",
+            name = "", // 빈 이름은 음표 문자열로 자동 채워짐
+            midisLowToHigh = listOf(24, 31, 36, 41),
+            preferFlats = true,
+        )
+
+        val encoded = CustomTuningCodec.encode(listOf(facgce, bassDropC))
+        val decoded = CustomTuningCodec.decode("$encoded\nmalformed_line\ncustom_bad\tname\t0\t40,45")
+
+        assertEquals(2, decoded.size)
+        assertEquals("custom_1", decoded[0].id)
+        assertEquals("Midwest\tEmo\\1", decoded[0].name)
+        assertEquals(listOf(41, 45, 48, 55, 60, 64), decoded[0].strings.map { it.midi })
+        assertEquals(InstrumentGroup.CUSTOM, decoded[0].group)
+        assertTrue(decoded[0].isCustom)
+
+        assertEquals("custom_2", decoded[1].id)
+        assertEquals("C1 G1 C2 F2", decoded[1].name)
+        assertEquals(true, decoded[1].defaultPreferFlats)
+
+        val resolved = TuningPresets.byId("custom_1", decoded)
+        assertEquals("custom_1", resolved.id)
+    }
 }
