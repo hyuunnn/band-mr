@@ -37,7 +37,7 @@ enum class StemLayout(
  *
  * ONNX Runtime은 WebGPU/CPU, GGUF는 ggml Vulkan/OpenCL/CPU를 쓴다.
  * [openCl]은 GPU 방식을 OpenCL로 골랐을 때 실행할 수 있는지다. ONNX Runtime에는 OpenCL 경로가 없고,
- * Demucs GGUF는 `ggml-opencl`의 `ggml_cl_pad` 스택 UB·소형 `MUL_MAT` 성능·종료 후 메모리 잔류 트레이드오프가 미검증이라 꺼 둔다.
+ * Demucs GGUF는 SM-S931N 실측에서 Vulkan보다 15~22% 느리고 `ggml_cl_pad` 스택 UB·종료 후 메모리 잔류 부담만 있어 꺼 둔다.
  */
 enum class ModelRuntime(val openCl: Boolean = false) {
     ONNX,

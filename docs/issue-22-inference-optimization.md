@@ -318,4 +318,5 @@
 ## 6. 보류 / 미진행 항목 (현 시점 마무리)
 
 - `BeatAnalyzer` 경량화: 현 기본 2스레드 속도로 체감 불편이 없어 미진행.
-- 보류 GPU 그래프 항목 A/B (BS-Roformer `glu_b cont` 제거 · Transformer 2D 평탄화, Demucs `ggml_conv_2d_direct` · `ggml_flash_attn_ext` · OpenCL 개방): 트레이드오프·유지보수 대비 우선순위가 낮아 현 단계에서 보류.
+- **Demucs OpenCL 개방 (기각 확정, 2026-12-26)**: `SM-S931N` 실측 결과 출력 손상은 없으나(`non_finite=0`, SNR ~67 dB) Vulkan보다 15~22% 느리고(6스템 2.23s vs 2.66s, 4스템 2.52s vs 2.89s) 종료 후 ~436 MiB GPU 메모리 잔류·`ggml_cl_pad` 스택 UB 부담만 있어 개방하지 않는다. 상세 실측은 [`docs/onnx-gguf-runtime-benchmark.md`](onnx-gguf-runtime-benchmark.md) 9장.
+- 나머지 보류 GPU 그래프 항목 A/B (BS-Roformer `glu_b cont` 제거 · Transformer 2D 평탄화, Demucs `ggml_conv_2d_direct` · `ggml_flash_attn_ext`): 트레이드오프·유지보수 대비 우선순위가 낮아 현 단계에서 보류.

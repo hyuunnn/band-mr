@@ -139,7 +139,6 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - ggml 백엔드는 `OpenGgufBackend`로 하나만 직접 연다. `ggml_backend_init_by_type` 같은 전역 레지스트리 함수는 등록된 백엔드를 모두 조회해 Vulkan만 쓸 때도 OpenCL 드라이버를 건드리므로 쓰지 않는다.
 - `libOpenCL.so`는 링크 의존성으로 두지 않고 `opencl/cl_loader.cpp`가 런타임에 연다. 링크 의존성으로 두면 OpenCL이 없는 기기에서 JNI 라이브러리 전체가 로드되지 않는다. ggml이 새 OpenCL 함수를 쓰면 링크 오류가 나므로 `cl_functions.def`에 추가한다. OpenCL 2.0 드라이버에 없는 함수는 ggml이 그 드라이버에서 부르지 않거나 오류 반환을 처리하는지 확인한 뒤 `CL_FN_OPTIONAL`로 둔다. 매니페스트의 `uses-native-library`를 빼면 앱에서 드라이버를 열 수 없다.
 - ggml-opencl은 커널 빌드 실패 등에서 `exit(1)`을 부른다. 링커 옵션 `--wrap=exit`와 `__wrap_exit`이 이를 예외로 바꿔 분리 오류로 끝나게 하므로 빼지 않는다. 빼면 앱이 말없이 종료된다.
-- Demucs GGUF의 `ROLL` 연산은 `ggml_pad_ext`로 제거했으나, 핀 고정 `ggml-opencl`의 `ggml_cl_pad` 스택 UB·소형 `MUL_MAT` 성능·종료 후 메모리 잔류 트레이드오프가 미검증이라 `ModelRuntime.openCl`을 꺼 둔다. OpenCL 대상 모델을 넓힐 때는 실기기에서 속도와 CPU 출력 대비 오차를 잰 뒤 `ModelRuntime.openCl`을 켠다.
 - BS-Roformer `MaskEstimator`의 `band_in` 사전 연속화는 `backend_kind_ != kGgufBackendOpenCl` 분기를 유지한다. OpenCL에서 연속화하면 372개 `mlp.0` 행렬곱에 Adreno `adreno_xmem`이 발동해 속도가 느려지고 출력 오차가 생긴다.
 - BS-Roformer `BuildTransformersGraph`의 Flash Attention 입력(`Q/K/V`) 연속화는 `backend_kind_ == kGgufBackendVulkan` 분기를 유지한다. Vulkan에서 0-bit 무손실로 FA 커널을 크게 단축하며(`CanSplitQkvWeight == false` 폴백의 기존 `V` 연속화와 중복하지 않는다), OpenCL·CPU 그래프는 그대로 둔다. 상세 실측은 [이슈 #28 기록](docs/issue-28-bs-roformer-vulkan-fa.md).
 - `app/src/main/cpp/CMakeLists.txt`의 `GGML_LLAMAFILE=ON`을 유지한다. 선택적 ARM ISA 플래그 없이 `arm64-v8a` 기본 NEON `tinyBLAS`(FP32 누산) 경로로 CPU 모드 분리를 크게 단축한다. 상세 실측은 [추론 최적화 기록](docs/issue-22-inference-optimization.md).
