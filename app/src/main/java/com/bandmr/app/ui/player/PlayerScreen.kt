@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -988,7 +989,7 @@ private fun StemCard(
                 }
             }
             Text(
-                if (separated) "M으로 빠르게 끄고, S로 원하는 악기만 들어요" else "선택한 소리를 실시간으로 줄여요",
+                if (separated) "Mute로 빠르게 끄고, Solo로 원하는 악기만 들어요" else "선택한 소리를 실시간으로 줄여요",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1028,9 +1029,9 @@ private fun StemCard(
                                 color = if (audible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             StemToggleButton(
-                                letter = "M",
+                                label = "Mute",
                                 active = muted,
                                 description = "$label 음소거",
                                 activeContainer = MaterialTheme.colorScheme.errorContainer,
@@ -1039,7 +1040,7 @@ private fun StemCard(
                                 onToggle = { onMuteToggle(stem) },
                             )
                             StemToggleButton(
-                                letter = "S",
+                                label = "Solo",
                                 active = soloed,
                                 description = "$label 솔로",
                                 activeContainer = MaterialTheme.colorScheme.primary,
@@ -1136,7 +1137,7 @@ private fun StemIcon(stem: Stem, active: Boolean) {
 
 @Composable
 private fun StemToggleButton(
-    letter: String,
+    label: String,
     active: Boolean,
     description: String,
     activeContainer: Color,
@@ -1146,7 +1147,7 @@ private fun StemToggleButton(
 ) {
     Surface(
         modifier = Modifier
-            .size(40.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 36.dp)
             .clip(MaterialTheme.shapes.small)
             .toggleable(value = active, role = Role.Checkbox, onValueChange = { onToggle() })
             .semantics { contentDescription = description },
@@ -1159,11 +1160,16 @@ private fun StemToggleButton(
             else -> null
         },
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(
-                letter,
-                style = MaterialTheme.typography.labelLarge,
+                label,
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier.clearAndSetSemantics {},
             )
         }
