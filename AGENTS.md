@@ -30,11 +30,12 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 | `io/` | FilePromote, CacheStorage, SourceFiles |
 | `separation/` | 모델 관리(`ModelManager`, `ModelDownload`), MixCache 입력 분리, StemFiles, SeparationCommit, SepBus |
 | `rhythm/` | Beat This! 모델 관리(`BeatModelManager`), 박자 분석(`BeatAnalyzer`, `RhythmAnalysis`) |
+| `tuner/` | FFT 가속 MPM 피치 검출(`PitchDetector`), 음정·프리셋·커스텀 직렬화(`TunerTheory`), 스무딩·정음 홀드(`TunerSmoother`), 기준음 재생(`ReferenceTonePlayer`), `TunerEngine` |
 | `playback/` | PlaybackService, MediaSession·알림, SkipButton 공통 정의 |
 | `export/` | 믹스·스템 WAV 저장, writeMixWav |
 | `transfer/` | BackgroundTransfers(앱 밖 지속 작업 수), TransferService(작업 FGS·알림) |
 | `youtube/` | NewPipeExtractor → 원본 파일 → Song → MixCache |
-| `data/`, `ui/` | Room·DataStore, 라이브러리·플레이어·설정 |
+| `data/`, `ui/` | Room·DataStore, 라이브러리·플레이어·튜너·설정 |
 
 모델 변환과 AI OFF 제거 평가는 [tools/README.md](tools/README.md), 라이선스는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
@@ -109,6 +110,14 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 메트로놈 시각화의 프레임 루프(`RhythmVisual`)는 클릭이 켜져 있거나 카운트인이 남아 있는 동안에만 돈다. 클릭이 꺼져 있으면 카운트인이 끝난 뒤 멈춘다(그릴 것이 없는데 곡 끝까지 프레임마다 엔진 락을 잡지 않게). 클릭 켜짐 여부를 `LaunchedEffect` 키에서 빼면 재생 중에 클릭을 켰을 때 루프가 다시 시작되지 않는다.
 - BPM 측정은 `SeparationService.measureTempo`에서 분리와 같은 Job 슬롯으로 직렬화한다(`SepTask.TEMPO`). 분리 경로(`run`)에 측정 분기를 넣지 않고, 실패는 `SepState.Error`가 아닌 `RhythmAnalysis.status`로 알린다. 손상·0프레임 입력 WAV는 `InvalidInputWavException`으로 감지해 `MixCache.delete`로 정리하며, 측정이 끝나면 직전 분리의 `SepState.Error`를 되돌려 놓는다.
 - 측정 성공은 수동 BPM을 지운다. 실패·취소는 이전 분석 결과와 수동 BPM을 보존한다.
+
+## 튜너
+
+- 상단바 `튜너` 텍스트 버튼으로 라이브러리·플레이어·설정에서 독립 화면(`tuner`)을 연다. 진입 시 재생 중인 MR을 일시정지(`setPlaying(false)`)하고, 화면 표시 중에는 `keepScreenOn`을 유지한다.
+- `RECORD_AUDIO`는 튜너 화면 진입 시에만 런타임 요청한다. 권한이 없어도 기준음 재생은 동작하며, `ON_PAUSE`·화면 이탈 시 `TunerEngine.stop()`으로 `AudioRecord`와 기준음 재생을 즉시 해제한다.
+- 피치 검출은 `PitchDetector`의 FFT 가속 MPM(NSDF, 4096샘플 창)으로 5현 베이스 B0(30.9Hz)까지 대응한다. `AudioRecord`는 `UNPROCESSED → VOICE_RECOGNITION → MIC`, `48kHz → 44.1kHz` 순으로 연다.
+- 기준음·정음 완료 차임 재생 중에는 `muteMicUntilMs` 동안 마이크 입력을 무시하고 링 버퍼를 비워 스피커 피드백을 막는다.
+- 커스텀 튜닝은 외부 직렬화 라이브러리 없이 `CustomTuningCodec`으로 DataStore에 저장한다. `TunerEngine.updateConfig`는 `preset.id`뿐 아니라 `preset.strings` 변경도 감지해 스무더와 완료 상태를 초기화하며, 현재 선택된 커스텀 튜닝 삭제 시 크로매틱으로 되돌린다.
 
 ## 파일·캐시
 

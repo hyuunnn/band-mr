@@ -44,6 +44,7 @@
     <rect width="360" height="740" rx="36" fill="#FAFAF8" stroke="#D9D9D2" stroke-width="2"/>
     <use href="#brand" x="22" y="22"/>
     <text x="52" y="40" font-size="16" font-weight="650" fill="#1B1B1B">밴드 MR</text>
+    <text x="242" y="40" font-size="14" fill="#1B1B1B" text-anchor="end">튜너</text>
     <text x="286" y="40" font-size="14" fill="#1B1B1B" text-anchor="end">테마</text>
     <use href="#gear" x="322" y="34"/>
 
@@ -91,6 +92,7 @@
     <rect width="360" height="740" rx="36" fill="#FAFAF8" stroke="#D9D9D2" stroke-width="2"/>
     <use href="#back" x="22" y="26"/>
     <text x="48" y="40" font-size="16" font-weight="650" fill="#1B1B1B">연습 스튜디오</text>
+    <text x="242" y="40" font-size="14" fill="#1B1B1B" text-anchor="end">튜너</text>
     <text x="286" y="40" font-size="14" fill="#1B1B1B" text-anchor="end">테마</text>
     <use href="#gear" x="322" y="34"/>
 
@@ -201,6 +203,7 @@
     <rect width="360" height="740" rx="36" fill="#FAFAF8" stroke="#D9D9D2" stroke-width="2"/>
     <use href="#back" x="22" y="26"/>
     <text x="48" y="40" font-size="16" font-weight="650" fill="#1B1B1B">설정</text>
+    <text x="294" y="40" font-size="14" fill="#1B1B1B" text-anchor="end">튜너</text>
     <text x="338" y="40" font-size="14" fill="#1B1B1B" text-anchor="end">테마</text>
 
     <text x="22" y="84" font-size="24" font-weight="650" fill="#1B1B1B">나에게 맞는 사운드</text>
