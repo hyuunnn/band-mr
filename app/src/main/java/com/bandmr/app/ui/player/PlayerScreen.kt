@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -544,6 +545,22 @@ internal suspend fun prepareWaveformPeaks(
     return WaveformPeaks.fromWavCached(file, peaksFile)
 }
 
+/**
+ * 막대바(Slider)를 드래그하는 도중 파형이 도착해도 손을 떼기 전에는 교체하지 않는다.
+ * 드래그 중 Slider가 컴포지션에서 제거되면 onValueChangeFinished가 불리지 않아 dragging이 고착된다.
+ */
+@Composable
+internal fun rememberShowWaveform(
+    songId: Long,
+    hasPeaks: Boolean,
+    dragging: Boolean,
+): Boolean {
+    val shown = remember(songId) { booleanArrayOf(false) }
+    val showWaveform = hasPeaks && (shown[0] || !dragging)
+    SideEffect { shown[0] = showWaveform }
+    return showWaveform
+}
+
 /** 선택한 모델의 상태만 관찰해 다른 모델의 다운로드 진행률로 화면 전체가 재구성되지 않게 한다. */
 @Composable
 internal fun observeSelectedModelState(
@@ -601,13 +618,14 @@ private fun TransportCard(
 ) {
     val isPlaying by ctrl.isPlaying.collectAsState()
     val design = LocalAppDesign.current
+    val peaks = waveformPeaks
+    val showWaveform = rememberShowWaveform(songId, peaks != null && peaks.isNotEmpty(), dragging)
     StudioPanel {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("플레이어", style = MaterialTheme.typography.labelLarge)
             StatusBadge(if (isPlaying) "재생 중" else "일시정지", active = isPlaying)
         }
-        val peaks = waveformPeaks
-        if (peaks != null && peaks.isNotEmpty()) {
+        if (showWaveform && peaks != null) {
             WaveformBar(
                 peaks = peaks,
                 durationMs = durationMs,

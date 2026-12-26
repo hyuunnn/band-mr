@@ -276,6 +276,39 @@ class PlayerParametersTest {
         )
     }
 
+    @Test
+    fun `막대바 드래그 중 도착한 파형은 드래그가 끝난 뒤 전환하고 이미 뜬 파형은 드래그 중에도 유지한다`() = runTest {
+        withPlayer { player ->
+            assertFalse(player.showWaveform)
+
+            // Slider를 드래그하는 도중 파형이 도착해도 드래그가 끝날 때까지 막대바를 유지한다.
+            player.dragging.value = true
+            player.recompose()
+            player.hasPeaks.value = true
+            player.recompose()
+            assertFalse(player.showWaveform)
+
+            // 드래그가 끝나면 즉시 파형으로 전환한다.
+            player.dragging.value = false
+            player.recompose()
+            assertTrue(player.showWaveform)
+
+            // 이미 파형이 표시된 뒤에는 파형을 드래그해도 막대바로 돌아가지 않는다.
+            player.dragging.value = true
+            player.recompose()
+            assertTrue(player.showWaveform)
+
+            // 다른 곡으로 바뀌면 파형 표시 이력을 초기화한다.
+            player.observedSongId.longValue = 2L
+            player.recompose()
+            assertFalse(player.showWaveform)
+
+            player.dragging.value = false
+            player.recompose()
+            assertTrue(player.showWaveform)
+        }
+    }
+
     private suspend fun TestScope.withPlayer(initial: Song? = song(), test: suspend (Player) -> Unit) {
         val clock = object : MonotonicFrameClock {
             override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R = onFrame(System.nanoTime())
@@ -313,6 +346,11 @@ class PlayerParametersTest {
                     preparingSongId = player.preparingSongId.value,
                     readPositionMs = { player.enginePositionMs },
                 )
+                player.showWaveform = rememberShowWaveform(
+                    songId = player.observedSongId.longValue,
+                    hasPeaks = player.hasPeaks.value,
+                    dragging = player.dragging.value,
+                )
             }
             player.recompose()
             test(player)
@@ -333,6 +371,9 @@ class PlayerParametersTest {
         val playing = mutableStateOf(false)
         val seekEpoch = mutableIntStateOf(0)
         val preparingSongId = mutableStateOf<Long?>(null)
+        val hasPeaks = mutableStateOf(false)
+        val dragging = mutableStateOf(false)
+        var showWaveform = false
         var enginePositionMs = 0L
         lateinit var posMsState: androidx.compose.runtime.MutableLongState
         val posMs: Long get() = posMsState.longValue

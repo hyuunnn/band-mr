@@ -49,6 +49,7 @@ fun WaveformBar(
     val duration = durationMs.coerceAtLeast(1L)
     val playMs = if (dragging) dragPosMs else posMs.toFloat()
     val armed = PlaybackLoop.isArmed(loopStartMs, loopEndMs)
+    val latestDuration by rememberUpdatedState(duration)
     val latestDraggingChange by rememberUpdatedState(onDraggingChange)
     val latestDrag by rememberUpdatedState(onDrag)
     val latestDragEnd by rememberUpdatedState(onDragEnd)
@@ -66,22 +67,22 @@ fun WaveformBar(
                     true
                 }
             }
-            .pointerInput(duration) {
+            .pointerInput(Unit) {
                 detectTapGestures { offset ->
-                    latestOnSeek(xToMs(offset.x, size.width, duration).toLong())
+                    latestOnSeek(xToMs(offset.x, size.width, latestDuration).toLong())
                 }
             }
-            .pointerInput(duration) {
+            .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         latestDraggingChange(true)
-                        latestDrag(xToMs(offset.x, size.width, duration))
+                        latestDrag(xToMs(offset.x, size.width, latestDuration))
                     },
                     onDragEnd = { latestDragEnd() },
                     onDragCancel = { latestDragEnd() },
                 ) { change, _ ->
                     change.consume()
-                    latestDrag(xToMs(change.position.x, size.width, duration))
+                    latestDrag(xToMs(change.position.x, size.width, latestDuration))
                 }
             },
     ) {
