@@ -309,6 +309,28 @@ class PlayerParametersTest {
         }
     }
 
+    @Test
+    fun `세션 솔로와 기억 볼륨은 로딩에서 곡 준비 전환 시 복원되고 해제·AI 전환에도 유지된다`() = runTest {
+        withPlayer(initial = null) { player ->
+            val saved = Stem.withPercent(Stem.DEFAULT_PACKED, Stem.GUITAR, 0)
+            player.initialSoloMask.intValue = Stem.DRUMS.bit
+            player.initialRemembered.longValue = Stem.withPercent(Stem.DEFAULT_PACKED, Stem.GUITAR, 73)
+            player.song.value = song().copy(stemGainsPacked = saved)
+            player.recompose()
+
+            assertEquals(Stem.DRUMS.bit, player.parameters.stemMix.soloMask)
+            assertEquals(73, Stem.percentOf(player.parameters.stemMix.rememberedLevelsPacked, Stem.GUITAR))
+
+            // 같은 곡의 AI 전환과 알림 해제 후 재준비에서도 현재 솔로·기억 볼륨이 유지된다.
+            player.aiOn.value = false
+            player.recompose()
+            player.releaseEpoch.intValue += 1
+            player.recompose()
+            assertEquals(Stem.DRUMS.bit, player.parameters.stemMix.soloMask)
+            assertEquals(73, Stem.percentOf(player.parameters.stemMix.rememberedLevelsPacked, Stem.GUITAR))
+        }
+    }
+
     private suspend fun TestScope.withPlayer(initial: Song? = song(), test: suspend (Player) -> Unit) {
         val clock = object : MonotonicFrameClock {
             override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R = onFrame(System.nanoTime())
@@ -329,7 +351,11 @@ class PlayerParametersTest {
                 player.modelStateRecompositions++
                 player.selectedModelState = observeSelectedModelState(player.modelStates, player.selectedTier.value)
                 player.parameters = rememberPlayerParameters(
-                    player.song.value, player.aiOn.value, player.releaseEpoch.intValue,
+                    song = player.song.value,
+                    aiOn = player.aiOn.value,
+                    releaseEpoch = player.releaseEpoch.intValue,
+                    initialSoloMask = player.initialSoloMask.intValue,
+                    initialRememberedLevelsPacked = player.initialRemembered.longValue,
                 ) { song, current ->
                     player.loads += Load(
                         song.id, current.stemGainsPacked, current.semitones,
@@ -365,6 +391,8 @@ class PlayerParametersTest {
         val song = mutableStateOf(initial)
         val aiOn = mutableStateOf(true)
         val releaseEpoch = mutableIntStateOf(0)
+        val initialSoloMask = mutableIntStateOf(0)
+        val initialRemembered = mutableLongStateOf(Stem.DEFAULT_PACKED)
         val observedSongId = mutableLongStateOf(1)
         val loadedSongId = mutableStateOf<Long?>(null)
         val loadEpoch = mutableIntStateOf(0)

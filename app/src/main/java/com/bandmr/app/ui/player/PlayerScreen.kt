@@ -7,11 +7,13 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.net.toUri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -60,11 +62,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bandmr.app.Locator
 import com.bandmr.app.R
@@ -76,6 +82,7 @@ import com.bandmr.app.audio.PlayerController
 import com.bandmr.app.audio.WaveformPeaks
 import com.bandmr.app.data.AppDesign
 import com.bandmr.app.data.Stem
+import com.bandmr.app.data.StemMixState
 import com.bandmr.app.export.Exporter
 import com.bandmr.app.export.ExportStatus
 import com.bandmr.app.playback.PlaybackService
@@ -128,11 +135,29 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
 
     // 알림 '종료'로 해제된 엔진도 현재 편집값으로 다시 준비한다.
     val releaseEpoch by ctrl.releaseEpoch.collectAsState()
-    val parameters = rememberPlayerParameters(song, aiOn, releaseEpoch) { s, current ->
+    val savedSessionMix = remember(song?.id) { song?.let { ctrl.sessionStemMixFor(it.id) } }
+    val parameters = rememberPlayerParameters(
+        song = song,
+        aiOn = aiOn,
+        releaseEpoch = releaseEpoch,
+        initialSoloMask = savedSessionMix?.soloMask ?: 0,
+        initialRememberedLevelsPacked = savedSessionMix?.rememberedLevelsPacked
+            ?: StemMixState.initialRemembered(song?.stemGainsPacked ?: Stem.DEFAULT_PACKED),
+    ) { s, current ->
+        val stems = Tier.findById(s.separatedTier)?.layout?.displayStems ?: Stem.entries
+        val prunedMix = current.stemMix.pruneSolo(stems)
+        if (prunedMix != current.stemMix) current.stemMix = prunedMix
+        ctrl.updateSessionStemMix(s.id, prunedMix.soloMask, prunedMix.rememberedLevelsPacked)
         ctrl.setLoop(current.loopStartMs, current.loopEndMs, apply = false)
-        ctrl.ensureLoaded(s, aiOn, current.stemGainsPacked, current.semitones, current.speed)
+        ctrl.ensureLoaded(
+            s,
+            aiOn,
+            prunedMix.effectiveLevelsPacked(stems, aiSeparated = aiOn && s.isSeparated),
+            current.semitones,
+            current.speed,
+        )
     }
-    var stemGainsPacked by parameters::stemGainsPacked
+    var stemMix by parameters::stemMix
     var semitones by parameters::semitones
     var speed by parameters::speed
     var vocalStrength by remember { mutableFloatStateOf(1f) }
@@ -263,6 +288,17 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
     val separatedChipLabel = separatedTier?.chipLabel ?: legacyLayout?.label ?: Tier.LEGACY_LABEL
     val mixerStems = separatedLayout?.displayStems ?: Stem.entries
     val fourStemMixer = separatedLayout == StemLayout.FOUR
+    val effectiveStemGainsPacked = stemMix.effectiveLevelsPacked(mixerStems, aiSeparated = separated && aiOn)
+    LaunchedEffect(songId, mixerStems) {
+        val pruned = stemMix.pruneSolo(mixerStems)
+        if (pruned != stemMix) {
+            stemMix = pruned
+            ctrl.updateSessionStemMix(songId, pruned.soloMask, pruned.rememberedLevelsPacked)
+            if (ctrl.currentSongId() == songId) {
+                ctrl.setStemLevels(pruned.effectiveLevelsPacked(mixerStems, aiSeparated = separated && aiOn))
+            }
+        }
+    }
     val runningSep = sepState as? SepState.Running
     val running = runningSep?.songId == songId && runningSep.task == SepTask.SEPARATION
     val otherRunning = runningSep != null && !running
@@ -295,16 +331,18 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
         notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    fun persistStemLevels(packed: Long = stemGainsPacked) {
+    fun persistStemLevels(packed: Long = stemMix.levelsPacked) {
         Locator.appScope.launch {
             Locator.songDao.updateStemLevels(songId, packed)
         }
     }
 
-    fun applyStemLevels(packed: Long, persist: Boolean = true) {
-        stemGainsPacked = packed
-        ctrl.setStemLevels(packed)
-        if (persist) persistStemLevels(packed)
+    fun applyStemMix(next: StemMixState, persist: Boolean = true) {
+        val levelsChanged = next.levelsPacked != stemMix.levelsPacked
+        stemMix = next
+        ctrl.updateSessionStemMix(songId, next.soloMask, next.rememberedLevelsPacked)
+        ctrl.setStemLevels(next.effectiveLevelsPacked(mixerStems, aiSeparated = separated && aiOn))
+        if (persist && levelsChanged) persistStemLevels(next.levelsPacked)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -438,7 +476,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                 separated = separated && aiOn,
                 stems = mixerStems,
                 fourStem = fourStemMixer,
-                stemGainsPacked = stemGainsPacked,
+                stemMix = stemMix,
                 vocalStrength = vocalStrength,
                 onVocalStrengthChange = { v ->
                     vocalStrength = v
@@ -448,17 +486,33 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
                     Locator.appScope.launch { Locator.settings.setVocalStrength(vocalStrength) }
                 },
                 onToggle = { stem, checked ->
-                    applyStemLevels(
-                        Stem.withPercent(stemGainsPacked, stem, if (checked) 0 else Stem.GAIN_FULL),
-                    )
+                    applyStemMix(stemMix.setRemoved(stem, checked))
                 },
                 onLevel = { stem, percent ->
-                    if (percent != Stem.percentOf(stemGainsPacked, stem)) {
-                        applyStemLevels(Stem.withPercent(stemGainsPacked, stem, percent), persist = false)
+                    if (percent != Stem.percentOf(stemMix.levelsPacked, stem)) {
+                        applyStemMix(stemMix.setLevel(stem, percent, remember = false), persist = false)
                     }
                 },
-                onLevelDone = { persistStemLevels() },
-                onResetLevels = { applyStemLevels(Stem.DEFAULT_PACKED) },
+                onLevelDone = {
+                    val committed = stemMix.commitRemembered()
+                    if (committed != stemMix) {
+                        stemMix = committed
+                        ctrl.updateSessionStemMix(songId, committed.soloMask, committed.rememberedLevelsPacked)
+                    }
+                    persistStemLevels(committed.levelsPacked)
+                },
+                onMuteToggle = { stem ->
+                    applyStemMix(stemMix.toggleMute(stem, mixerStems))
+                },
+                onSoloToggle = { stem ->
+                    applyStemMix(stemMix.toggleSolo(stem, mixerStems))
+                },
+                onClearSolo = {
+                    applyStemMix(stemMix.clearSolo(), persist = false)
+                },
+                onResetLevels = {
+                    applyStemMix(StemMixState.reset())
+                },
             )
         }
         if (selectedTab == 1) {
@@ -498,7 +552,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
             aiOn = aiOn,
             separated = separated,
             separating = running,
-            stemGainsPacked = stemGainsPacked,
+            stemGainsPacked = effectiveStemGainsPacked,
             semitones = semitones,
             vocalStrength = vocalStrength,
             status = exportStatus,
@@ -891,48 +945,129 @@ private fun StemCard(
     separated: Boolean,
     stems: List<Stem>,
     fourStem: Boolean,
-    stemGainsPacked: Long,
+    stemMix: StemMixState,
     vocalStrength: Float,
     onVocalStrengthChange: (Float) -> Unit,
     onVocalStrengthDone: () -> Unit,
     onToggle: (Stem, Boolean) -> Unit,
     onLevel: (Stem, Int) -> Unit,
     onLevelDone: () -> Unit,
+    onMuteToggle: (Stem) -> Unit,
+    onSoloToggle: (Stem) -> Unit,
+    onClearSolo: () -> Unit,
     onResetLevels: () -> Unit,
 ) {
+    val activeSoloMask = if (separated) stemMix.activeSoloMask(stems) else 0
+    val anySolo = activeSoloMask != 0
+    val effectivePacked = stemMix.effectiveLevelsPacked(stems, aiSeparated = separated)
     StudioPanel {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            SectionHeading(
-                if (separated) "나만의 믹스" else "제거할 소리",
-                if (separated) "0%는 음소거, 100%는 원래 볼륨이에요" else "선택한 소리를 실시간으로 줄여요",
-                Modifier.weight(1f),
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 36.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (separated) "나만의 믹스" else "제거할 소리",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (separated && anySolo) {
+                    TextButton(
+                        onClick = onClearSolo,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) { Text("솔로 해제", maxLines = 1) }
+                }
+                if (separated) {
+                    TextButton(
+                        onClick = onResetLevels,
+                        enabled = stemMix.levelsPacked != Stem.DEFAULT_PACKED || anySolo,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) { Text("초기화", maxLines = 1) }
+                }
+            }
+            Text(
+                if (separated) "M으로 빠르게 끄고, S로 원하는 악기만 들어요" else "선택한 소리를 실시간으로 줄여요",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (separated) TextButton(onClick = onResetLevels) { Text("초기화") }
         }
         if (separated) {
             stems.forEachIndexed { index, stem ->
                 if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-                val percent = Stem.percentOf(stemGainsPacked, stem)
+                val label = Stem.labelFor(stem, fourStem)
+                val percent = Stem.percentOf(stemMix.levelsPacked, stem)
+                val muted = percent == 0
+                val soloed = activeSoloMask and stem.bit != 0
+                val silencedByOtherSolo = anySolo && !soloed
+                val audible = Stem.percentOf(effectivePacked, stem) > 0
+                val statusText = when {
+                    soloed && muted -> "솔로 · 음소거"
+                    soloed -> "솔로 · $percent%"
+                    silencedByOtherSolo && muted -> "음소거"
+                    silencedByOtherSolo -> "$percent% · 솔로로 꺼짐"
+                    muted -> "음소거"
+                    else -> "$percent%"
+                }
                 Column {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        StemIcon(stem, active = percent > 0)
-                        Text(Stem.labelFor(stem, fourStem), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                        StatusBadge(
-                            if (percent == 0) "음소거" else "$percent%",
-                            active = percent > 0,
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StemIcon(stem, active = audible)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (audible) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                statusText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (audible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StemToggleButton(
+                                letter = "M",
+                                active = muted,
+                                description = "$label 음소거",
+                                activeContainer = MaterialTheme.colorScheme.errorContainer,
+                                activeContent = MaterialTheme.colorScheme.onErrorContainer,
+                                activeBorder = MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                                onToggle = { onMuteToggle(stem) },
+                            )
+                            StemToggleButton(
+                                letter = "S",
+                                active = soloed,
+                                description = "$label 솔로",
+                                activeContainer = MaterialTheme.colorScheme.primary,
+                                activeContent = MaterialTheme.colorScheme.onPrimary,
+                                activeBorder = null,
+                                onToggle = { onSoloToggle(stem) },
+                            )
+                        }
                     }
                     Slider(
                         value = percent.toFloat(),
                         onValueChange = { onLevel(stem, it.toInt()) },
                         onValueChangeFinished = onLevelDone,
                         valueRange = 0f..Stem.GAIN_FULL.toFloat(),
-                        modifier = Modifier.semantics { contentDescription = "${Stem.labelFor(stem, fourStem)} 볼륨" },
+                        colors = if (silencedByOtherSolo) {
+                            SliderDefaults.colors(
+                                thumbColor = MaterialTheme.colorScheme.outline,
+                                activeTrackColor = MaterialTheme.colorScheme.outline,
+                            )
+                        } else {
+                            SliderDefaults.colors()
+                        },
+                        modifier = Modifier.semantics { contentDescription = "$label 볼륨" },
                     )
                 }
             }
         } else {
-            val muteMask = Stem.muteMaskFromPacked(stemGainsPacked)
+            val muteMask = Stem.muteMaskFromPacked(stemMix.levelsPacked)
             Stem.entries.forEachIndexed { index, stem ->
                 if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
                 val enabled = !stem.aiOnly
@@ -996,6 +1131,42 @@ private fun StemIcon(stem: Stem, active: Boolean) {
         contentColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
     ) {
         Box(contentAlignment = Alignment.Center) { Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(20.dp)) }
+    }
+}
+
+@Composable
+private fun StemToggleButton(
+    letter: String,
+    active: Boolean,
+    description: String,
+    activeContainer: Color,
+    activeContent: Color,
+    activeBorder: Color?,
+    onToggle: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(MaterialTheme.shapes.small)
+            .toggleable(value = active, role = Role.Checkbox, onValueChange = { onToggle() })
+            .semantics { contentDescription = description },
+        shape = MaterialTheme.shapes.small,
+        color = if (active) activeContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = if (active) activeContent else MaterialTheme.colorScheme.onSurfaceVariant,
+        border = when {
+            !active -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            activeBorder != null -> BorderStroke(1.dp, activeBorder)
+            else -> null
+        },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                letter,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+        }
     }
 }
 

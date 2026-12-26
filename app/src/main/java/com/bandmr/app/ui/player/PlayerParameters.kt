@@ -13,11 +13,31 @@ import androidx.compose.runtime.setValue
 import com.bandmr.app.audio.PlaybackSpeed
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.Stem
+import com.bandmr.app.data.StemMixState
 import kotlinx.coroutines.delay
 
 /** 화면에서 편집하는 값. 저장 중이거나 볼륨 드래그 중이면 Room 행보다 앞서 있을 수 있다. */
-internal class PlayerParameters(song: Song?) {
-    var stemGainsPacked by mutableLongStateOf(song?.stemGainsPacked ?: Stem.DEFAULT_PACKED)
+internal class PlayerParameters(
+    song: Song?,
+    initialSoloMask: Int = 0,
+    initialRememberedLevelsPacked: Long = StemMixState.initialRemembered(song?.stemGainsPacked ?: Stem.DEFAULT_PACKED),
+) {
+    var stemMix by mutableStateOf(
+        StemMixState.restore(
+            levelsPacked = song?.stemGainsPacked ?: Stem.DEFAULT_PACKED,
+            rememberedLevelsPacked = initialRememberedLevelsPacked,
+            soloMask = initialSoloMask,
+        ),
+    )
+    var stemGainsPacked: Long
+        get() = stemMix.levelsPacked
+        set(value) {
+            stemMix = StemMixState.restore(
+                levelsPacked = value,
+                rememberedLevelsPacked = stemMix.rememberedLevelsPacked,
+                soloMask = stemMix.soloMask,
+            )
+        }
     var semitones by mutableIntStateOf(song?.semitones ?: 0)
     var speed by mutableFloatStateOf(PlaybackSpeed.snap(song?.speed ?: PlaybackSpeed.DEFAULT))
     var loopStartMs by mutableStateOf(song?.loopStartMs)
@@ -33,9 +53,13 @@ internal fun rememberPlayerParameters(
     song: Song?,
     aiOn: Boolean,
     releaseEpoch: Int,
+    initialSoloMask: Int = 0,
+    initialRememberedLevelsPacked: Long = StemMixState.initialRemembered(song?.stemGainsPacked ?: Stem.DEFAULT_PACKED),
     load: (Song, PlayerParameters) -> Unit,
 ): PlayerParameters {
-    val parameters = remember(song?.id) { PlayerParameters(song) }
+    val parameters = remember(song?.id) {
+        PlayerParameters(song, initialSoloMask, initialRememberedLevelsPacked)
+    }
     LaunchedEffect(song?.id, song?.separatedTier, song?.stemsDir, aiOn, releaseEpoch) {
         song?.let { load(it, parameters) }
     }

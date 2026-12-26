@@ -220,7 +220,10 @@ class PlayerController(private val context: Context) {
         val pos = startPositionMs(songChanged, positionMs())
 
         releaseEngines()
-        if (songChanged) pendingResumeSongId?.let { clearPendingResume(it) }
+        if (songChanged) {
+            if (sessionStemMix?.songId != song.id) sessionStemMix = null
+            pendingResumeSongId?.let { clearPendingResume(it) }
+        }
         if (waitingToPlay && songChanged && !wasPlaying) abandonFocus()
         aiMode = newAiMode
         currentSong = song
@@ -537,6 +540,23 @@ class PlayerController(private val context: Context) {
         source?.vocalStrength = v
     }
 
+    /** 현재 로드된 곡의 세션 전용 솔로·기억 볼륨 상태(화면 이탈 후 재진입 시 유지). */
+    internal data class SessionStemMix(
+        val songId: Long,
+        val soloMask: Int,
+        val rememberedLevelsPacked: Long,
+    )
+
+    @Volatile
+    private var sessionStemMix: SessionStemMix? = null
+
+    internal fun sessionStemMixFor(songId: Long): SessionStemMix? =
+        sessionStemMix?.takeIf { it.songId == songId }
+
+    internal fun updateSessionStemMix(songId: Long, soloMask: Int, rememberedLevelsPacked: Long) {
+        sessionStemMix = SessionStemMix(songId, soloMask, rememberedLevelsPacked)
+    }
+
     /** 현재 로드된 곡 id (곡 삭제 시 재생 중 여부 판별용) */
     fun currentSongId(): Long? = currentSong?.id
 
@@ -576,6 +596,7 @@ class PlayerController(private val context: Context) {
         prepareFailedSongId.value = null
         lastLoopStartMs = null
         lastLoopEndMs = null
+        sessionStemMix = null
         pendingResumeSongId?.let { clearPendingResume(it) }
         // 화면이 열려 있으면 이 신호로 엔진을 다시 준비한다
         releaseEpoch.value += 1
