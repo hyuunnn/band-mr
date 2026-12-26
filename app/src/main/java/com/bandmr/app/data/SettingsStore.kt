@@ -6,10 +6,13 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.separation.Tier
+import com.bandmr.app.tuner.TunerTheory
+import com.bandmr.app.tuner.TuningPresets
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -35,6 +38,10 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     private val beatModelKey = stringPreferencesKey("beat_model")
     private val metronomeStyleKey = stringPreferencesKey("metronome_style")
     private val librarySortKey = stringPreferencesKey("library_sort")
+    private val tunerA4HzKey = intPreferencesKey("tuner_a4_hz")
+    private val tunerPreferFlatsKey = booleanPreferencesKey("tuner_prefer_flats")
+    private val tunerSoundEnabledKey = booleanPreferencesKey("tuner_sound_enabled")
+    private val tunerPresetIdKey = stringPreferencesKey("tuner_preset_id")
 
     val design: Flow<AppDesign> = dataStore.data.map { AppDesign.fromId(it[designKey]) }
 
@@ -117,5 +124,31 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
 
     suspend fun setVocalStrength(value: Float) {
         dataStore.edit { it[vocalStrengthKey] = value.coerceIn(0f, 1f) }
+    }
+
+    val tunerA4Hz: Flow<Int> = dataStore.data.map {
+        (it[tunerA4HzKey] ?: TunerTheory.DEFAULT_A4_HZ).coerceIn(TunerTheory.MIN_A4_HZ, TunerTheory.MAX_A4_HZ)
+    }
+
+    suspend fun setTunerA4Hz(hz: Int) {
+        dataStore.edit { it[tunerA4HzKey] = hz.coerceIn(TunerTheory.MIN_A4_HZ, TunerTheory.MAX_A4_HZ) }
+    }
+
+    val tunerPreferFlats: Flow<Boolean> = dataStore.data.map { it[tunerPreferFlatsKey] ?: false }
+
+    suspend fun setTunerPreferFlats(preferFlats: Boolean) {
+        dataStore.edit { it[tunerPreferFlatsKey] = preferFlats }
+    }
+
+    val tunerSoundEnabled: Flow<Boolean> = dataStore.data.map { it[tunerSoundEnabledKey] ?: true }
+
+    suspend fun setTunerSoundEnabled(enabled: Boolean) {
+        dataStore.edit { it[tunerSoundEnabledKey] = enabled }
+    }
+
+    val tunerPresetId: Flow<String> = dataStore.data.map { it[tunerPresetIdKey] ?: TuningPresets.CHROMATIC.id }
+
+    suspend fun setTunerPresetId(presetId: String) {
+        dataStore.edit { it[tunerPresetIdKey] = TuningPresets.byId(presetId).id }
     }
 }

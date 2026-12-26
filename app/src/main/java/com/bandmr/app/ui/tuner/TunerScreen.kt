@@ -1,0 +1,847 @@
+package com.bandmr.app.ui.tuner
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.bandmr.app.Locator
+import com.bandmr.app.tuner.InstrumentGroup
+import com.bandmr.app.tuner.TunerConfig
+import com.bandmr.app.tuner.TunerEngine
+import com.bandmr.app.tuner.TunerTheory
+import com.bandmr.app.tuner.TunerUiState
+import com.bandmr.app.tuner.TuningPreset
+import com.bandmr.app.tuner.TuningPresets
+import com.bandmr.app.tuner.TuningString
+import com.bandmr.app.ui.components.DesignBackdrop
+import com.bandmr.app.ui.components.StatusBadge
+import com.bandmr.app.ui.components.StudioPanel
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+@Composable
+fun TunerScreen() {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
+    val a4Hz by Locator.settings.tunerA4Hz.collectAsState(initial = TunerTheory.DEFAULT_A4_HZ)
+    val preferFlats by Locator.settings.tunerPreferFlats.collectAsState(initial = false)
+    val soundEnabled by Locator.settings.tunerSoundEnabled.collectAsState(initial = true)
+    val presetId by Locator.settings.tunerPresetId.collectAsState(initial = TuningPresets.CHROMATIC.id)
+    val preset = remember(presetId) { TuningPresets.byId(presetId) }
+
+    var manualStringNumber by remember(preset.id) { mutableStateOf<Int?>(null) }
+    var showPresetDialog by remember { mutableStateOf(false) }
+    var showA4Dialog by remember { mutableStateOf(false) }
+    var chromaticToneOctave by remember { mutableIntStateOf(4) }
+
+    val engine = remember { TunerEngine() }
+    val state by engine.state.collectAsState()
+
+    var hasMicPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var permissionRequestedOnce by remember { mutableStateOf(false) }
+    var isResumed by remember { mutableStateOf(true) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasMicPermission = granted
+        if (granted && isResumed) {
+            engine.start()
+        }
+    }
+
+    // 튜너 진입 시 재생 중인 MR 일시정지 (블루투스 SCO 전환 및 소리 유입 방지)
+    LaunchedEffect(Unit) {
+        Locator.playerController.setPlaying(false)
+        if (!hasMicPermission && !permissionRequestedOnce) {
+            permissionRequestedOnce = true
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // 튜너 화면이 열려 있는 동안 화면 꺼짐 방지
+    DisposableEffect(view) {
+        val prev = view.keepScreenOn
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = prev }
+    }
+
+    // 설정 변경을 엔진에 즉시 반영
+    LaunchedEffect(preset, a4Hz, preferFlats, manualStringNumber, soundEnabled) {
+        engine.updateConfig(
+            TunerConfig(
+                preset = preset,
+                a4Hz = a4Hz,
+                preferFlats = preferFlats,
+                manualStringNumber = manualStringNumber,
+                soundEnabled = soundEnabled,
+            ),
+        )
+    }
+
+    // 새 줄 튜닝 완료 시 햅틱 피드백
+    LaunchedEffect(state.tunedEventCount) {
+        if (state.tunedEventCount > 0 && soundEnabled) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        isResumed = true
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        hasMicPermission = granted
+        if (granted) {
+            Locator.playerController.setPlaying(false)
+            engine.start()
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        isResumed = false
+        engine.stop()
+    }
+
+    DisposableEffect(engine) {
+        onDispose { engine.stop() }
+    }
+
+    val palette = rememberTunerPalette()
+
+    Box(Modifier.fillMaxSize()) {
+        DesignBackdrop()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // 1) 악기·튜닝 선택 헤더 & 빠른 옵션
+            TunerTopControls(
+                preset = preset,
+                a4Hz = a4Hz,
+                preferFlats = preferFlats,
+                soundEnabled = soundEnabled,
+                onOpenPresetPicker = { showPresetDialog = true },
+                onOpenA4Dialog = { showA4Dialog = true },
+                onToggleFlats = { scope.launch { Locator.settings.setTunerPreferFlats(!preferFlats) } },
+                onToggleSound = { scope.launch { Locator.settings.setTunerSoundEnabled(!soundEnabled) } },
+            )
+
+            // 권한 미허용 안내 (기준음 재생은 마이크 없이도 사용 가능)
+            if (!hasMicPermission) {
+                PermissionCard(
+                    onRequest = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                    onOpenSettings = {
+                        val intent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null),
+                        )
+                        context.startActivity(intent)
+                    },
+                )
+            } else if (state.errorMessage != null) {
+                StudioPanel {
+                    Text(
+                        text = state.errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    OutlinedButton(onClick = { engine.start() }) {
+                        Text("마이크 다시 연결")
+                    }
+                }
+            }
+
+            // 2) 메인 계기판 카드
+            StudioPanel(highlighted = state.inTune) {
+                val statusLabel = statusGuidanceText(state, hasMicPermission, preset, manualStringNumber)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusBadge(
+                        text = statusLabel,
+                        active = state.inTune,
+                    )
+                    if (!preset.isChromatic && state.activeStringNumber != null) {
+                        val modeTag = if (manualStringNumber != null) "수동 고정" else "자동 감지"
+                        Text(
+                            text = "${state.activeStringNumber}번줄 · $modeTag",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (preset.isChromatic) {
+                        Text(
+                            text = "전 음역 크로매틱",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                TunerArcGauge(
+                    noteName = state.noteName,
+                    octave = state.octave,
+                    detectedHz = state.detectedHz,
+                    targetHz = state.targetHz,
+                    cents = state.cents,
+                    active = state.active,
+                    inTune = state.inTune,
+                    inputLevel = state.inputLevel,
+                    listening = state.listening,
+                    palette = palette,
+                )
+            }
+
+            // 3) 하단 줄 선택 / 기준음 패널
+            if (preset.isChromatic) {
+                ChromaticReferencePanel(
+                    a4Hz = a4Hz,
+                    octave = chromaticToneOctave,
+                    preferFlats = preferFlats,
+                    playingToneKey = state.playingToneKey,
+                    onOctaveChange = { chromaticToneOctave = it },
+                    onPlayNote = { midi ->
+                        if (state.playingToneKey == midi) {
+                            engine.stopReferenceTone()
+                        } else {
+                            engine.playReferenceTone(TunerTheory.midiToHz(midi, a4Hz.toDouble()), toneKey = midi)
+                        }
+                    },
+                )
+            } else {
+                PresetStringsPanel(
+                    preset = preset,
+                    a4Hz = a4Hz,
+                    preferFlats = preferFlats,
+                    manualStringNumber = manualStringNumber,
+                    activeStringNumber = state.activeStringNumber,
+                    tunedStrings = state.tunedStrings,
+                    playingToneKey = state.playingToneKey,
+                    palette = palette,
+                    onToggleAuto = { manualStringNumber = null },
+                    onResetTuned = { engine.clearTunedStrings() },
+                    onSelectString = { s ->
+                        manualStringNumber = s.stringNumber
+                        engine.playReferenceTone(s.frequencyHz(a4Hz.toDouble()), toneKey = s.stringNumber)
+                    },
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+
+    if (showPresetDialog) {
+        PresetPickerDialog(
+            currentPreset = preset,
+            onSelect = { chosen ->
+                showPresetDialog = false
+                manualStringNumber = null
+                scope.launch {
+                    Locator.settings.setTunerPresetId(chosen.id)
+                    if (!chosen.isChromatic) {
+                        Locator.settings.setTunerPreferFlats(chosen.defaultPreferFlats)
+                    }
+                }
+            },
+            onDismiss = { showPresetDialog = false },
+        )
+    }
+
+    if (showA4Dialog) {
+        A4CalibrationDialog(
+            currentHz = a4Hz,
+            onConfirm = { hz ->
+                showA4Dialog = false
+                scope.launch { Locator.settings.setTunerA4Hz(hz) }
+            },
+            onDismiss = { showA4Dialog = false },
+        )
+    }
+}
+
+private fun statusGuidanceText(
+    state: TunerUiState,
+    hasPermission: Boolean,
+    preset: TuningPreset,
+    manualStringNumber: Int?,
+): String {
+    if (state.playingToneKey != null) return "기준음 재생 중"
+    if (!hasPermission) return "마이크 권한 필요"
+    if (!state.listening) return "마이크 준비 중"
+    val hz = state.detectedHz
+    if (hz == null) {
+        return if (!preset.isChromatic && manualStringNumber != null) {
+            "${manualStringNumber}번줄을 튕겨 주세요"
+        } else {
+            "줄을 튕겨 주세요"
+        }
+    }
+    if (state.inTune) return "정확함"
+    val absCents = abs(state.cents)
+    return when {
+        state.cents < 0f && absCents >= 50f -> "많이 낮음 · 음을 올리세요"
+        state.cents < 0f -> "낮음 · 음 올리기 ♯"
+        absCents >= 50f -> "많이 높음 · 음을 내리세요"
+        else -> "높음 · 음 내리기 ♭"
+    }
+}
+
+@Composable
+private fun TunerTopControls(
+    preset: TuningPreset,
+    a4Hz: Int,
+    preferFlats: Boolean,
+    soundEnabled: Boolean,
+    onOpenPresetPicker: () -> Unit,
+    onOpenA4Dialog: () -> Unit,
+    onToggleFlats: () -> Unit,
+    onToggleSound: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 악기·튜닝 선택 카드
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenPresetPicker),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (preset.isChromatic) preset.name else "${preset.group.label} · ${preset.name}",
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = preset.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "변경",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+
+        // A4 기준 주파수 · ♯/♭ · 완료 알림음
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = a4Hz != TunerTheory.DEFAULT_A4_HZ,
+                onClick = onOpenA4Dialog,
+                label = { Text("A4 = ${a4Hz}Hz") },
+            )
+            FilterChip(
+                selected = preferFlats,
+                onClick = onToggleFlats,
+                label = { Text(if (preferFlats) "표기 ♭" else "표기 ♯") },
+            )
+            FilterChip(
+                selected = soundEnabled,
+                onClick = onToggleSound,
+                label = { Text(if (soundEnabled) "완료 알림 켜짐" else "완료 알림 꺼짐") },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PermissionCard(
+    onRequest: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    StudioPanel {
+        Text("마이크 권한이 필요해요", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "악기 소리를 실시간으로 감지해 튜닝하려면 마이크 권한을 허용해 주세요. 마이크 없이도 아래에서 기준음을 들으며 귀로 맞출 수 있어요.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = onRequest) { Text("권한 허용") }
+            OutlinedButton(onClick = onOpenSettings) { Text("앱 설정") }
+        }
+    }
+}
+
+@Composable
+private fun PresetStringsPanel(
+    preset: TuningPreset,
+    a4Hz: Int,
+    preferFlats: Boolean,
+    manualStringNumber: Int?,
+    activeStringNumber: Int?,
+    tunedStrings: Set<Int>,
+    playingToneKey: Int?,
+    palette: TunerPalette,
+    onToggleAuto: () -> Unit,
+    onResetTuned: () -> Unit,
+    onSelectString: (TuningString) -> Unit,
+) {
+    StudioPanel {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("줄 선택 · 기준음", style = MaterialTheme.typography.titleSmall)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = manualStringNumber == null,
+                    onClick = onToggleAuto,
+                    label = { Text("자동 감지") },
+                )
+                if (tunedStrings.isNotEmpty()) {
+                    TextButton(onClick = onResetTuned) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "완료 초기화",
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("초기화")
+                    }
+                }
+            }
+        }
+
+        // 낮은 줄 → 높은 줄 순으로 배치
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            preset.strings.forEach { s ->
+                val isSelected = manualStringNumber == s.stringNumber
+                val isActive = activeStringNumber == s.stringNumber
+                val isTuned = s.stringNumber in tunedStrings
+                val isPlayingTone = playingToneKey == s.stringNumber
+
+                val bg = when {
+                    isTuned && !isSelected -> palette.inTune.copy(alpha = 0.14f)
+                    isSelected -> MaterialTheme.colorScheme.primaryContainer
+                    isActive -> MaterialTheme.colorScheme.secondaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceContainerLow
+                }
+                val borderColor = when {
+                    isSelected -> MaterialTheme.colorScheme.primary
+                    isTuned -> palette.inTune.copy(alpha = 0.7f)
+                    isActive -> MaterialTheme.colorScheme.outline
+                    else -> MaterialTheme.colorScheme.outlineVariant
+                }
+                val textColor = when {
+                    isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                    isTuned -> palette.inTune
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelectString(s) },
+                    shape = MaterialTheme.shapes.medium,
+                    color = bg,
+                    border = BorderStroke(if (isSelected || isActive) 1.5.dp else 1.dp, borderColor),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            text = "${s.stringNumber}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = s.noteName(preferFlats),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = textColor,
+                            maxLines = 1,
+                        )
+                        Box(
+                            modifier = Modifier.height(14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                isPlayingTone -> Text(
+                                    "♪",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                isTuned -> Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = "튜닝 완료",
+                                    tint = palette.inTune,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                else -> Text(
+                                    text = "${s.octave()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val hint = if (manualStringNumber != null) {
+            val target = preset.strings.firstOrNull { it.stringNumber == manualStringNumber }
+            val hz = target?.frequencyHz(a4Hz.toDouble())
+            if (target != null && hz != null) {
+                "${target.stringNumber}번줄 ${target.label(preferFlats)} (${String.format("%.1f Hz", hz)}) 고정 중 · 다시 누르면 기준음 재생"
+            } else {
+                "수동 고정 중 · '자동 감지'를 누르면 모든 줄을 자동으로 찾아요."
+            }
+        } else {
+            "줄을 누르면 그 줄에 고정하고 기준음을 들려줘요. 정음이 유지되면 자동으로 체크돼요."
+        }
+        Text(
+            text = hint,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ChromaticReferencePanel(
+    a4Hz: Int,
+    octave: Int,
+    preferFlats: Boolean,
+    playingToneKey: Int?,
+    onOctaveChange: (Int) -> Unit,
+    onPlayNote: (midi: Int) -> Unit,
+) {
+    StudioPanel {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("기준음 듣기", style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(2, 3, 4, 5).forEach { oct ->
+                    FilterChip(
+                        selected = octave == oct,
+                        onClick = { onOctaveChange(oct) },
+                        label = { Text("${oct}옥타브") },
+                    )
+                }
+            }
+        }
+
+        val baseMidi = (octave + 1) * 12
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (row in 0..1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (col in 0..5) {
+                        val midi = baseMidi + row * 6 + col
+                        val playing = playingToneKey == midi
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onPlayNote(midi) },
+                            shape = MaterialTheme.shapes.small,
+                            color = if (playing) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = TunerTheory.noteName(midi, preferFlats),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (playing) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val a4Midi = 69
+        Text(
+            text = "원하는 음을 누르면 기준음이 재생돼요 (A4 = ${a4Hz}Hz · ${String.format("%.1f Hz", TunerTheory.midiToHz(a4Midi, a4Hz.toDouble()))}).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun PresetPickerDialog(
+    currentPreset: TuningPreset,
+    onSelect: (TuningPreset) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var selectedGroup by remember { mutableStateOf(currentPreset.group) }
+    val presets = remember(selectedGroup) { TuningPresets.byGroup(selectedGroup) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("악기 · 튜닝 선택") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    InstrumentGroup.entries.forEach { group ->
+                        FilterChip(
+                            selected = selectedGroup == group,
+                            onClick = { selectedGroup = group },
+                            label = { Text(group.label) },
+                        )
+                    }
+                }
+                HorizontalDivider()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    presets.forEach { item ->
+                        val selected = item.id == currentPreset.id
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(item) },
+                            shape = MaterialTheme.shapes.medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                    Text(
+                                        text = item.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                                if (selected) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Default.Check,
+                                                contentDescription = "선택됨",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("닫기") }
+        },
+    )
+}
+
+@Composable
+private fun A4CalibrationDialog(
+    currentHz: Int,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var hz by remember { mutableIntStateOf(currentHz) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("A4 기준 주파수") },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "$hz Hz",
+                    style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(
+                        onClick = { hz = (hz - 1).coerceAtLeast(TunerTheory.MIN_A4_HZ) },
+                        enabled = hz > TunerTheory.MIN_A4_HZ,
+                    ) { Text("-1 Hz") }
+                    OutlinedButton(
+                        onClick = { hz = TunerTheory.DEFAULT_A4_HZ },
+                        enabled = hz != TunerTheory.DEFAULT_A4_HZ,
+                    ) { Text("440") }
+                    OutlinedButton(
+                        onClick = { hz = (hz + 1).coerceAtMost(TunerTheory.MAX_A4_HZ) },
+                        enabled = hz < TunerTheory.MAX_A4_HZ,
+                    ) { Text("+1 Hz") }
+                }
+                Slider(
+                    value = hz.toFloat(),
+                    onValueChange = { hz = it.roundToInt().coerceIn(TunerTheory.MIN_A4_HZ, TunerTheory.MAX_A4_HZ) },
+                    valueRange = TunerTheory.MIN_A4_HZ.toFloat()..TunerTheory.MAX_A4_HZ.toFloat(),
+                    steps = TunerTheory.MAX_A4_HZ - TunerTheory.MIN_A4_HZ - 1,
+                )
+                Text(
+                    text = "일반 연주는 440Hz가 표준이며, 클래식·관악 합주에서는 442Hz를 쓰기도 해요.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(hz) }) { Text("적용") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("취소") }
+        },
+    )
+}

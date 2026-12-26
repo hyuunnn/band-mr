@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
@@ -52,6 +53,7 @@ import com.bandmr.app.ui.theme.BandMrTheme
 import com.bandmr.app.ui.theme.LocalAppDesign
 import com.bandmr.app.ui.theme.designIsDark
 import com.bandmr.app.ui.theme.startingTheme
+import com.bandmr.app.ui.tuner.TunerScreen
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -127,6 +129,7 @@ private fun BandMrNav(
 
     val title = when {
         route.startsWith("player/") -> "연습 스튜디오"
+        route == "tuner" -> "튜너"
         route == "settings" -> "설정"
         route == "licenses" -> "오픈소스 라이선스"
         else -> "밴드 MR"
@@ -150,6 +153,14 @@ private fun BandMrNav(
                     }
                 },
                 actions = {
+                    if (route != "tuner") {
+                        IconButton(onClick = { nav.navigate("tuner") { launchSingleTop = true } }) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_tuner),
+                                contentDescription = "튜너",
+                            )
+                        }
+                    }
                     TextButton(onClick = { showDesigns = true }) { Text("테마") }
                     if (route != "settings" && route != "licenses") {
                         IconButton(onClick = { nav.navigate("settings") { launchSingleTop = true } }) {
@@ -178,6 +189,9 @@ private fun BandMrNav(
             ) { entry ->
                 val songId = entry.arguments?.getLong("songId") ?: 0L
                 PlayerScreen(songId = songId, onLibrary = { nav.popBackStack("library", inclusive = false) })
+            }
+            composable("tuner") {
+                TunerScreen()
             }
             composable("settings") {
                 SettingsScreen(onOpenLicenses = { nav.navigate("licenses") { launchSingleTop = true } })
