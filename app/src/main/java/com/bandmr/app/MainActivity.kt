@@ -32,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
@@ -154,11 +153,8 @@ private fun BandMrNav(
                 },
                 actions = {
                     if (route != "tuner") {
-                        IconButton(onClick = { nav.navigate("tuner") { launchSingleTop = true } }) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_tuner),
-                                contentDescription = "튜너",
-                            )
+                        TextButton(onClick = { nav.navigate("tuner") { launchSingleTop = true } }) {
+                            Text("튜너")
                         }
                     }
                     TextButton(onClick = { showDesigns = true }) { Text("테마") }
