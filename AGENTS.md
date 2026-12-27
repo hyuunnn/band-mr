@@ -28,7 +28,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 |---|---|
 | `audio/` | AudioTrackEngine, SourceWavPlayer, StemMixPlayer, PlayerController, MixCache, DSP·WAV·파형, BeatGrid·QueuedBeatClock |
 | `io/` | FilePromote, CacheStorage, SourceFiles |
-| `separation/` | 모델 관리(`ModelManager`, `ModelDownload`), MixCache 입력 분리, StemFiles, SeparationCommit, SepBus |
+| `separation/` | 모델 관리(`ModelManager`, `ModelDownload`), MixCache 입력 분리, Hexagon 런타임 추출(`HexagonRuntime`), StemFiles, SeparationCommit, SepBus |
 | `rhythm/` | Beat This! 모델 관리(`BeatModelManager`), 박자 분석(`BeatAnalyzer`, `RhythmAnalysis`) |
 | `tuner/` | FFT 가속 MPM 피치 검출(`PitchDetector`), 음정·프리셋·커스텀 직렬화(`TunerTheory`), 스무딩·정음 홀드(`TunerSmoother`), 기준음 재생(`ReferenceTonePlayer`), `TunerEngine` |
 | `playback/` | PlaybackService, MediaSession·알림, SkipButton 공통 정의 |

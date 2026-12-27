@@ -123,7 +123,12 @@
 - **GitHub Actions 풀스택 Release APK 빌드** (`.github/workflows/release.yml`, 초기 검증 `run 52116128108`):
   - `ghcr.io/snapdragon-toolchain/arm64-android:v0.8`에서 `./gradlew :app:testDebugUnitTest :app:assembleRelease` 통과(10분 5초).
   - 생성된 `app-release.apk`(96 MiB)에 `lib/arm64-v8a/libbsroformer_jni.so`와 `assets/htp/libggml-htp-v{73,75,79,81,85}.so` 5종 번들 확인.
-- **실기기 업데이트 설치 (`SM-S931N`)**: 로컬 서명 키(`~/.android/debug.keystore`, 기존 `0.1.38`과 동일 서명)로 재서명 후 `adb install -r`로 기존 데이터 유지 업데이트 설치 및 `MainActivity` 정상 기동 확인.
+- **실기기 업데이트 설치 및 앱 UI E2E 검증 (`SM-S931N`)**:
+  - 로컬 서명 키(`~/.android/debug.keystore`, 기존 `0.1.38`과 동일 서명)로 재서명 후 `adb install -r`로 기존 데이터 유지 업데이트 설치 및 `MainActivity` 정상 기동 확인.
+  - 설정 화면에서 `하드웨어 가속 → Hexagon NPU` 선택 시 `HexagonRuntime.ensureExtracted` + `nativeHexagonAvailable` 즉시 통과.
+  - 실제 밴드곡 24초 클립(`BS-Roformer 6스템 · GGUF`, `GGML_HEXAGON_OPLOWER=0`)을 앱 UI에서 분리한 결과:
+    - logcat: `BsRoformerNative: Opened BS-Roformer GGUF: backend=HTP0 stems=6 sr=44100` (경고·오류·크래시 0건)
+    - UI: 진행 중 `'분리 중 (NPU)… 1구간'` 표시 → **`23.74초`** 만에 `'분리 완료 · BS-Roformer 6스템 · GGUF'` 및 6스템 믹서 정상 전환 확인(테스트용 임시 곡 삭제 완료).
 
 ### 6.3 외부 공개 배포 전 참고 사항
 - 개인 기기 사용 및 비상업 오픈소스(GPL-3.0) 배포 선례(`NeriPlayer` 등)는 확인됐으나, 공개 GitHub Releases 배포 전 Qualcomm Software Center에서 `Hexagon SDK 6.7.0.0 Community Edition` EULA의 오브젝트 코드 재배포 조건을 최종 확인하는 것을 권장한다.
