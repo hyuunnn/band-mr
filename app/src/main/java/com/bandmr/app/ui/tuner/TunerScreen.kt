@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,7 +117,7 @@ fun TunerScreen() {
     var showA4Dialog by remember { mutableStateOf(false) }
     /** null이면 닫힘; existingPreset이 있으면 수정, 없으면 seedPreset 기준으로 새로 만들기 */
     var customEditorTarget by remember { mutableStateOf<CustomEditorTarget?>(null) }
-    var chromaticToneOctave by remember { mutableIntStateOf(4) }
+    var chromaticToneOctave by rememberSaveable { mutableIntStateOf(4) }
 
     val engine = remember { TunerEngine() }
     val state by engine.state.collectAsState()
@@ -127,7 +128,7 @@ fun TunerScreen() {
                 PackageManager.PERMISSION_GRANTED,
         )
     }
-    var permissionRequestedOnce by remember { mutableStateOf(false) }
+    var permissionRequestedOnce by rememberSaveable { mutableStateOf(false) }
     var isResumed by remember { mutableStateOf(true) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -399,6 +400,7 @@ private fun statusGuidanceText(
 ): String {
     if (state.playingToneKey != null) return "기준음 재생 중"
     if (!hasPermission) return "마이크 권한 필요"
+    if (state.errorMessage != null) return "마이크 연결 실패"
     if (!state.listening) return "마이크 준비 중"
     val hz = state.detectedHz
     if (hz == null) {

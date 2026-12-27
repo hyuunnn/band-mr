@@ -139,6 +139,11 @@ class PitchDetectorTest {
             "B0 with noise error too large: ${b0Result.frequencyHz}",
             abs(TunerTheory.centsBetween(b0Result.frequencyHz!!, b0)) < 2.5f,
         )
+
+        // 하한(24Hz) 미만 저주파가 maxLag 경계에서 상승 중일 때 24Hz로 오검출하지 않는다
+        val detector44k = PitchDetector(sampleRate = 44_100)
+        val subRange = synthTone(22.0, 44_100, detector44k.windowSize)
+        assertNull("Sub-24Hz tone should not produce a boundary false peak", detector44k.detect(subRange).frequencyHz)
     }
 
     @Test

@@ -125,7 +125,13 @@ class PitchDetector(
                 }
                 tau++
             }
-            if (bestLag in minLag..maxLag && bestVal > 0f && peakCount < peakLags.size) {
+            if (
+                bestLag in minLag..maxLag &&
+                bestVal > 0f &&
+                nsdf[bestLag] >= nsdf[bestLag - 1] &&
+                nsdf[bestLag] >= nsdf[bestLag + 1] &&
+                peakCount < peakLags.size
+            ) {
                 peakLags[peakCount] = bestLag
                 peakVals[peakCount] = bestVal
                 peakCount++
