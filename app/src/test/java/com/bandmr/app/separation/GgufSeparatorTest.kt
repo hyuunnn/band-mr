@@ -461,6 +461,40 @@ class GgufSeparatorTest {
     }
 
     @Test
+    fun `prepareGpu는 gpuAttemptMarker 안에서 실행되고 실패 시 마커를 지우며 CPU 실행에서는 호출되지 않는다`() {
+        val marker = File(tmp.root, GPU_ATTEMPT_MARKER_NAME)
+        var markerExistedInPrepare = false
+        var openCalled = false
+        val separator = GgufSeparator(GgufBackend.HEXAGON) { _, _ ->
+            openCalled = true
+            FakeEngine()
+        }
+
+        assertThrows(GpuSeparationException::class.java) {
+            separator.separate(
+                tmp.newFile(), ModelConfig(stemOrder = Tier.BS_ROFORMER_6.stemOrder), writeStereoWav(100), tmp.newFolder(),
+                segmentSamples = 64, preferGpu = true, gpuAttemptMarker = marker,
+                prepareGpu = {
+                    markerExistedInPrepare = marker.exists()
+                    error("Hexagon HTP 런타임 파일이 없습니다 (arch=0)")
+                },
+            )
+        }
+        assertTrue(markerExistedInPrepare)
+        assertFalse(marker.exists())
+        assertFalse(openCalled)
+
+        var preparedOnCpu = false
+        separator.separate(
+            tmp.newFile(), ModelConfig(stemOrder = Tier.BS_ROFORMER_6.stemOrder), writeStereoWav(100), tmp.newFolder(),
+            segmentSamples = 64, preferGpu = false, gpuAttemptMarker = marker,
+            prepareGpu = { preparedOnCpu = true },
+        )
+        assertFalse(preparedOnCpu)
+        assertTrue(openCalled)
+    }
+
+    @Test
     fun `네이티브 백엔드 번호는 gguf_backend_h의 GgufBackendKind와 같다`() {
         assertEquals(0, GgufBackend.CPU.nativeId)
         assertEquals(1, GgufBackend.VULKAN.nativeId)

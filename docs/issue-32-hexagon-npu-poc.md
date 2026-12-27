@@ -125,7 +125,7 @@
   - 생성된 `app-release.apk`(96 MiB)에 `lib/arm64-v8a/libbsroformer_jni.so`와 `assets/htp/libggml-htp-v{73,75,79,81,85}.so` 5종 번들 확인.
 - **실기기 업데이트 설치 및 앱 UI E2E 검증 (`SM-S931N`)**:
   - 로컬 서명 키(`~/.android/debug.keystore`, 기존 `0.1.38`과 동일 서명)로 재서명 후 `adb install -r`로 기존 데이터 유지 업데이트 설치 및 `MainActivity` 정상 기동 확인.
-  - 설정 화면에서 `하드웨어 가속 → Hexagon NPU` 선택 시 `HexagonRuntime.ensureExtracted` + `nativeHexagonAvailable` 즉시 통과.
+  - 설정 화면에서 `하드웨어 가속 → Hexagon NPU` 선택 시 기기 지원 확인 즉시 통과(이후 `72b875c` 및 후속 정리에서 설정 확인은 추출·DSP 세션 없이 `nativeHexagonArch` + 번들 대조만 수행하고, 실제 추출은 분리 시작 시 `gpuAttemptMarker` 안에서 수행하도록 정리).
   - 실제 밴드곡 24초 클립(`BS-Roformer 6스템 · GGUF`, `GGML_HEXAGON_OPLOWER=0`)을 앱 UI에서 분리한 결과:
     - logcat: `BsRoformerNative: Opened BS-Roformer GGUF: backend=HTP0 stems=6 sr=44100` (경고·오류·크래시 0건)
     - UI: 진행 중 `'분리 중 (NPU)… 1구간'` 표시 → **`23.74초`** 만에 `'분리 완료 · BS-Roformer 6스템 · GGUF'` 및 6스템 믹서 정상 전환 확인(테스트용 임시 곡 삭제 완료).

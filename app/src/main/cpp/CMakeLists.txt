@@ -201,6 +201,8 @@ if(BANDMR_ENABLE_HEXAGON)
         if(TARGET htp-${HTP_ARCH})
             list(APPEND BANDMR_HTP_TARGETS htp-${HTP_ARCH})
             list(APPEND BANDMR_HTP_SO_FILES "${BANDMR_GGML_HEXAGON_BIN_DIR}/libggml-htp-${HTP_ARCH}.so")
+        else()
+            message(FATAL_ERROR "Expected ggml-hexagon target htp-${HTP_ARCH} was not defined")
         endif()
     endforeach()
     if(BANDMR_HTP_TARGETS)
@@ -210,9 +212,9 @@ if(BANDMR_ENABLE_HEXAGON)
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     ${BANDMR_HTP_SO_FILES}
                     "${BANDMR_HTP_SKEL_OUT_DIR}/"
-                DEPENDS ${BANDMR_HTP_TARGETS}
                 COMMENT "Copying Hexagon HTP skeleton libraries to ${BANDMR_HTP_SKEL_OUT_DIR}"
             )
+            add_dependencies(bandmr_copy_htp_skels ${BANDMR_HTP_TARGETS})
             add_dependencies(bsroformer_jni bandmr_copy_htp_skels)
         else()
             add_dependencies(bsroformer_jni ${BANDMR_HTP_TARGETS})

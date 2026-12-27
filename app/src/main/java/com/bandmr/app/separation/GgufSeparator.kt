@@ -38,6 +38,7 @@ internal class GgufSeparator(
         segmentSamples: Int,
         preferGpu: Boolean = true,
         gpuAttemptMarker: File? = null,
+        prepareGpu: () -> Unit = {},
         onProgress: (Float, String) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
     ): Map<Stem, File> = runOnSelectedBackend(
@@ -57,6 +58,7 @@ internal class GgufSeparator(
             } else {
                 backend
             }
+            if (backend == ExecutionBackend.GPU) prepareGpu()
             openEngine(modelFile, engineBackend).use { engine ->
                 require(engine.numStems == config.stemOrder.size) {
                     "모델 스템 수(${engine.numStems})가 설정(${config.stemOrder.size})과 다릅니다"
@@ -76,8 +78,8 @@ internal class GgufSeparator(
         private const val TAG = "GgufSeparator"
 
         /**
-         * [method]를 그대로 GPU 백엔드로 쓴다. 모델에 맞춰 다른 방식으로 바꾸지 않는다.
-         * OpenCL로 실행할 수 없는 모델은 호출 전에 [gpuMethodBlocker]로 걸러 낸다.
+         * [method]를 그대로 가속 백엔드로 쓴다. 모델에 맞춰 다른 방식으로 바꾸지 않는다.
+         * OpenCL·Hexagon NPU로 실행할 수 없는 모델은 호출 전에 [gpuMethodBlocker]로 걸러 낸다.
          */
         fun create(tier: Tier, method: GpuMethod): GgufSeparator {
             val gpuBackend = when (method) {

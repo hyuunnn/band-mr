@@ -73,7 +73,8 @@ internal fun gpuMethodBlocker(tier: Tier, method: GpuMethod): String? = when {
 }
 
 /**
- * ggml OpenCL 백엔드는 Adreno GPU만 지원한다. 다른 칩셋에서는 기기의 OpenCL 드라이버를 열어 보지 않는다.
+ * ggml OpenCL(Adreno GPU)과 Hexagon NPU(FastRPC)는 퀄컴 칩셋만 지원한다.
+ * 다른 칩셋에서는 기기의 OpenCL·FastRPC 드라이버를 열어 보지 않는다.
  * [socManufacturer]는 `Build.SOC_MANUFACTURER` 값이다(퀄컴 기기는 `QTI` 또는 `Qualcomm`).
  */
 internal fun isAdrenoSoc(socManufacturer: String): Boolean =

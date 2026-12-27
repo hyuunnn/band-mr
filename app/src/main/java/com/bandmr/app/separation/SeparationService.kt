@@ -169,12 +169,6 @@ class SeparationService : Service() {
             setState(SepState.Running(songId, "입력 준비 중…", 0f))
             // MixCache.prepare와 모델 추론은 둘 다 블로킹이라 IO 디스패처에서 돌린다
             withContext(Dispatchers.IO) {
-                if (preferGpu && gpuMethod == GpuMethod.HEXAGON) {
-                    val arch = GgufNativeLibrary.hexagonArch()
-                    if (arch <= 0 || !HexagonRuntime.ensureExtracted(this@SeparationService, arch)) {
-                        throw GpuSeparationException(IllegalStateException("Hexagon HTP 런타임 파일이 없습니다"))
-                    }
-                }
                 val decodeContext = currentCoroutineContext()
                 val wav = MixCache.prepare(
                     this@SeparationService, songId, song.uri.toUri(),
@@ -207,6 +201,14 @@ class SeparationService : Service() {
                         segmentSamples = tier.segmentSamples,
                         preferGpu = preferGpu,
                         gpuAttemptMarker = gpuMarker,
+                        prepareGpu = {
+                            if (gpuMethod == GpuMethod.HEXAGON) {
+                                val arch = GgufNativeLibrary.hexagonArch()
+                                check(arch > 0 && HexagonRuntime.ensureExtracted(this@SeparationService, arch)) {
+                                    "Hexagon HTP 런타임 파일이 없습니다 (arch=$arch)"
+                                }
+                            }
+                        },
                         onProgress = onProgress,
                         isCancelled = isCancelled,
                     )
