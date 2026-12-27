@@ -11,6 +11,7 @@ internal enum class GgufBackend(val nativeId: Int) {
     CPU(0),
     VULKAN(1),
     OPENCL(2),
+    HEXAGON(3),
 }
 
 /**
@@ -51,6 +52,11 @@ internal class GgufSeparator(
         },
         runOn = { backend ->
             val engineBackend = if (backend == ExecutionBackend.GPU) gpuBackend else GgufBackend.CPU
+            val displayBackend = if (backend == ExecutionBackend.GPU && gpuBackend == GgufBackend.HEXAGON) {
+                ExecutionBackend.NPU
+            } else {
+                backend
+            }
             openEngine(modelFile, engineBackend).use { engine ->
                 require(engine.numStems == config.stemOrder.size) {
                     "모델 스템 수(${engine.numStems})가 설정(${config.stemOrder.size})과 다릅니다"
@@ -59,7 +65,7 @@ internal class GgufSeparator(
                     "모델 샘플레이트(${engine.sampleRate}Hz)가 파이프라인(${config.sampleRate}Hz)과 다릅니다"
                 }
                 separateStemChunks(
-                    backend, config, inputWav, outDir, segmentSamples, onProgress, isCancelled,
+                    displayBackend, config, inputWav, outDir, segmentSamples, onProgress, isCancelled,
                     planar = engine.planar, infer = engine::processChunk,
                 )
             }
@@ -77,6 +83,7 @@ internal class GgufSeparator(
             val gpuBackend = when (method) {
                 GpuMethod.VULKAN -> GgufBackend.VULKAN
                 GpuMethod.OPENCL -> GgufBackend.OPENCL
+                GpuMethod.HEXAGON -> GgufBackend.HEXAGON
             }
             return when (tier.runtime) {
                 ModelRuntime.GGML_BS_ROFORMER -> GgufSeparator(gpuBackend, BsRoformerNative::openEngine)

@@ -1,5 +1,6 @@
 package com.bandmr.app.separation
 
+import android.content.Context
 import android.os.Build
 import java.io.File
 
@@ -73,6 +74,24 @@ internal object GgufNativeLibrary {
             nativeOpenClAvailable()
         }.getOrDefault(false)
 
+    /**
+     * 이 기기에서 ggml Hexagon NPU 백엔드를 쓸 수 있는지.
+     * 퀄컴 칩셋이 아니면 드라이버를 열지 않으며, APK에 번들된 HTP 스켈레톤(`libggml-htp-v*.so`)을
+     * `filesDir/htp/`로 먼저 추출한 뒤 장치 존재를 확인한다.
+     */
+    fun hexagonAvailable(
+        context: Context? = null,
+        socManufacturer: String = Build.SOC_MANUFACTURER,
+    ): Boolean =
+        isAdrenoSoc(socManufacturer) && runCatching {
+            if (context != null && !HexagonRuntime.ensureExtracted(context)) return false
+            ensureLoaded()
+            nativeHexagonAvailable()
+        }.getOrDefault(false)
+
     @JvmStatic
     private external fun nativeOpenClAvailable(): Boolean
+
+    @JvmStatic
+    private external fun nativeHexagonAvailable(): Boolean
 }

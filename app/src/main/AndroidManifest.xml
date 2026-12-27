@@ -25,6 +25,11 @@
             android:name="libOpenCL.so"
             android:required="false" />
 
+        <!-- ggml Hexagon NPU 백엔드가 퀄컴 기기의 FastRPC 드라이버를 런타임에 연다 -->
+        <uses-native-library
+            android:name="libcdsprpc.so"
+            android:required="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

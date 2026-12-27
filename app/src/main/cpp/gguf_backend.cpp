@@ -228,6 +228,20 @@ bool IsGgufOpenClAvailable() {
 #endif
 }
 
+bool IsGgufHexagonAvailable() {
+#ifdef BANDMR_WITH_HEXAGON
+    EnsureGgmlLogging();
+    try {
+        ggml_backend_reg_t reg = HexagonRegistry();
+        return reg && ggml_backend_reg_dev_count(reg) > 0;
+    } catch (...) {
+        return false;
+    }
+#else
+    return false;
+#endif
+}
+
 #ifndef BANDMR_HEXAGON_POC_CLI
 // ggml-opencl은 커널 빌드 실패 등에서 exit(1)로 프로세스를 끝낸다. 링커 옵션 --wrap=exit로
 // 그 호출을 받아 예외로 바꿔, JNI 경계에서 분리 오류로 끝나게 한다.

@@ -11,6 +11,25 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(GGML_CUDA OFF CACHE BOOL "" FORCE)
 set(GGML_VULKAN ON CACHE BOOL "" FORCE)
 set(GGML_OPENCL ON CACHE BOOL "" FORCE)
+# Enable Qualcomm Hexagon NPU backend only when HEXAGON_SDK_ROOT is provided (Linux x86_64 / Windows CI).
+# Local macOS ARM64 builds omit HEXAGON_SDK_ROOT and continue building Vulkan + OpenCL + CPU cleanly.
+if(NOT HEXAGON_SDK_ROOT AND DEFINED ENV{HEXAGON_SDK_ROOT} AND NOT "$ENV{HEXAGON_SDK_ROOT}" STREQUAL "")
+    set(HEXAGON_SDK_ROOT "$ENV{HEXAGON_SDK_ROOT}" CACHE PATH "" FORCE)
+endif()
+if(NOT HEXAGON_TOOLS_ROOT AND DEFINED ENV{HEXAGON_TOOLS_ROOT} AND NOT "$ENV{HEXAGON_TOOLS_ROOT}" STREQUAL "")
+    set(HEXAGON_TOOLS_ROOT "$ENV{HEXAGON_TOOLS_ROOT}" CACHE PATH "" FORCE)
+endif()
+if(HEXAGON_SDK_ROOT AND EXISTS "${HEXAGON_SDK_ROOT}")
+    set(BANDMR_ENABLE_HEXAGON ON)
+    set(GGML_HEXAGON ON CACHE BOOL "" FORCE)
+    if(NOT PREBUILT_LIB_DIR)
+        set(PREBUILT_LIB_DIR "android_aarch64" CACHE STRING "" FORCE)
+    endif()
+    add_compile_definitions(_GNU_SOURCE)
+else()
+    set(BANDMR_ENABLE_HEXAGON OFF)
+    set(GGML_HEXAGON OFF CACHE BOOL "" FORCE)
+endif()
 # The Adreno binary kernel library is published for Windows on ARM64 only.
 set(GGML_OPENCL_USE_ADRENO_BIN_KERNELS OFF CACHE BOOL "" FORCE)
 set(GGML_OPENCL_ADRENO_BIN_KERNELS_FETCH OFF CACHE BOOL "" FORCE)
@@ -128,6 +147,7 @@ endif()
 # Fetch pinned ggml commit (verified with BSRoformer.cpp + Android Vulkan)
 if(DEFINED GGML_DIR AND EXISTS "${GGML_DIR}/CMakeLists.txt")
     add_subdirectory("${GGML_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/ggml" EXCLUDE_FROM_ALL)
+    set(BANDMR_GGML_HEXAGON_BIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/ggml/src/ggml-hexagon")
 else()
     FetchContent_Declare(
         ggml
@@ -136,6 +156,7 @@ else()
         GIT_SHALLOW FALSE
     )
     FetchContent_MakeAvailable(ggml)
+    set(BANDMR_GGML_HEXAGON_BIN_DIR "${CMAKE_BINARY_DIR}/_deps/ggml-build/src/ggml-hexagon")
 endif()
 
 # Backend selection shared by both GGUF engines
@@ -144,6 +165,9 @@ target_include_directories(gguf_backend
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     PRIVATE ${Vulkan_INCLUDE_DIR}
 )
+if(BANDMR_ENABLE_HEXAGON)
+    target_compile_definitions(gguf_backend PUBLIC BANDMR_WITH_HEXAGON=1)
+endif()
 target_link_libraries(gguf_backend PUBLIC ggml PRIVATE log)
 
 # Vendored BSRoformer.cpp core library
@@ -169,5 +193,31 @@ target_link_libraries(bsroformer_jni PRIVATE
     ggml
     log
 )
+if(BANDMR_ENABLE_HEXAGON)
+    # Build all Hexagon DSP skeletons (v73..v85) alongside libbsroformer_jni.so and copy them
+    # to BANDMR_HTP_SKEL_OUT_DIR when specified by Gradle so they are packaged into APK assets/htp/.
+    set(BANDMR_HTP_TARGETS)
+    foreach(HTP_ARCH v73 v75 v79 v81 v85)
+        if(TARGET htp-${HTP_ARCH})
+            list(APPEND BANDMR_HTP_TARGETS htp-${HTP_ARCH})
+        endif()
+    endforeach()
+    if(BANDMR_HTP_TARGETS)
+        add_dependencies(bsroformer_jni ${BANDMR_HTP_TARGETS})
+        if(BANDMR_HTP_SKEL_OUT_DIR)
+            add_custom_command(TARGET bsroformer_jni POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${BANDMR_HTP_SKEL_OUT_DIR}"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${BANDMR_GGML_HEXAGON_BIN_DIR}/libggml-htp-v73.so"
+                    "${BANDMR_GGML_HEXAGON_BIN_DIR}/libggml-htp-v75.so"
+                    "${BANDMR_GGML_HEXAGON_BIN_DIR}/libggml-htp-v79.so"
+                    "${BANDMR_GGML_HEXAGON_BIN_DIR}/libggml-htp-v81.so"
+                    "${BANDMR_GGML_HEXAGON_BIN_DIR}/libggml-htp-v85.so"
+                    "${BANDMR_HTP_SKEL_OUT_DIR}/"
+                COMMENT "Copying Hexagon HTP skeleton libraries to ${BANDMR_HTP_SKEL_OUT_DIR}"
+            )
+        endif()
+    endif()
+endif()
 # Route ggml's exit() calls to __wrap_exit in gguf_backend.cpp.
 target_link_options(bsroformer_jni PRIVATE -Wl,--wrap=exit)

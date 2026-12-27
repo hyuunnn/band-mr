@@ -1,0 +1,68 @@
+name: Build BandMR APK with Hexagon NPU (Issue #32)
+
+on:
+  push:
+    branches:
+      - poc/issue-32-hexagon
+    paths:
+      - "app/**"
+      - ".github/workflows/build-hexagon-apk.yml"
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/snapdragon-toolchain/arm64-android:v0.8
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install JDK 17 and ensure host c++ compiler
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends openjdk-17-jdk-headless g++
+          if ! command -v c++ >/dev/null 2>&1; then
+            ln -sf "$(command -v clang++ || command -v g++)" /usr/bin/c++
+          fi
+          java -version
+          c++ --version
+
+      - name: Set up Android SDK and link container NDK r29
+        run: |
+          mkdir -p /opt/android-sdk/cmdline-tools /opt/android-sdk/ndk
+          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/ct
+          mv /tmp/ct/cmdline-tools /opt/android-sdk/cmdline-tools/latest
+          rm -rf /tmp/cmdline-tools.zip /tmp/ct
+          ln -sfn "${ANDROID_NDK_ROOT}" /opt/android-sdk/ndk/29.0.14206865
+          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+          yes | /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk --licenses >/dev/null || true
+          /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk \
+            "platforms;android-37.0" \
+            "build-tools;36.0.0" \
+            "cmake;3.31.6"
+
+      - name: Run unit tests and assembleDebug APK with Hexagon NPU (v73..v85)
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+          ANDROID_HOME: /opt/android-sdk
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Verify bundled Hexagon HTP skeletons inside APK
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          ls -lh "$APK"
+          unzip -l "$APK" | grep -E "libbsroformer_jni\.so|assets/htp/libggml-htp-"
+          for arch in v73 v75 v79 v81 v85; do
+            unzip -l "$APK" | grep -q "assets/htp/libggml-htp-${arch}.so"
+          done
+
+      - name: Upload Hexagon Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: bandmr-hexagon-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14

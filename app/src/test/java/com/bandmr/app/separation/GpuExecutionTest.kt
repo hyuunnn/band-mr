@@ -236,9 +236,35 @@ class GpuExecutionTest {
     }
 
     @Test
-    fun `OpenCL 사용 가능 확인은 퀄컴이 아니거나 네이티브 라이브러리를 못 열면 거짓이다`() {
+    fun `Hexagon NPU 방식은 BS-Roformer만 분리하고 다른 모델은 Vulkan으로 바꾸라고 알린다`() {
+        assertNull(gpuMethodBlocker(Tier.BS_ROFORMER_6, GpuMethod.HEXAGON))
+        for (tier in Tier.entries - Tier.BS_ROFORMER_6) {
+            val reason = gpuMethodBlocker(tier, GpuMethod.HEXAGON)!!
+            assertTrue(reason, tier.label in reason && "Hexagon NPU" in reason && "Vulkan으로 바꿔" in reason)
+        }
+    }
+
+    @Test
+    fun `OpenCL·Hexagon 사용 가능 확인은 퀄컴이 아니거나 네이티브 라이브러리를 못 열면 거짓이다`() {
         assertFalse(GgufNativeLibrary.openClAvailable("Samsung"))
+        assertFalse(GgufNativeLibrary.hexagonAvailable(socManufacturer = "Samsung"))
         // JVM 테스트에는 arm64 네이티브 라이브러리가 없다.
         assertFalse(GgufNativeLibrary.openClAvailable("QTI"))
+        assertFalse(GgufNativeLibrary.hexagonAvailable(socManufacturer = "QTI"))
+    }
+
+    @Test
+    fun `HexagonRuntime은 libggml-htp-v 스켈레톤 파일명과 존재 여부를 판별한다`() {
+        assertTrue(HexagonRuntime.isSkelFileName("libggml-htp-v79.so"))
+        assertTrue(HexagonRuntime.isSkelFileName("libggml-htp-v73.so"))
+        assertFalse(HexagonRuntime.isSkelFileName("libggml-htp-v79.so.part"))
+        assertFalse(HexagonRuntime.isSkelFileName("libbsroformer_jni.so"))
+
+        val dir = tmp.newFolder("htp")
+        assertFalse(HexagonRuntime.hasSkelFiles(dir))
+        val emptySkel = java.io.File(dir, "libggml-htp-v79.so").apply { createNewFile() }
+        assertFalse(HexagonRuntime.hasSkelFiles(dir))
+        emptySkel.writeBytes(byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte()))
+        assertTrue(HexagonRuntime.hasSkelFiles(dir))
     }
 }

@@ -37,7 +37,8 @@ bool EnvBool(const char* name, bool default_value) {
 }
 
 bool CanSplitQkvWeight(const ggml_tensor* weight, int dim_inner, int backend_kind) {
-    if (backend_kind == kGgufBackendHexagon && !EnvBool("BANDMR_HEXAGON_SPLIT_QKV", false)) {
+    // SM-S931N Hexagon v79 실측에서 분할 QKV(기본 true)가 단일 QKV 대비 구간당 ~105 ms 더 빨랐다.
+    if (backend_kind == kGgufBackendHexagon && !EnvBool("BANDMR_HEXAGON_SPLIT_QKV", true)) {
         return false;
     }
     return weight && weight->ne[1] == 3 * dim_inner;

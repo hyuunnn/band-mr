@@ -13,6 +13,12 @@ val keystoreProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+val hexagonSdkRoot: String? = System.getenv("HEXAGON_SDK_ROOT")
+    ?.takeIf { it.isNotBlank() && File(it).isDirectory }
+val hexagonToolsRoot: String? = System.getenv("HEXAGON_TOOLS_ROOT")
+    ?.takeIf { it.isNotBlank() && File(it).isDirectory }
+val hexagonSkelStagingDir = layout.buildDirectory.dir("intermediates/hexagon-htp-skels")
+
 android {
     namespace = "com.bandmr.app"
     compileSdk = 37
@@ -38,6 +44,14 @@ android {
                 abiFilters += "arm64-v8a"
                 // Debug APK에서도 ggml Vulkan/CPU 추론·STFT가 Release 속도로 동작하도록 최적화한다
                 arguments += "-DCMAKE_BUILD_TYPE=Release"
+                if (hexagonSdkRoot != null) {
+                    arguments += "-DHEXAGON_SDK_ROOT=$hexagonSdkRoot"
+                    if (hexagonToolsRoot != null) {
+                        arguments += "-DHEXAGON_TOOLS_ROOT=$hexagonToolsRoot"
+                    }
+                    arguments += "-DPREBUILT_LIB_DIR=android_aarch64"
+                    arguments += "-DBANDMR_HTP_SKEL_OUT_DIR=${hexagonSkelStagingDir.get().asFile.absolutePath}"
+                }
             }
         }
     }
@@ -103,12 +117,46 @@ abstract class CopyLicenseNotices : DefaultTask() {
     }
 }
 
+/** Hexagon SDK가 있는 Linux/Windows 빌드에서 생성된 HTP 스켈레톤(v73..v85)을 APK assets/htp/로 복사한다 */
+abstract class CopyHexagonHtpAssets : DefaultTask() {
+    @get:Input
+    abstract val enabledForBuild: Property<Boolean>
+
+    @get:Internal
+    abstract val stagingDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        out.mkdirs()
+        if (!enabledForBuild.get()) return
+        val src = stagingDir.get().asFile
+        val htpOut = File(out, "htp").apply { mkdirs() }
+        src.listFiles { f -> f.isFile && f.name.startsWith("libggml-htp-") && f.name.endsWith(".so") }
+            ?.forEach { it.copyTo(File(htpOut, it.name), overwrite = true) }
+    }
+}
+
 androidComponents {
     onVariants { variant ->
-        val copy = tasks.register<CopyLicenseNotices>("copy${variant.name.replaceFirstChar { it.uppercase() }}LicenseNotices") {
+        val cap = variant.name.replaceFirstChar { it.uppercase() }
+        val copy = tasks.register<CopyLicenseNotices>("copy${cap}LicenseNotices") {
             sources.from(rootProject.file("THIRD_PARTY_NOTICES.md"), rootProject.file("LICENSE"))
         }
         variant.sources.assets?.addGeneratedSourceDirectory(copy, CopyLicenseNotices::outputDir)
+
+        val copyHtp = tasks.register<CopyHexagonHtpAssets>("copy${cap}HexagonHtpAssets") {
+            enabledForBuild.set(hexagonSdkRoot != null)
+            stagingDir.set(hexagonSkelStagingDir)
+            if (hexagonSdkRoot != null) {
+                dependsOn(tasks.matching { it.name == "externalNativeBuild$cap" })
+            }
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(copyHtp, CopyHexagonHtpAssets::outputDir)
     }
 }
 

@@ -17,3 +17,6 @@ ggml_backend_t OpenGgufBackend(int kind, int threads);
 
 // OpenCL 장치를 조회만 한다(커널은 컴파일하지 않는다). 드라이버가 없거나 ggml이 지원하지 않는 GPU면 false.
 bool IsGgufOpenClAvailable();
+
+// Hexagon NPU(HTP) 백엔드를 사용할 수 있는지 확인한다. SDK 미포함 빌드이거나 기기/드라이버가 미지원이면 false.
+bool IsGgufHexagonAvailable();

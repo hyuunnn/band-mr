@@ -79,6 +79,11 @@ Java_com_bandmr_app_separation_GgufNativeLibrary_nativeOpenClAvailable(JNIEnv*, 
     return IsGgufOpenClAvailable() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_bandmr_app_separation_GgufNativeLibrary_nativeHexagonAvailable(JNIEnv*, jclass) {
+    return IsGgufHexagonAvailable() ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_bandmr_app_separation_BsRoformerNative_nativeGetNumStems(JNIEnv*, jclass, jlong handle) {
     Session* session = FromHandle(handle);
