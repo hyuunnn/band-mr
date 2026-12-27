@@ -14,7 +14,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 ./gradlew :app:assembleRelease
 ```
 
-- 배포는 release APK. `local.properties`·서명 키·`keystore.properties`는 커밋하지 않는다. adb/sdkmanager는 `/opt/homebrew/bin`.
+- 배포는 release APK. 정식 배포는 macOS 로컬(`GGML_HEXAGON=OFF`)에서 빌드해 수동 업로드하지 않고, `app/build.gradle.kts` 버전 갱신 후 `v<versionName>` 태그를 푸시해 `.github/workflows/release.yml`에서 Hexagon NPU(`v73..v85`) 포함·서명(GitHub Secrets)·GitHub Releases(`band-mr-<versionName>.apk`) 업로드를 수행한다. `local.properties`·서명 키·`keystore.properties`는 커밋하지 않는다. adb/sdkmanager는 `/opt/homebrew/bin`.
 - AGP 내장 Kotlin을 사용한다. `kotlin.android`를 추가하거나 KSP를 Kotlin과 같은 버전으로 맞추지 않는다.
 - 로직 수정 후 `testDebugUnitTest` 필수. DSP 수정은 기존 구현과 수치·바이트 비교 테스트를 추가한다(`LegacyDspReference.kt`는 비교용이라 지우지 않는다).
 - 연결된 SM-S931N(Android 17)에서 실기기 검증 가능. 미연결 시 빌드·JVM 테스트로 검증한다.
