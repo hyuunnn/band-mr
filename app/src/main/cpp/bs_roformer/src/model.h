@@ -40,8 +40,6 @@ public:
     
     // Get backend
     ggml_backend_t GetBackend() const { return backend_; }
-    int GetBackendKind() const { return backend_kind_; }
-    int GetNumThreads() const { return num_threads_; }
     
     // ========== Model Config Accessors ==========
     int GetNumBands() const { return num_bands_; }
@@ -119,7 +117,6 @@ private:
 
     // Backend
     int backend_kind_ = kGgufBackendCpu;
-    int num_threads_ = 4;
     ggml_backend_t backend_ = nullptr;
     ggml_backend_buffer_t buffer_weights_ = nullptr;
 

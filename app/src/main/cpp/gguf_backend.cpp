@@ -8,6 +8,11 @@
 #include <vulkan/vulkan.h>
 #ifdef BANDMR_WITH_HEXAGON
 #include <ggml-hexagon.h>
+
+extern "C" {
+int htpdrv_init(void);
+int htpdrv_get_arch(int domain, int* arch);
+}
 #endif
 
 #include <cstdint>
@@ -136,11 +141,34 @@ ggml_backend_reg_t OpenClRegistry() {
 }
 
 #ifdef BANDMR_WITH_HEXAGON
-ggml_backend_reg_t HexagonRegistry() {
+constexpr int kCdspDomainId = 3;
+constexpr int kMinHexagonArch = 73;
+constexpr int kMaxHexagonArch = 85;
+
+std::mutex& HexagonMutex() {
     static std::mutex mutex;
+    return mutex;
+}
+
+int ProbeHexagonArchLocked() {
+    static int cached = 0;
+    static bool probed = false;
+    if (!probed) {
+        probed = true;
+        if (htpdrv_init() == 0) {
+            int hwArch = 0;
+            if (htpdrv_get_arch(kCdspDomainId, &hwArch) == 0 && hwArch >= kMinHexagonArch) {
+                cached = hwArch > kMaxHexagonArch ? kMaxHexagonArch : hwArch;
+            }
+        }
+    }
+    return cached;
+}
+
+ggml_backend_reg_t HexagonRegistry() {
     static ggml_backend_reg_t cached = nullptr;
     static bool probed = false;
-    std::lock_guard<std::mutex> lock(mutex);
+    std::lock_guard<std::mutex> lock(HexagonMutex());
     if (!probed) {
         probed = true;
         cached = ggml_backend_hexagon_reg();
@@ -179,6 +207,9 @@ ggml_backend_t OpenGgufBackend(int kind, int threads) {
         }
 #ifdef BANDMR_WITH_HEXAGON
         case kGgufBackendHexagon: {
+            if (GetGgufHexagonArch() <= 0) {
+                throw std::runtime_error("ggml Hexagon backend requires Hexagon v73+ hardware");
+            }
             ggml_backend_reg_t reg = HexagonRegistry();
             ggml_backend_t backend = reg && ggml_backend_reg_dev_count(reg) > 0
                 ? ggml_backend_dev_init(ggml_backend_reg_dev_get(reg, 0), nullptr)
@@ -202,17 +233,17 @@ bool IsGgufOpenClAvailable() {
     }
 }
 
-bool IsGgufHexagonAvailable() {
+int GetGgufHexagonArch() {
 #ifdef BANDMR_WITH_HEXAGON
     EnsureGgmlLogging();
     try {
-        ggml_backend_reg_t reg = HexagonRegistry();
-        return reg && ggml_backend_reg_dev_count(reg) > 0;
+        std::lock_guard<std::mutex> lock(HexagonMutex());
+        return ProbeHexagonArchLocked();
     } catch (...) {
-        return false;
+        return 0;
     }
 #else
-    return false;
+    return 0;
 #endif
 }
 

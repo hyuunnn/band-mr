@@ -105,12 +105,12 @@
   - `HEXAGON_SDK_ROOT`가 존재하는 환경(Linux x86_64 CI 등)에서만 `GGML_HEXAGON=ON`, `BANDMR_WITH_HEXAGON=1`, `PREBUILT_LIB_DIR=android_aarch64`를 활성화해 `libbsroformer_jni.so`와 5종 DSP 스켈레톤(`libggml-htp-v{73,75,79,81,85}.so`)을 함께 빌드한다.
   - macOS ARM64 로컬 개발 빌드는 `HEXAGON_SDK_ROOT`가 없으므로 `GGML_HEXAGON=OFF`로 기존 Vulkan + OpenCL + CPU 빌드를 무회귀 유지한다.
 - **APK `assets/htp/` 번들 + 첫 사용 전 자동 추출 (`HexagonRuntime.kt`, `BandMrApp.kt`)**:
-  - 빌드된 5종 `libggml-htp-v*.so`(각 ~1.88 MiB)를 APK `assets/htp/`에 번들하고, `HexagonRuntime.ensureExtracted`가 첫 사용 전 `FilePromote.file`로 `filesDir/htp/`에 원자적 추출한다(버전 스탬프 일치 시 재추출 스킵).
+  - 빌드된 5종 `libggml-htp-v*.so`(각 ~1.88 MiB)를 APK `assets/htp/`에 번들한다. 설정 화면의 가용성 확인(`GgufNativeLibrary.hexagonAvailable`)은 파일 추출·DSP 세션 기동 없이 `htpdrv_get_arch`로 실제 HTP 아키텍처 번호(`73..85`)만 조회해 번들 일치 여부를 판별하며, 실제 분리 직전에 `HexagonRuntime.ensureExtracted`가 기기 아키텍처에 맞는 1종만 `FilePromote.file`로 `filesDir/htp/`에 원자적 추출한다(버전 스탬프 일치 시 재추출 스킵).
   - `BandMrApp.onCreate`에서 스레드 생성 전에 `GGML_HEXAGON_OPLOWER=0`(실제 곡 전 스템 46~59 dB 보장)과 `GGML_HEXAGON_LIBHTP_DIR=${filesDir}/htp`를 설정한다.
   - `AndroidManifest.xml`에 `<uses-native-library android:name="libcdsprpc.so" android:required="false" />`를 추가한다.
 - **그래프·추론 최적화 (`model.cpp`, `inference.cpp`, `gguf_backend.h/.cpp`, `bsroformer_jni.cpp`)**:
   - `CanSplitQkvWeight` 분할 유지(단일 QKV 대비 −105 ms/구간), `K`/`V` 단일 패스 `ggml_cast(..., GGML_TYPE_F16)`, `Q` 직접 뷰, `MaskEstimator` `prepack_bands=true`.
-  - `inference.cpp`는 전 노드 지원 시 단일 `ggml_gallocr`, 미지원 노드 발생 시 `ggml_backend_sched(Hexagon + CPU)` 안전 폴백을 수행한다.
+  - `inference.cpp`는 Vulkan/OpenCL과 동일하게 단일 `ggml_gallocr` 할당 뒤 전 노드 `ggml_backend_supports_op` 검증을 수행하며, 미지원 연산이 있으면 CPU로 폴백하지 않고 오류로 끝낸다(배포 6스템 모델은 100% HTP 오프로드).
 - **가속 선택·안전장치·UI (`GpuMethod.kt`, `ModelCatalog.kt`, `GpuExecution.kt`, `GgufSeparator.kt`, `BsRoformerNative.kt`, `SeparationService.kt`, `SettingsScreen.kt`)**:
   - `GpuMethod.HEXAGON` 추가, `ModelRuntime.hexagon`을 `GGML_BS_ROFORMER`에만 부여(미지원 모델은 `gpuMethodBlocker`로 사전 안내).
   - 퀄컴 칩셋(`isAdrenoSoc`)이 아니면 FastRPC 드라이버를 열지 않으며, 설정에서 선택 시 `GgufNativeLibrary.hexagonAvailable`로 기기 지원 여부를 확인해 미지원 기기에서는 선택을 바꾸지 않는다.
@@ -132,4 +132,5 @@
 
 ### 6.3 외부 공개 배포 전 참고 사항
 - 개인 기기 사용 및 비상업 오픈소스(GPL-3.0) 배포 선례(`NeriPlayer` 등)는 확인됐으나, 공개 GitHub Releases 배포 전 Qualcomm Software Center에서 `Hexagon SDK 6.7.0.0 Community Edition` EULA의 오브젝트 코드 재배포 조건을 최종 확인하는 것을 권장한다.
+- **추적 항목 (CDSP 유휴 전력/세션 수명주기)**: 현재 핀된 `ggml-hexagon`(`4b326040`)은 `ggml_backend_hexagon_free()`에서 `ggml_backend` 래퍼만 해제하고 `dev_ctx->sess`를 레지스트리 싱글턴에 유지하며, DSP 측 `htp_iface_start()`가 기본 `HTP_POWER_MODE_BURST`(`dcvs_enable=FALSE`, `sleep_disable=TRUE`, HVX/HMX 전원 유지)로 올라간다. 장기 실행 재생 앱에서 분리 종료 후 유휴 배터리 소모가 실제로 발생하는지 실기기(`SM-S931N`)에서 측정하고, 필요 시 호스트 세션 해제 + DSP `HAP_power` 해제 경로(또는 upstream 반영)를 검증한 뒤 정식 공개 배포에 반영한다.
 

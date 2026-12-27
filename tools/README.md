@@ -37,7 +37,7 @@ python export_scnet_roformer_onnx.py ./exported
 
 [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)의 `BS-RoFormer-SW-6stem-fp16.gguf`는 studio409의 FP16 변환본과 동일하다. 출처와 가중치 라이선스 표기는 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md), SHA-256 핀은 [ModelCatalog.kt](../app/src/main/java/com/bandmr/app/separation/ModelCatalog.kt)를 참고한다.
 
-앱은 176,400프레임(4초) 청크를 사용하고 시간축과 주파수축 어텐션에 ggml Flash Attention을 적용한다. 하드웨어 가속을 켜면 설정의 가속 방식(Vulkan, OpenCL 또는 Hexagon NPU)으로 실행한다. 초기화·추론에 실패하면 다른 방식이나 CPU로 넘기지 않고 오류로 끝낸다(Hexagon NPU에서 미지원 연산이 나오면 그래프 스케줄러로 해당 연산만 CPU 폴백하며, 배포 6스템 모델은 100% HTP 오프로드 확인). 하드웨어 가속을 끄면 CPU로 실행한다.
+앱은 176,400프레임(4초) 청크를 사용하고 시간축과 주파수축 어텐션에 ggml Flash Attention을 적용한다. 하드웨어 가속을 켜면 설정의 가속 방식(Vulkan, OpenCL 또는 Hexagon NPU)으로 실행한다. 그래프 버퍼 할당 후 지원하지 않는 연산이 있거나 초기화·추론에 실패하면 다른 방식이나 CPU로 넘기지 않고 오류로 끝낸다(배포 6스템 모델은 Hexagon NPU에서 100% HTP 오프로드 확인). 하드웨어 가속을 끄면 CPU로 실행한다.
 
 # AI OFF 제거 DSP 기준 구현
 

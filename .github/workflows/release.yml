@@ -27,6 +27,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Resolve version and validate tag
         id: meta
@@ -155,6 +157,7 @@ jobs:
           files: dist/${{ steps.meta.outputs.apk_name }}
           fail_on_unmatched_files: true
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
 
       - name: Clean up signing secrets
         if: always()

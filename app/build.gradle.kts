@@ -122,8 +122,9 @@ abstract class CopyHexagonHtpAssets : DefaultTask() {
     @get:Input
     abstract val enabledForBuild: Property<Boolean>
 
-    @get:Internal
-    abstract val stagingDir: DirectoryProperty
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val skelFiles: ConfigurableFileCollection
 
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
@@ -134,10 +135,10 @@ abstract class CopyHexagonHtpAssets : DefaultTask() {
         out.deleteRecursively()
         out.mkdirs()
         if (!enabledForBuild.get()) return
-        val src = stagingDir.get().asFile
+        val files = skelFiles.files.filter { it.isFile }
+        check(files.isNotEmpty()) { "Hexagon HTP skeleton libraries were not generated in staging dir" }
         val htpOut = File(out, "htp").apply { mkdirs() }
-        src.listFiles { f -> f.isFile && f.name.startsWith("libggml-htp-") && f.name.endsWith(".so") }
-            ?.forEach { it.copyTo(File(htpOut, it.name), overwrite = true) }
+        files.forEach { it.copyTo(File(htpOut, it.name), overwrite = true) }
     }
 }
 
@@ -151,8 +152,8 @@ androidComponents {
 
         val copyHtp = tasks.register<CopyHexagonHtpAssets>("copy${cap}HexagonHtpAssets") {
             enabledForBuild.set(hexagonSdkRoot != null)
-            stagingDir.set(hexagonSkelStagingDir)
             if (hexagonSdkRoot != null) {
+                skelFiles.from(fileTree(hexagonSkelStagingDir) { include("libggml-htp-*.so") })
                 dependsOn(tasks.matching { it.name == "externalNativeBuild$cap" })
             }
         }

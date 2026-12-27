@@ -25,7 +25,6 @@ if(HEXAGON_SDK_ROOT AND EXISTS "${HEXAGON_SDK_ROOT}")
     if(NOT PREBUILT_LIB_DIR)
         set(PREBUILT_LIB_DIR "android_aarch64" CACHE STRING "" FORCE)
     endif()
-    add_compile_definitions(_GNU_SOURCE)
 else()
     set(BANDMR_ENABLE_HEXAGON OFF)
     set(GGML_HEXAGON OFF CACHE BOOL "" FORCE)
@@ -197,25 +196,26 @@ if(BANDMR_ENABLE_HEXAGON)
     # Build all Hexagon DSP skeletons (v73..v85) alongside libbsroformer_jni.so and copy them
     # to BANDMR_HTP_SKEL_OUT_DIR when specified by Gradle so they are packaged into APK assets/htp/.
     set(BANDMR_HTP_TARGETS)
+    set(BANDMR_HTP_SO_FILES)
     foreach(HTP_ARCH v73 v75 v79 v81 v85)
         if(TARGET htp-${HTP_ARCH})
             list(APPEND BANDMR_HTP_TARGETS htp-${HTP_ARCH})
+            list(APPEND BANDMR_HTP_SO_FILES "${BANDMR_GGML_HEXAGON_BIN_DIR}/libggml-htp-${HTP_ARCH}.so")
         endif()
     endforeach()
     if(BANDMR_HTP_TARGETS)
-        add_dependencies(bsroformer_jni ${BANDMR_HTP_TARGETS})
         if(BANDMR_HTP_SKEL_OUT_DIR)
-            add_custom_command(TARGET bsroformer_jni POST_BUILD
+            add_custom_target(bandmr_copy_htp_skels
                 COMMAND ${CMAKE_COMMAND} -E make_directory "${BANDMR_HTP_SKEL_OUT_DIR}"
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${BANDMR_GGML_HEXAGON_BIN_DIR}/libggml-htp-v73.so"
-                    "${BANDMR_GGML_HEXAGON_BIN_DIR}/libggml-htp-v75.so"
-                    "${BANDMR_GGML_HEXAGON_BIN_DIR}/libggml-htp-v79.so"
-                    "${BANDMR_GGML_HEXAGON_BIN_DIR}/libggml-htp-v81.so"
-                    "${BANDMR_GGML_HEXAGON_BIN_DIR}/libggml-htp-v85.so"
+                    ${BANDMR_HTP_SO_FILES}
                     "${BANDMR_HTP_SKEL_OUT_DIR}/"
+                DEPENDS ${BANDMR_HTP_TARGETS}
                 COMMENT "Copying Hexagon HTP skeleton libraries to ${BANDMR_HTP_SKEL_OUT_DIR}"
             )
+            add_dependencies(bsroformer_jni bandmr_copy_htp_skels)
+        else()
+            add_dependencies(bsroformer_jni ${BANDMR_HTP_TARGETS})
         endif()
     endif()
 endif()

@@ -93,7 +93,6 @@ BSRoformer::~BSRoformer() {
 void BSRoformer::Initialize(const std::string& model_path, int backend_kind, int num_threads) {
     backend_ = OpenGgufBackend(backend_kind, num_threads);
     backend_kind_ = backend_kind;
-    num_threads_ = num_threads;
     LoadWeights(model_path);
 }
 
