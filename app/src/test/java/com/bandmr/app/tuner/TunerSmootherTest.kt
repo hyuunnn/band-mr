@@ -62,14 +62,14 @@ class TunerSmootherTest {
     fun triggersTunedCompletionOnceAfterHoldDuration() {
         val smoother = TunerSmoother(tunedHoldMs = 400L)
         val targetHz = 82.4069
+        val target = TunerSmoother.Target(stringNumber = 6, frequencyHz = targetHz)
 
         var triggered = 0
         for (i in 0..30) {
             val out = smoother.update(
                 detectedHz = targetHz * 1.0005, // 약 +0.9센트 (정음 범위 이내)
                 nowMs = i * 25L,
-                targetStringNumber = 6,
-                targetHz = targetHz,
+                resolveTarget = { target },
             )
             if (out.newlyTunedStringNumber == 6) triggered++
         }

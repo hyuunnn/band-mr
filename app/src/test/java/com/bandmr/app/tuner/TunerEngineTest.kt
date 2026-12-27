@@ -74,7 +74,7 @@ class TunerEngineTest {
         val engine = TunerEngine()
         val guitar = TuningPresets.byId("guitar6_standard")
         engine.updateConfig(TunerConfig(preset = guitar, soundEnabled = false))
-        val staleEpoch = engine.currentEpochForTest()
+        val staleEpoch = engine.currentEpoch
 
         // 크로매틱으로 프리셋을 바꾼 뒤, 이전 에포크로 도착한 검출 결과는 무시된다
         engine.updateConfig(TunerConfig(preset = TuningPresets.CHROMATIC, soundEnabled = false))

@@ -54,21 +54,6 @@ class TunerSmoother(
         lastTriggeredStringNumber = null
     }
 
-    fun update(
-        detectedHz: Double?,
-        nowMs: Long,
-        targetStringNumber: Int? = null,
-        targetHz: Double? = null,
-    ): Output = update(
-        detectedHz = detectedHz,
-        nowMs = nowMs,
-        resolveTarget = if (targetStringNumber != null && targetHz != null) {
-            { Target(targetStringNumber, targetHz) }
-        } else {
-            null
-        },
-    )
-
     /**
      * [resolveTarget]은 스무딩된 주파수(`smoothedHz`)를 받아 목표 줄과 기준 주파수를 결정한다.
      * 단발성 옥타브 스파이크가 들어와도 스무딩된 주파수 기준으로 목표 줄을 유지해 정음 홀드가 끊기지 않는다.
@@ -76,7 +61,7 @@ class TunerSmoother(
     fun update(
         detectedHz: Double?,
         nowMs: Long,
-        resolveTarget: ((smoothedHz: Double) -> Target?)?,
+        resolveTarget: ((smoothedHz: Double) -> Target?)? = null,
     ): Output {
         if (detectedHz == null) {
             inTuneStartMs = Long.MIN_VALUE

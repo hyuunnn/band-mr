@@ -93,11 +93,13 @@ class TunerEngine {
             shortenMuteIfActive()
         }
         if (presetChanged || manualChanged || a4Changed || flatsChanged) {
-            stateEpoch.incrementAndGet()
-        }
-        if (presetChanged || manualChanged || a4Changed) {
             synchronized(smootherLock) {
-                if (presetChanged) smoother.reset() else smoother.resetInTuneHold()
+                if (presetChanged) {
+                    smoother.reset()
+                } else if (manualChanged || a4Changed) {
+                    smoother.resetInTuneHold()
+                }
+                stateEpoch.incrementAndGet()
             }
         }
 
@@ -154,9 +156,11 @@ class TunerEngine {
     /** 프리셋 줄 또는 기준음을 재생한다. 재생 중에는 스피커 소리가 튜너에 잡히지 않게 마이크를 잠시 뮤트한다. */
     fun playReferenceTone(frequencyHz: Double, toneKey: Int) {
         val now = SystemClock.elapsedRealtime()
-        stateEpoch.incrementAndGet()
         muteMicUntilMs = now + ReferenceTonePlayer.REFERENCE_DURATION_MS + 180L
-        synchronized(smootherLock) { smoother.reset() }
+        synchronized(smootherLock) {
+            smoother.reset()
+            stateEpoch.incrementAndGet()
+        }
         _inputLevel.value = 0f
         val cfg = config
         _state.update {
@@ -245,30 +249,29 @@ class TunerEngine {
         var ringPos = 0
         var filled = 0
         var smoothedLevel = 0f
+        var zeroReads = 0
 
         try {
             if (activeSessionId != sessionId) return
             record.startRecording()
+            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                failCapture(sessionId, "마이크를 시작할 수 없습니다. 다른 앱이 마이크를 사용 중인지 확인해 주세요.")
+                return
+            }
             while (activeSessionId == sessionId) {
                 val read = record.read(readBuf, 0, readBuf.size, AudioRecord.READ_BLOCKING)
                 if (read <= 0) {
                     if (activeSessionId != sessionId) break
-                    if (read == AudioRecord.ERROR_INVALID_OPERATION || read == AudioRecord.ERROR_DEAD_OBJECT) {
-                        if (activeSessionId == sessionId) {
-                            _inputLevel.value = 0f
-                            val cfg = config
-                            _state.update {
-                                clearReading(it, cfg).copy(
-                                    listening = false,
-                                    errorMessage = "마이크 입력이 중단되었습니다. 다시 시도해 주세요.",
-                                )
-                            }
-                        }
+                    if (read < 0 || ++zeroReads >= MAX_CONSECUTIVE_ZERO_READS) {
+                        failCapture(sessionId, "마이크 입력이 중단되었습니다. 다시 시도해 주세요.")
                         break
                     }
+                    Thread.sleep(20L)
                     continue
                 }
+                zeroReads = 0
 
+                val epoch = stateEpoch.get()
                 val nowMs = SystemClock.elapsedRealtime()
                 if (nowMs < muteMicUntilMs) {
                     // 기준음/완료음 재생 중에는 링 버퍼를 비워 피드백을 차단
@@ -294,7 +297,6 @@ class TunerEngine {
                     System.arraycopy(ring, 0, analysisWindow, tailLen, ringPos)
                 }
 
-                val epoch = stateEpoch.get()
                 val detection = detector.detect(analysisWindow)
                 // 입력 레벨 미터(지각적 스케일링)
                 val rawLevel = sqrt((detection.rms * 7.5f).coerceIn(0f, 1f))
@@ -306,16 +308,7 @@ class TunerEngine {
                 }
             }
         } catch (_: Throwable) {
-            if (activeSessionId == sessionId) {
-                _inputLevel.value = 0f
-                val cfg = config
-                _state.update {
-                    clearReading(it, cfg).copy(
-                        listening = false,
-                        errorMessage = "마이크 입력 중 오류가 발생했습니다.",
-                    )
-                }
-            }
+            failCapture(sessionId, "마이크 입력 중 오류가 발생했습니다.")
         } finally {
             runCatching { record.stop() }
             runCatching { record.release() }
@@ -328,6 +321,18 @@ class TunerEngine {
                     activeSessionId = 0L
                 }
             }
+        }
+    }
+
+    private fun failCapture(sessionId: Long, message: String) {
+        if (activeSessionId != sessionId) return
+        _inputLevel.value = 0f
+        val cfg = config
+        _state.update {
+            clearReading(it, cfg).copy(
+                listening = false,
+                errorMessage = message,
+            )
         }
     }
 
@@ -365,7 +370,7 @@ class TunerEngine {
         )
     }
 
-    internal fun currentEpochForTest(): Long = stateEpoch.get()
+    internal val currentEpoch: Long get() = stateEpoch.get()
 
     internal fun publishDetection(
         rawHz: Double?,
@@ -490,5 +495,6 @@ class TunerEngine {
 
     companion object {
         private const val HOP_SIZE = 1024
+        private const val MAX_CONSECUTIVE_ZERO_READS = 10
     }
 }
