@@ -50,7 +50,6 @@ android {
                         arguments += "-DHEXAGON_TOOLS_ROOT=$hexagonToolsRoot"
                     }
                     arguments += "-DPREBUILT_LIB_DIR=android_aarch64"
-                    arguments += "-DBANDMR_HTP_SKEL_OUT_DIR=${hexagonSkelStagingDir.get().asFile.absolutePath}"
                 }
             }
         }
@@ -75,12 +74,28 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (hexagonSdkRoot != null) {
+                externalNativeBuild {
+                    cmake {
+                        arguments += "-DBANDMR_HTP_SKEL_OUT_DIR=${hexagonSkelStagingDir.get().dir("debug").asFile.absolutePath}"
+                    }
+                }
+            }
+        }
         release {
             isMinifyEnabled = false
             signingConfig = if (keystoreProps.isNotEmpty()) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
+            }
+            if (hexagonSdkRoot != null) {
+                externalNativeBuild {
+                    cmake {
+                        arguments += "-DBANDMR_HTP_SKEL_OUT_DIR=${hexagonSkelStagingDir.get().dir("release").asFile.absolutePath}"
+                    }
+                }
             }
         }
     }
@@ -153,7 +168,7 @@ androidComponents {
         val copyHtp = tasks.register<CopyHexagonHtpAssets>("copy${cap}HexagonHtpAssets") {
             enabledForBuild.set(hexagonSdkRoot != null)
             if (hexagonSdkRoot != null) {
-                skelFiles.from(fileTree(hexagonSkelStagingDir) { include("libggml-htp-*.so") })
+                skelFiles.from(fileTree(hexagonSkelStagingDir.map { it.dir(variant.name) }) { include("libggml-htp-*.so") })
                 dependsOn(tasks.matching { it.name == "externalNativeBuild$cap" })
             }
         }

@@ -161,11 +161,11 @@ else()
     set(BANDMR_GGML_USE_LOCAL OFF)
 endif()
 
-if(BANDMR_ENABLE_HEXAGON)
+if(BANDMR_ENABLE_HEXAGON AND NOT BANDMR_GGML_USE_LOCAL)
     # Upstream ggml-hexagon(4b326040) keeps dev_ctx->sess alive in the process singleton after
     # ggml_backend_free() with HTP_POWER_MODE_BURST (sleep_disable=TRUE, HVX/HMX ON, DDR perf ON),
     # drawing ~0.6W idle on SM8750 and blocking CDSP deep sleep (llama.cpp#35320).
-    # Patch ggml-hexagon idempotently so sessions and HAP power votes are fully released on close.
+    # Patch fetched ggml-hexagon idempotently so sessions and HAP power votes are fully released on close.
     set(BANDMR_HEXAGON_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/ggml-hexagon-power-release.patch")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BANDMR_HEXAGON_PATCH}")
     find_package(Git REQUIRED)
@@ -182,7 +182,7 @@ if(BANDMR_ENABLE_HEXAGON)
             RESULT_VARIABLE _hex_patch_clean
             OUTPUT_QUIET ERROR_QUIET
         )
-        if(NOT _hex_patch_clean EQUAL 0 AND NOT BANDMR_GGML_USE_LOCAL AND EXISTS "${BANDMR_GGML_SRC_DIR}/.git")
+        if(NOT _hex_patch_clean EQUAL 0 AND EXISTS "${BANDMR_GGML_SRC_DIR}/.git")
             execute_process(
                 COMMAND ${GIT_EXECUTABLE} -c safe.directory=* -C "${BANDMR_GGML_SRC_DIR}"
                     checkout -- src/ggml-hexagon/ggml-hexagon.cpp src/ggml-hexagon/htp/htp-ctx.h src/ggml-hexagon/htp/main.c
@@ -200,6 +200,8 @@ if(BANDMR_ENABLE_HEXAGON)
         endif()
         message(STATUS "Applied Band MR Hexagon power-release patch to ${BANDMR_GGML_SRC_DIR}")
     endif()
+elseif(BANDMR_ENABLE_HEXAGON AND BANDMR_GGML_USE_LOCAL)
+    message(WARNING "Using local GGML_DIR (${BANDMR_GGML_SRC_DIR}); skipping automatic ggml-hexagon-power-release.patch application")
 endif()
 
 if(BANDMR_GGML_USE_LOCAL)
