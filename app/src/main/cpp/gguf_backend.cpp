@@ -3,19 +3,14 @@
 #include <android/log.h>
 #include <ggml.h>
 #include <ggml-cpu.h>
-#ifndef BANDMR_DISABLE_OPENCL
 #include <ggml-opencl.h>
-#endif
-#ifndef BANDMR_DISABLE_VULKAN
 #include <ggml-vulkan.h>
 #include <vulkan/vulkan.h>
-#endif
 #ifdef BANDMR_WITH_HEXAGON
 #include <ggml-hexagon.h>
 #endif
 
 #include <cstdint>
-#include <cstdio>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -37,19 +32,10 @@ void LogGgml(ggml_log_level level, const char* text, void*) {
     } else if (effective == GGML_LOG_LEVEL_WARN) {
         __android_log_print(ANDROID_LOG_WARN, kTag, "%s", text);
     }
-#ifdef BANDMR_HEXAGON_POC_CLI
-    if (effective == GGML_LOG_LEVEL_ERROR || effective == GGML_LOG_LEVEL_WARN ||
-        effective == GGML_LOG_LEVEL_INFO) {
-        std::fprintf(stderr, "%s", text);
-    }
-#endif
 }
 
 void LogGgmlAbort(const char* message) {
     __android_log_print(ANDROID_LOG_FATAL, kTag, "%s", message ? message : "ggml_abort");
-#ifdef BANDMR_HEXAGON_POC_CLI
-    std::fprintf(stderr, "[ggml_abort] %s\n", message ? message : "ggml_abort");
-#endif
 }
 
 // Android에서는 stderr가 버려지므로 ggml의 WARN/ERROR와 abort 원인을 logcat에 남긴다.
@@ -62,7 +48,6 @@ void EnsureGgmlLogging() {
     });
 }
 
-#ifndef BANDMR_DISABLE_VULKAN
 // ggml-vulkan(4b326040)은 로더 버전만 보고 물리 디바이스의 apiVersion을 보지 않아,
 // 로더는 1.3이지만 디바이스 드라이버가 1.1인 기기(예: Adreno 650)에서
 // ggml_backend_vk_init(0)가 null vkGetBufferDeviceAddress 호출로 즉사한다.
@@ -134,9 +119,7 @@ bool ProbeVulkan12Device() {
     vkGetPhysicalDeviceFeatures2(selected, &features2);
     return vk12Features.timelineSemaphore == VK_TRUE;
 }
-#endif
 
-#ifndef BANDMR_DISABLE_OPENCL
 // ggml_backend_opencl_reg()는 장치 프로브 전에 내부 initialized 플래그를 먼저 세운다.
 // 프로브 중 __wrap_exit가 예외를 던지면 내부 reg.iface가 null로 남아 재호출 시 SIGSEGV가 나므로,
 // 첫 호출이 예외로 끝났다면 이후 호출은 nullptr을 돌려줘 재진입을 막는다.
@@ -151,7 +134,6 @@ ggml_backend_reg_t OpenClRegistry() {
     }
     return cached;
 }
-#endif
 
 #ifdef BANDMR_WITH_HEXAGON
 ggml_backend_reg_t HexagonRegistry() {
@@ -178,7 +160,6 @@ ggml_backend_t OpenGgufBackend(int kind, int threads) {
             if (threads > 0) ggml_backend_cpu_set_n_threads(backend, threads);
             return backend;
         }
-#ifndef BANDMR_DISABLE_VULKAN
         case kGgufBackendVulkan: {
             static const bool supported = ProbeVulkan12Device();
             if (!supported) {
@@ -188,8 +169,6 @@ ggml_backend_t OpenGgufBackend(int kind, int threads) {
             if (!backend) throw std::runtime_error("ggml Vulkan backend is unavailable");
             return backend;
         }
-#endif
-#ifndef BANDMR_DISABLE_OPENCL
         case kGgufBackendOpenCl: {
             ggml_backend_reg_t reg = OpenClRegistry();
             ggml_backend_t backend = reg && ggml_backend_reg_dev_count(reg) > 0
@@ -198,7 +177,6 @@ ggml_backend_t OpenGgufBackend(int kind, int threads) {
             if (!backend) throw std::runtime_error("ggml OpenCL backend is unavailable");
             return backend;
         }
-#endif
 #ifdef BANDMR_WITH_HEXAGON
         case kGgufBackendHexagon: {
             ggml_backend_reg_t reg = HexagonRegistry();
@@ -215,7 +193,6 @@ ggml_backend_t OpenGgufBackend(int kind, int threads) {
 }
 
 bool IsGgufOpenClAvailable() {
-#ifndef BANDMR_DISABLE_OPENCL
     EnsureGgmlLogging();
     try {
         ggml_backend_reg_t reg = OpenClRegistry();
@@ -223,9 +200,6 @@ bool IsGgufOpenClAvailable() {
     } catch (...) {
         return false;
     }
-#else
-    return false;
-#endif
 }
 
 bool IsGgufHexagonAvailable() {
@@ -242,10 +216,8 @@ bool IsGgufHexagonAvailable() {
 #endif
 }
 
-#ifndef BANDMR_HEXAGON_POC_CLI
 // ggml-opencl은 커널 빌드 실패 등에서 exit(1)로 프로세스를 끝낸다. 링커 옵션 --wrap=exit로
 // 그 호출을 받아 예외로 바꿔, JNI 경계에서 분리 오류로 끝나게 한다.
 extern "C" [[noreturn]] void __wrap_exit(int status) {
     throw std::runtime_error("ggml backend aborted with exit(" + std::to_string(status) + ")");
 }
-#endif

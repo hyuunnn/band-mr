@@ -1,10 +1,9 @@
 #include "bs_roformer/inference.h"
 #include "model.h"
 #include "stft.h"
+#include <android/log.h>
 #include <complex>
 #include <algorithm>
-#include <cstdio>
-#include <map>
 #include <ggml.h>
 #include <ggml-alloc.h>
 #include <ggml-backend.h>
@@ -171,39 +170,17 @@ Inference::GraphState& Inference::EnsureGraph(int n_frames) {
     if (model_->GetBackendKind() == kGgufBackendHexagon) {
         const int n_nodes = ggml_graph_n_nodes(graph->gf);
         int supported_count = 0;
-        std::map<std::string, int> unsupported_ops;
-        std::vector<std::string> unsupported_samples;
         for (int i = 0; i < n_nodes; ++i) {
-            const ggml_tensor* node = ggml_graph_node(graph->gf, i);
-            if (ggml_backend_supports_op(backend, node)) {
+            if (ggml_backend_supports_op(backend, ggml_graph_node(graph->gf, i))) {
                 ++supported_count;
-            } else {
-                const char* op_name = ggml_op_name(node->op);
-                ++unsupported_ops[op_name ? op_name : "unknown"];
-                if (unsupported_samples.size() < 20) {
-                    char buf[256];
-                    std::snprintf(buf, sizeof(buf), "%s(%s ne=[%lld,%lld,%lld,%lld] type=%s)",
-                                  op_name ? op_name : "?",
-                                  node->name,
-                                  (long long)node->ne[0], (long long)node->ne[1],
-                                  (long long)node->ne[2], (long long)node->ne[3],
-                                  ggml_type_name(node->type));
-                    unsupported_samples.emplace_back(buf);
-                }
             }
         }
-        std::fprintf(stderr, "[Hexagon] Graph offload: %d/%d nodes supported (%.2f%%)\n",
-                     supported_count, n_nodes,
-                     n_nodes > 0 ? 100.0 * supported_count / n_nodes : 0.0);
-        if (!unsupported_ops.empty()) {
-            std::fprintf(stderr, "[Hexagon] Unsupported ops by type:");
-            for (const auto& kv : unsupported_ops) {
-                std::fprintf(stderr, " %s=%d", kv.first.c_str(), kv.second);
-            }
-            std::fprintf(stderr, "\n");
-            for (const auto& sample : unsupported_samples) {
-                std::fprintf(stderr, "[Hexagon]   sample: %s\n", sample.c_str());
-            }
+        if (supported_count < n_nodes) {
+            __android_log_print(
+                ANDROID_LOG_INFO, "BsRoformer",
+                "Hexagon offload %d/%d nodes; enabling CPU fallback scheduler",
+                supported_count, n_nodes
+            );
             graph->cpu_fallback = OpenGgufBackend(kGgufBackendCpu, model_->GetNumThreads());
             ggml_backend_t backends[2] = {backend, graph->cpu_fallback};
             ggml_backend_buffer_type_t bufts[2] = {
@@ -214,8 +191,6 @@ Inference::GraphState& Inference::EnsureGraph(int n_frames) {
             if (!graph->sched || !ggml_backend_sched_alloc_graph(graph->sched, graph->gf)) {
                 throw std::runtime_error("Failed to allocate BS-Roformer Hexagon+CPU scheduled graph");
             }
-            std::fprintf(stderr, "[Hexagon] Using ggml_backend_sched (splits=%d)\n",
-                         ggml_backend_sched_get_n_splits(graph->sched));
         } else {
             graph->allocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend));
             if (!graph->allocr || !ggml_gallocr_alloc_graph(graph->allocr, graph->gf)) {
