@@ -15,14 +15,105 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-release:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     container:
       image: ghcr.io/snapdragon-toolchain/arm64-android:v0.8
+    env:
+      ANDROID_HOME: /opt/android-sdk
+      BUILD_TOOLS_VERSION: "36.0.0"
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Resolve version and validate release tag
+        id: meta
+        env:
+          INPUT_PUBLISH_TAG: ${{ inputs.publish_tag }}
+        run: |
+          VERSION=$(python3 - <<'PY'
+          import pathlib, re, sys
+
+          text = pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          m = re.search(r'^\s*versionName\s*=\s*"([^"]+)"', text, re.MULTILINE)
+          if not m:
+              sys.exit("ERROR: Could not find versionName in app/build.gradle.kts")
+          print(m.group(1))
+          PY
+          )
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            TARGET_TAG="${GITHUB_REF_NAME}"
+          else
+            TARGET_TAG="${INPUT_PUBLISH_TAG}"
+          fi
+          if [ -n "${TARGET_TAG}" ] && [ "${TARGET_TAG}" != "v${VERSION}" ]; then
+            echo "ERROR: Target release tag (${TARGET_TAG}) does not match app/build.gradle.kts versionName (v${VERSION})." >&2
+            exit 1
+          fi
+          APK_NAME="band-mr-${VERSION}.apk"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "target_tag=${TARGET_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate container toolchain and restore signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "${ANDROID_NDK_ROOT:-}" ] || [ ! -d "${ANDROID_NDK_ROOT}" ]; then
+            echo "ERROR: ANDROID_NDK_ROOT is missing or not a directory." >&2
+            exit 1
+          fi
+          if [ -z "${HEXAGON_SDK_ROOT:-}" ] || [ ! -d "${HEXAGON_SDK_ROOT}" ]; then
+            echo "ERROR: HEXAGON_SDK_ROOT is missing or not a directory." >&2
+            exit 1
+          fi
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "ERROR: One or more required signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) are not configured." >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > release.keystore
+          if [ ! -s release.keystore ]; then
+            echo "ERROR: Decoded release.keystore is empty." >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os, pathlib, sys
+
+          def escape_prop(val: str, name: str) -> str:
+              if "\n" in val or "\r" in val:
+                  sys.exit(f"ERROR: Secret {name} contains newline characters.")
+              out = []
+              for i, ch in enumerate(val):
+                  if ch == "\\":
+                      out.append("\\\\")
+                  elif i == 0 and ch in (" ", "\t", "\f"):
+                      out.append("\\" + ch)
+                  elif ord(ch) > 127:
+                      out.append(f"\\u{ord(ch):04x}")
+                  else:
+                      out.append(ch)
+              return "".join(out)
+
+          lines = [
+              "storeFile=release.keystore",
+              f"storePassword={escape_prop(os.environ['KEYSTORE_PASSWORD'], 'KEYSTORE_PASSWORD')}",
+              f"keyAlias={escape_prop(os.environ['KEY_ALIAS'], 'KEY_ALIAS')}",
+              f"keyPassword={escape_prop(os.environ['KEY_PASSWORD'], 'KEY_PASSWORD')}",
+          ]
+          pathlib.Path("keystore.properties").write_text("\n".join(lines) + "\n", encoding="ascii")
+          PY
 
       - name: Set up JDK 17 (Temurin)
         uses: actions/setup-java@v5
@@ -38,79 +129,64 @@ jobs:
 
       - name: Set up Android SDK and link container NDK r29
         run: |
-          mkdir -p /opt/android-sdk/cmdline-tools /opt/android-sdk/ndk
+          mkdir -p "${ANDROID_HOME}/cmdline-tools" "${ANDROID_HOME}/ndk"
           curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
           unzip -q /tmp/cmdline-tools.zip -d /tmp/ct
-          mv /tmp/ct/cmdline-tools /opt/android-sdk/cmdline-tools/latest
+          mv /tmp/ct/cmdline-tools "${ANDROID_HOME}/cmdline-tools/latest"
           rm -rf /tmp/cmdline-tools.zip /tmp/ct
-          ln -sfn "${ANDROID_NDK_ROOT}" /opt/android-sdk/ndk/29.0.14206865
-          yes | /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk --licenses >/dev/null || true
-          /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk \
+          ln -sfn "${ANDROID_NDK_ROOT}" "${ANDROID_HOME}/ndk/29.0.14206865"
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --sdk_root="${ANDROID_HOME}" --licenses >/dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --sdk_root="${ANDROID_HOME}" \
             "platforms;android-37.0" \
-            "build-tools;36.0.0" \
+            "build-tools;${BUILD_TOOLS_VERSION}" \
             "cmake;3.31.6"
 
-      - name: Restore release signing keystore from secrets
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "ERROR: KEYSTORE_BASE64 secret is not configured." >&2
-            exit 1
-          fi
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > release.keystore
-          printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
-            "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
-
       - name: Run unit tests and assembleRelease APK
-        env:
-          ANDROID_HOME: /opt/android-sdk
-          LANG: C.UTF-8
-          LC_ALL: C.UTF-8
         run: |
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
 
       - name: Stage and verify band-mr-<version>.apk
-        id: stage
+        env:
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
         run: |
-          VERSION=$(python3 -c 'import re, pathlib; m=re.search(r"versionName\s*=\s*\"([^\"]+)\"", pathlib.Path("app/build.gradle.kts").read_text()); print(m.group(1))')
-          case "${GITHUB_REF}" in
-            refs/tags/v*)
-              if [ "v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
-                echo "ERROR: Tag ${GITHUB_REF_NAME} does not match app/build.gradle.kts versionName (${VERSION})." >&2
-                exit 1
-              fi
-              ;;
-          esac
-          APK_NAME="band-mr-${VERSION}.apk"
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/${APK_NAME}"
           ls -lh "dist/${APK_NAME}"
-          /opt/android-sdk/build-tools/36.0.0/apksigner verify --print-certs "dist/${APK_NAME}"
-          for arch in v73 v75 v79 v81 v85; do
-            unzip -l "dist/${APK_NAME}" | grep -q "assets/htp/libggml-htp-${arch}.so"
-          done
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/apksigner" verify --print-certs "dist/${APK_NAME}"
+          python3 - "dist/${APK_NAME}" <<'PY'
+          import sys, zipfile
+
+          apk_path = sys.argv[1]
+          required = [
+              "lib/arm64-v8a/libbsroformer_jni.so",
+              *(f"assets/htp/libggml-htp-{arch}.so" for arch in ("v73", "v75", "v79", "v81", "v85")),
+          ]
+          with zipfile.ZipFile(apk_path, "r") as zf:
+              infos = {info.filename: info for info in zf.infolist()}
+              for entry in required:
+                  info = infos.get(entry)
+                  if info is None or info.file_size <= 0:
+                      sys.exit(f"ERROR: Missing or empty APK entry: {entry}")
+          print(f"Verified {len(required)} required Hexagon/JNI entries in {apk_path}")
+          PY
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: band-mr-${{ steps.stage.outputs.version }}
-          path: dist/${{ steps.stage.outputs.apk_name }}
+          name: band-mr-${{ steps.meta.outputs.version }}
+          path: dist/${{ steps.meta.outputs.apk_name }}
           retention-days: 14
 
       - name: Publish APK to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_tag != ''
+        if: steps.meta.outputs.target_tag != ''
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.publish_tag }}
-          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.publish_tag }}
-          files: dist/${{ steps.stage.outputs.apk_name }}
+          tag_name: ${{ steps.meta.outputs.target_tag }}
+          name: ${{ steps.meta.outputs.target_tag }}
+          target_commitish: ${{ github.sha }}
+          files: dist/${{ steps.meta.outputs.apk_name }}
+          fail_on_unmatched_files: true
           generate_release_notes: true
 
       - name: Clean up signing secrets
