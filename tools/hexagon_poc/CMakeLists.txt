@@ -49,3 +49,8 @@ add_executable(bench_bsr_hexagon bench_bsr_hexagon.cpp)
 target_include_directories(bench_bsr_hexagon PRIVATE "${APP_CPP_DIR}")
 target_compile_definitions(bench_bsr_hexagon PRIVATE BANDMR_WITH_HEXAGON=1)
 target_link_libraries(bench_bsr_hexagon PRIVATE bs_roformer gguf_backend ggml log dl)
+
+add_library(hexsmoke_jni SHARED hexsmoke_jni.cpp)
+target_include_directories(hexsmoke_jni PRIVATE "${APP_CPP_DIR}")
+target_compile_definitions(hexsmoke_jni PRIVATE BANDMR_WITH_HEXAGON=1)
+target_link_libraries(hexsmoke_jni PRIVATE gguf_backend ggml log dl)

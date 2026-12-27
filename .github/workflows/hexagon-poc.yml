@@ -60,9 +60,9 @@ jobs:
             -DHEXAGON_SDK_ROOT="${HEXAGON_SDK_ROOT}" \
             -DHEXAGON_TOOLS_ROOT="${HEXAGON_TOOLS_ROOT}"
           if [ "$DSP_ARCH" = "all" ]; then
-            cmake --build /tmp/build-hexpoc --target bench_bsr_hexagon htp-v73 htp-v75 htp-v79 htp-v81 htp-v85 --parallel
+            cmake --build /tmp/build-hexpoc --target bench_bsr_hexagon hexsmoke_jni htp-v73 htp-v75 htp-v79 htp-v81 htp-v85 --parallel
           else
-            cmake --build /tmp/build-hexpoc --target bench_bsr_hexagon "htp-${DSP_ARCH}" --parallel
+            cmake --build /tmp/build-hexpoc --target bench_bsr_hexagon hexsmoke_jni "htp-${DSP_ARCH}" --parallel
           fi
 
       - name: Stage PoC binaries
@@ -71,6 +71,7 @@ jobs:
         run: |
           mkdir -p dist-hexpoc
           cp /tmp/build-hexpoc/bench_bsr_hexagon dist-hexpoc/
+          cp /tmp/build-hexpoc/libhexsmoke_jni.so dist-hexpoc/
           find /tmp/build-hexpoc -name "libggml-htp-*.so" -exec cp {} dist-hexpoc/ \;
           cp "${ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" dist-hexpoc/
           ls -lh dist-hexpoc/
