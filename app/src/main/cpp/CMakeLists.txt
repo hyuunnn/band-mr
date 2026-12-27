@@ -145,8 +145,9 @@ endif()
 
 # Fetch pinned ggml commit (verified with BSRoformer.cpp + Android Vulkan)
 if(DEFINED GGML_DIR AND EXISTS "${GGML_DIR}/CMakeLists.txt")
-    add_subdirectory("${GGML_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/ggml" EXCLUDE_FROM_ALL)
+    set(BANDMR_GGML_SRC_DIR "${GGML_DIR}")
     set(BANDMR_GGML_HEXAGON_BIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/ggml/src/ggml-hexagon")
+    set(BANDMR_GGML_USE_LOCAL ON)
 else()
     FetchContent_Declare(
         ggml
@@ -155,7 +156,54 @@ else()
         GIT_SHALLOW FALSE
     )
     FetchContent_MakeAvailable(ggml)
+    set(BANDMR_GGML_SRC_DIR "${ggml_SOURCE_DIR}")
     set(BANDMR_GGML_HEXAGON_BIN_DIR "${ggml_BINARY_DIR}/src/ggml-hexagon")
+    set(BANDMR_GGML_USE_LOCAL OFF)
+endif()
+
+if(BANDMR_ENABLE_HEXAGON)
+    # Upstream ggml-hexagon(4b326040) keeps dev_ctx->sess alive in the process singleton after
+    # ggml_backend_free() with HTP_POWER_MODE_BURST (sleep_disable=TRUE, HVX/HMX ON, DDR perf ON),
+    # drawing ~0.6W idle on SM8750 and blocking CDSP deep sleep (llama.cpp#35320).
+    # Patch ggml-hexagon idempotently so sessions and HAP power votes are fully released on close.
+    set(BANDMR_HEXAGON_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/ggml-hexagon-power-release.patch")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BANDMR_HEXAGON_PATCH}")
+    find_package(Git REQUIRED)
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} -c safe.directory=* -C "${BANDMR_GGML_SRC_DIR}"
+            apply --reverse --check "${BANDMR_HEXAGON_PATCH}"
+        RESULT_VARIABLE _hex_patch_applied
+        OUTPUT_QUIET ERROR_QUIET
+    )
+    if(NOT _hex_patch_applied EQUAL 0)
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} -c safe.directory=* -C "${BANDMR_GGML_SRC_DIR}"
+                apply --check "${BANDMR_HEXAGON_PATCH}"
+            RESULT_VARIABLE _hex_patch_clean
+            OUTPUT_QUIET ERROR_QUIET
+        )
+        if(NOT _hex_patch_clean EQUAL 0 AND NOT BANDMR_GGML_USE_LOCAL AND EXISTS "${BANDMR_GGML_SRC_DIR}/.git")
+            execute_process(
+                COMMAND ${GIT_EXECUTABLE} -c safe.directory=* -C "${BANDMR_GGML_SRC_DIR}"
+                    checkout -- src/ggml-hexagon/ggml-hexagon.cpp src/ggml-hexagon/htp/htp-ctx.h src/ggml-hexagon/htp/main.c
+                RESULT_VARIABLE _hex_patch_reset
+            )
+        endif()
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} -c safe.directory=* -C "${BANDMR_GGML_SRC_DIR}"
+                apply --whitespace=nowarn "${BANDMR_HEXAGON_PATCH}"
+            RESULT_VARIABLE _hex_patch_res
+            ERROR_VARIABLE _hex_patch_err
+        )
+        if(NOT _hex_patch_res EQUAL 0)
+            message(FATAL_ERROR "Failed to apply ${BANDMR_HEXAGON_PATCH}: ${_hex_patch_err}")
+        endif()
+        message(STATUS "Applied Band MR Hexagon power-release patch to ${BANDMR_GGML_SRC_DIR}")
+    endif()
+endif()
+
+if(BANDMR_GGML_USE_LOCAL)
+    add_subdirectory("${GGML_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/ggml" EXCLUDE_FROM_ALL)
 endif()
 
 # Backend selection shared by both GGUF engines

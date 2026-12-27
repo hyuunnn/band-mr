@@ -132,5 +132,5 @@
 
 ### 6.3 외부 공개 배포 전 참고 사항
 - 개인 기기 사용 및 비상업 오픈소스(GPL-3.0) 배포 선례(`NeriPlayer` 등)는 확인됐으나, 공개 GitHub Releases 배포 전 Qualcomm Software Center에서 `Hexagon SDK 6.7.0.0 Community Edition` EULA의 오브젝트 코드 재배포 조건을 최종 확인하는 것을 권장한다.
-- **추적 항목 (CDSP 유휴 전력/세션 수명주기)**: 현재 핀된 `ggml-hexagon`(`4b326040`)은 `ggml_backend_hexagon_free()`에서 `ggml_backend` 래퍼만 해제하고 `dev_ctx->sess`를 레지스트리 싱글턴에 유지하며, DSP 측 `htp_iface_start()`가 기본 `HTP_POWER_MODE_BURST`(`dcvs_enable=FALSE`, `sleep_disable=TRUE`, HVX/HMX 전원 유지)로 올라간다. 장기 실행 재생 앱에서 분리 종료 후 유휴 배터리 소모가 실제로 발생하는지 실기기(`SM-S931N`)에서 측정하고, 필요 시 호스트 세션 해제 + DSP `HAP_power` 해제 경로(또는 upstream 반영)를 검증한 뒤 정식 공개 배포에 반영한다.
+- **CDSP 유휴 전력/세션 수명주기 패치 적용 (`app/src/main/cpp/patches/ggml-hexagon-power-release.patch`)**: 업스트림 `ggml-hexagon`(`4b326040`, `llama.cpp#35320`·`#35557`)은 분리 후에도 `dev_ctx->sess`를 프로세스 싱글턴에 유지해 `HTP_POWER_MODE_BURST`(`dcvs_enable=FALSE`, `sleep_disable=TRUE`, HVX/HMX ON, DDR perf ON, 호스트 `DSPRPC_CONTROL_LATENCY=1`)가 풀리지 않아 `SM8750` 기준 유휴 시 ~0.6 W(`+137 mA`) 소모·딥 슬립 차단을 일으킨다. `GGML_HEXAGON=ON` 빌드에서 멱등 패치를 적용해 활성 백엔드·버퍼·이벤트가 0이 되면 `dev_ctx->sess.reset()` → `htp_iface_stop()`(HMX/HVX OFF, DCVS_v3 코너 `DISABLE`, `sleep_disable=FALSE`, `ddr_perf_mode=0`, `HAP_power_destroy`) → `DSPRPC_CONTROL_LATENCY=0` → `htp_iface_close()`로 완전 해제하도록 반영했다(Linux CI 빌드 후 `SM-S931N` 2연속 분리·유휴 전류 실측으로 최종 검증 예정).
 

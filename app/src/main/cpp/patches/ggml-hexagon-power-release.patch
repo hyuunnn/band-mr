@@ -1,0 +1,491 @@
+diff --git a/src/ggml-hexagon/ggml-hexagon.cpp b/src/ggml-hexagon/ggml-hexagon.cpp
+index ddbd35a9..682150fa 100644
+--- a/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -411,19 +411,32 @@ struct ggml_backend_hexagon_device_context {
+     ggml_backend_buffer_type host_buffer_type  = {};
+     ggml_backend_buffer_type fence_buffer_type = {};
+ 
++    std::mutex                            sess_mutex;
+     std::unique_ptr<ggml_hexagon_session> sess;
++    size_t                                active_refs         = 0;
++    bool                                  unsigned_pd_enabled = false;
+ 
+     ggml_backend_hexagon_device_context(int dev_id, const ggml_hexagon_device_config & config, ggml_backend_dev_t dev);
+     ~ggml_backend_hexagon_device_context();
+ 
+     const char * c_name() const { return config.name.c_str(); }
+ 
+-    ggml_hexagon_session * session() {
++    ggml_hexagon_session * acquire_session() {
++        std::lock_guard<std::mutex> lock(sess_mutex);
+         if (!sess) {
+             sess = std::make_unique<ggml_hexagon_session>(config, dev);
+         }
++        ++active_refs;
+         return sess.get();
+     }
++
++    void release_session() {
++        std::lock_guard<std::mutex> lock(sess_mutex);
++        if (active_refs > 0) --active_refs;
++        if (active_refs == 0) {
++            sess.reset();
++        }
++    }
+ };
+ 
+ struct ggml_backend_hexagon_buffer_type_context {
+@@ -661,10 +674,12 @@ inline ggml_tensor ggml_hexagon_session::make_fence_tensor(const volatile void *
+ }
+ 
+ static void ggml_backend_hexagon_buffer_free_buffer(ggml_backend_buffer_t buffer) {
+-    auto sbuf = static_cast<ggml_hexagon_shared_buffer *>(buffer->context);
++    auto sbuf    = static_cast<ggml_hexagon_shared_buffer *>(buffer->context);
++    auto dev_ctx = sbuf->sess->dev_ctx;
+     sbuf->sess->buffers.erase(sbuf);
+     sbuf->sess->unclone_buffer(sbuf);
+     delete sbuf;
++    dev_ctx->release_session();
+ }
+ 
+ static void * ggml_backend_hexagon_buffer_get_base(ggml_backend_buffer_t buffer) {
+@@ -954,17 +969,21 @@ static const char * ggml_backend_hexagon_buffer_type_name(ggml_backend_buffer_ty
+ static ggml_backend_buffer_t ggml_backend_hexagon_buffer_type_alloc_buffer(
+             ggml_backend_buffer_type_t buffer_type, size_t size) {
+     auto dev_ctx = static_cast<ggml_backend_hexagon_buffer_type_context *>(buffer_type->context)->dev_ctx;
+-    auto sess    = dev_ctx->session();
++    auto sess    = dev_ctx->acquire_session();
+     if (size > sess->max_vmem) {
+         GGML_LOG_ERROR("ggml-hex: %s buffer size %zu exceeds max_vmem %zu\n",
+                        dev_ctx->c_name(), size, sess->max_vmem);
++        dev_ctx->release_session();
+         return nullptr;
+     }
+     try {
+-        ggml_hexagon_shared_buffer * sbuf = new ggml_hexagon_shared_buffer(sess, size, false);
+-        return ggml_backend_buffer_init(buffer_type, ggml_backend_hexagon_buffer_interface, sbuf, size);
++        auto sbuf = std::make_unique<ggml_hexagon_shared_buffer>(sess, size, false);
++        ggml_backend_buffer_t buf = ggml_backend_buffer_init(buffer_type, ggml_backend_hexagon_buffer_interface, sbuf.get(), size);
++        sbuf.release();
++        return buf;
+     } catch (const std::exception & exc) {
+         GGML_LOG_ERROR("ggml-hex: %s failed to allocate device buffer context: %s\n", dev_ctx->c_name(), exc.what());
++        dev_ctx->release_session();
+         return nullptr;
+     }
+ }
+@@ -972,17 +991,21 @@ static ggml_backend_buffer_t ggml_backend_hexagon_buffer_type_alloc_buffer(
+ static ggml_backend_buffer_t ggml_backend_hexagon_host_buffer_type_alloc_buffer(
+             ggml_backend_buffer_type_t buffer_type, size_t size) {
+     auto dev_ctx = static_cast<ggml_backend_hexagon_buffer_type_context *>(buffer_type->context)->dev_ctx;
+-    auto sess    = dev_ctx->session();
++    auto sess    = dev_ctx->acquire_session();
+     if (size > sess->max_vmem) {
+         GGML_LOG_ERROR("ggml-hex: %s host buffer size %zu exceeds max_vmem %zu\n",
+                        dev_ctx->c_name(), size, sess->max_vmem);
++        dev_ctx->release_session();
+         return nullptr;
+     }
+     try {
+-        ggml_hexagon_shared_buffer * sbuf = new ggml_hexagon_shared_buffer(sess, size, false);
+-        return ggml_backend_buffer_init(buffer_type, ggml_backend_hexagon_host_buffer_interface, sbuf, size);
++        auto sbuf = std::make_unique<ggml_hexagon_shared_buffer>(sess, size, false);
++        ggml_backend_buffer_t buf = ggml_backend_buffer_init(buffer_type, ggml_backend_hexagon_host_buffer_interface, sbuf.get(), size);
++        sbuf.release();
++        return buf;
+     } catch (const std::exception & exc) {
+         GGML_LOG_ERROR("ggml-hex: %s failed to allocate host buffer context: %s\n", dev_ctx->c_name(), exc.what());
++        dev_ctx->release_session();
+         return nullptr;
+     }
+ }
+@@ -1281,6 +1304,7 @@ ggml_backend_hexagon_device_context::ggml_backend_hexagon_device_context(int dev
+ }
+ 
+ ggml_backend_hexagon_device_context::~ggml_backend_hexagon_device_context() {
++    sess.reset();
+     delete static_cast<ggml_backend_hexagon_buffer_type_context *>(buffer_type.context);
+     delete static_cast<ggml_backend_hexagon_buffer_type_context *>(host_buffer_type.context);
+     delete static_cast<ggml_backend_hexagon_buffer_type_context *>(fence_buffer_type.context);
+@@ -2292,9 +2316,15 @@ void ggml_hexagon_session::allocate(const ggml_hexagon_device_config & config) n
+         u.domain = this->domain_id;
+         u.enable = 1;
+         int err  = remote_session_control(DSPRPC_CONTROL_UNSIGNED_MODULE, (void *) &u, sizeof(u));
+-        if (err != AEE_SUCCESS) {
++        if (err == AEE_SUCCESS) {
++            if (this->dev_ctx) {
++                this->dev_ctx->unsigned_pd_enabled = true;
++            }
++        } else if (!this->dev_ctx || !this->dev_ctx->unsigned_pd_enabled) {
+             GGML_LOG_ERROR("ggml-hex: %s failed to enable unsigned PD : error 0x%x\n", this->c_name(), err);
+             throw std::runtime_error("ggml-hex: remote_session_control(unsign) failed (see log for details)");
++        } else {
++            GGML_LOG_DEBUG("ggml-hex: %s unsigned PD already enabled (err 0x%x)\n", this->c_name(), err);
+         }
+     }
+ 
+@@ -2412,7 +2442,7 @@ void ggml_hexagon_session::allocate(const ggml_hexagon_device_config & config) n
+ 
+     // Enable FastRPC QoS mode
+     {
+-        struct remote_rpc_control_latency l;
++        struct remote_rpc_control_latency l {};
+         l.enable = 1;
+ 
+         int err = remote_handle64_control(this->handle, DSPRPC_CONTROL_LATENCY, (void *) &l, sizeof(l));
+@@ -2511,7 +2541,7 @@ void ggml_hexagon_session::release() noexcept(true) {
+         // Stop dspqueue/opbatch processing
+         err = htp_iface_stop(this->handle);
+         if (err != 0) {
+-            GGML_ABORT("ggml-hex: htp_iface_stop failed: 0x%08x\n", (unsigned) err);
++            GGML_LOG_ERROR("ggml-hex: htp_iface_stop failed: 0x%08x\n", (unsigned) err);
+         }
+     }
+ 
+@@ -2537,14 +2567,14 @@ void ggml_hexagon_session::release() noexcept(true) {
+         release_buffer(this->cloned_buffers.begin()->second.get());
+     }
+ 
+-    if (opt_etm) {
++    if (this->valid_handle && opt_etm) {
+         err = htp_iface_etm(this->handle, 0);
+         if (err != 0) {
+             GGML_LOG_ERROR("ggml-hex: warn : failed to disable ETM tracing: 0x%08x\n", (unsigned) err);
+         }
+     }
+ 
+-    if (opt_profile) {
++    if (this->valid_handle && opt_profile) {
+         htp_iface_pmu_conf pmu_conf{};
+         err = htp_iface_profiler(this->handle, 0, &pmu_conf);
+         if (err != 0) {
+@@ -2555,11 +2585,14 @@ void ggml_hexagon_session::release() noexcept(true) {
+     if (this->valid_queue) {
+         err = dspqueue_close(queue);
+         if (err != 0) {
+-            GGML_ABORT("ggml-hex: dspqueue_close failed: 0x%08x\n", (unsigned) err);
++            GGML_LOG_ERROR("ggml-hex: dspqueue_close failed: 0x%08x\n", (unsigned) err);
+         }
+     }
+ 
+     if (this->valid_handle) {
++        struct remote_rpc_control_latency l {};
++        l.enable = 0;
++        (void) remote_handle64_control(this->handle, DSPRPC_CONTROL_LATENCY, (void *) &l, sizeof(l));
+         htp_iface_close(this->handle);
+     }
+ }
+@@ -2601,9 +2634,15 @@ static const char * ggml_backend_hexagon_name(ggml_backend_t backend) {
+ }
+ 
+ static void ggml_backend_hexagon_free(ggml_backend_t backend) {
+-    // we just need to delete the backend here
+-    // the sessions are allocated & freed as part of the registry
++    if (!backend) {
++        return;
++    }
++    auto sess    = static_cast<ggml_hexagon_session *>(backend->context);
++    auto dev_ctx = sess ? sess->dev_ctx : nullptr;
+     delete backend;
++    if (dev_ctx) {
++        dev_ctx->release_session();
++    }
+ }
+ 
+ static inline bool ggml_hexagon_op_is_compute(const struct ggml_tensor * node) {
+@@ -3006,20 +3045,32 @@ static bool ggml_backend_hexagon_cpy_tensor_async(ggml_backend_t backend_src, gg
+ 
+ static ggml_backend_event_t ggml_backend_hexagon_device_event_new(ggml_backend_dev_t dev) {
+     auto dev_ctx = static_cast<ggml_backend_hexagon_device_context *>(dev->context);
+-    auto sess    = dev_ctx->session();
++    auto sess    = dev_ctx->acquire_session();
+ 
+-    ggml_hexagon_event * hex_event = new ggml_hexagon_event();
+-    hex_event->fence_sess   = sess;
+-    hex_event->sess         = sess;
+-    hex_event->fence_slot   = (volatile uint32_t *) sess->alloc_fence(1);
+-    hex_event->fence_tensor = sess->make_fence_tensor(hex_event->fence_slot);
++    ggml_hexagon_event * hex_event = nullptr;
++    try {
++        hex_event = new ggml_hexagon_event();
++        hex_event->fence_sess   = sess;
++        hex_event->sess         = sess;
++        hex_event->fence_slot   = (volatile uint32_t *) sess->alloc_fence(1);
++        hex_event->fence_tensor = sess->make_fence_tensor(hex_event->fence_slot);
+ 
+-    HEX_VERBOSE("ggml-hex: %s event-new : event %p fence %p\n", ggml_backend_dev_name(dev), (void *)hex_event, (void *)hex_event->fence_slot);
++        HEX_VERBOSE("ggml-hex: %s event-new : event %p fence %p\n", ggml_backend_dev_name(dev), (void *)hex_event, (void *)hex_event->fence_slot);
+ 
+-    return new ggml_backend_event {
+-        /* .device  = */ dev,
+-        /* .context = */ hex_event,
+-    };
++        return new ggml_backend_event {
++            /* .device  = */ dev,
++            /* .context = */ hex_event,
++        };
++    } catch (...) {
++        if (hex_event) {
++            if (hex_event->fence_slot) {
++                sess->free_fence((void *) hex_event->fence_slot, 1);
++            }
++            delete hex_event;
++        }
++        dev_ctx->release_session();
++        throw;
++    }
+ }
+ 
+ static void ggml_hexagon_event_synchronize(ggml_backend_dev_t dev, ggml_hexagon_event * hex_event) {
+@@ -3051,11 +3102,13 @@ static void ggml_hexagon_event_synchronize(ggml_backend_dev_t dev, ggml_hexagon_
+ 
+ static void ggml_backend_hexagon_device_event_free(ggml_backend_dev_t dev, ggml_backend_event_t event) {
+     auto * hex_event = static_cast<ggml_hexagon_event *>(event->context);
++    auto * dev_ctx   = hex_event->fence_sess->dev_ctx;
+     ggml_hexagon_event_synchronize(dev, hex_event);
+     HEX_VERBOSE("ggml-hex: %s event-free : event %p\n", ggml_backend_dev_name(dev), (void *)hex_event);
+     hex_event->fence_sess->free_fence((void *) hex_event->fence_slot, 1);
+     delete hex_event;
+     delete event;
++    dev_ctx->release_session();
+ }
+ 
+ static void ggml_backend_hexagon_device_event_synchronize(ggml_backend_dev_t dev, ggml_backend_event_t event) {
+@@ -3182,14 +3235,19 @@ bool ggml_backend_is_hexagon(ggml_backend_t backend) {
+ 
+ static ggml_backend_t ggml_backend_hexagon_device_init(ggml_backend_dev_t dev, const char * params) {
+     auto dev_ctx = static_cast<ggml_backend_hexagon_device_context *>(dev->context);
+-    auto sess    = dev_ctx->session();
++    auto sess    = dev_ctx->acquire_session();
+ 
+-    return new ggml_backend{
+-        /* .guid      = */ ggml_backend_hexagon_guid(),
+-        /* .interface = */ hexagon_backend_i,
+-        /* .device    = */ dev,
+-        /* .context   = */ sess,
+-    };
++    try {
++        return new ggml_backend{
++            /* .guid      = */ ggml_backend_hexagon_guid(),
++            /* .interface = */ hexagon_backend_i,
++            /* .device    = */ dev,
++            /* .context   = */ sess,
++        };
++    } catch (...) {
++        dev_ctx->release_session();
++        throw;
++    }
+ 
+     GGML_UNUSED(params);
+ }
+@@ -3252,7 +3310,11 @@ static ggml_backend_buffer_type_t ggml_backend_hexagon_device_get_host_buffer_ty
+ // Support must depend only on static tensor properties (shape, type, strides).
+ static bool ggml_backend_hexagon_device_supports_op(ggml_backend_dev_t dev, const struct ggml_tensor * op) {
+     auto dev_ctx = static_cast<ggml_backend_hexagon_device_context *>(dev->context);
+-    auto sess    = dev_ctx->session();
++    auto sess    = dev_ctx->acquire_session();
++    struct SessionGuard {
++        ggml_backend_hexagon_device_context * ctx;
++        ~SessionGuard() { ctx->release_session(); }
++    } guard{ dev_ctx };
+ 
+     // reject ops that match the filter
+     if (opt_opfilter && std::regex_match(ggml_op_desc(op), *opt_opfilter)) {
+diff --git a/src/ggml-hexagon/htp/htp-ctx.h b/src/ggml-hexagon/htp/htp-ctx.h
+index b514f633..f888aeb6 100644
+--- a/src/ggml-hexagon/htp/htp-ctx.h
++++ b/src/ggml-hexagon/htp/htp-ctx.h
+@@ -87,6 +87,7 @@ struct htp_context {
+ 
+     bool                   hmx_enabled;
+     bool                   etm;
++    uint8_t                power_flags;
+     uint32_t               profiler;
+ 
+     uint8_t *              vtcm_base;
+diff --git a/src/ggml-hexagon/htp/main.c b/src/ggml-hexagon/htp/main.c
+index 34fa3733..0da86cbc 100644
+--- a/src/ggml-hexagon/htp/main.c
++++ b/src/ggml-hexagon/htp/main.c
+@@ -439,6 +439,68 @@ static const struct htp_power_profile htp_power_profiles[HTP_POWER_MODE_COUNT] =
+ 
+ #undef HTP_POWER_PROFILE_ENTRY
+ 
++#define HTP_PWR_CLIENT (1u << 0)
++#define HTP_PWR_DCVS   (1u << 1)
++#define HTP_PWR_HVX    (1u << 2)
++#define HTP_PWR_HMX    (1u << 3)
++
++static void htp_power_release(struct htp_context * ctx) {
++    if (!ctx->power_flags) {
++        return;
++    }
++
++    if (ctx->power_flags & HTP_PWR_HMX) {
++        HAP_power_request_t request;
++        memset(&request, 0, sizeof(request));
++#if __HVX_ARCH__ >= 75
++        request.type             = HAP_power_set_HMX_v2;
++        request.hmx_v2.set_power = TRUE;
++        request.hmx_v2.power_up  = FALSE;
++#else
++        request.type         = HAP_power_set_HMX;
++        request.hmx.power_up = FALSE;
++#endif
++        (void) HAP_power_set((void *) ctx, &request);
++    }
++
++    if (ctx->power_flags & HTP_PWR_HVX) {
++        HAP_power_request_t request;
++        memset(&request, 0, sizeof(request));
++        request.type         = HAP_power_set_HVX;
++        request.hvx.power_up = FALSE;
++        (void) HAP_power_set((void *) ctx, &request);
++    }
++
++    if (ctx->power_flags & HTP_PWR_DCVS) {
++        HAP_power_request_t request;
++        memset(&request, 0, sizeof(request));
++        request.type                              = HAP_power_set_DCVS_v3;
++        request.dcvs_v3.set_dcvs_enable           = TRUE;
++        request.dcvs_v3.dcvs_enable               = TRUE;
++        request.dcvs_v3.set_bus_params            = TRUE;
++        request.dcvs_v3.bus_params.min_corner     = HAP_DCVS_VCORNER_DISABLE;
++        request.dcvs_v3.bus_params.max_corner     = HAP_DCVS_VCORNER_DISABLE;
++        request.dcvs_v3.bus_params.target_corner  = HAP_DCVS_VCORNER_DISABLE;
++        request.dcvs_v3.set_core_params           = TRUE;
++        request.dcvs_v3.core_params.min_corner    = HAP_DCVS_VCORNER_DISABLE;
++        request.dcvs_v3.core_params.max_corner    = HAP_DCVS_VCORNER_DISABLE;
++        request.dcvs_v3.core_params.target_corner = HAP_DCVS_VCORNER_DISABLE;
++        request.dcvs_v3.set_sleep_disable         = TRUE;
++        request.dcvs_v3.sleep_disable             = FALSE;
++#if (__HEXAGON_ARCH__ >= 79)
++        HAP_set_dcvs_v3_protected_bus_corners(&request, 0);
++        HAP_set_ddr_perf_mode(&request, 0);
++#endif
++        (void) HAP_power_set((void *) ctx, &request);
++    }
++
++    if (ctx->power_flags & HTP_PWR_CLIENT) {
++        (void) HAP_power_destroy((void *) ctx);
++    }
++
++    ctx->power_flags = 0;
++}
++
+ AEEResult htp_iface_start(remote_handle64 handle, uint32_t sess_id, uint64_t dsp_queue_id, uint32_t n_hvx, uint32_t n_hmx, uint64_t vtcm_size, uint64_t max_vmem, uint32_t power_mode) {
+     struct htp_handle * h = (struct htp_handle *) handle;
+     if (!h) {
+@@ -590,6 +652,7 @@ AEEResult htp_iface_start(remote_handle64 handle, uint32_t sess_id, uint64_t dsp
+             htp_iface_stop(handle);
+             return err;
+         }
++        ctx->power_flags |= HTP_PWR_CLIENT;
+     }
+ 
+     // DCVS setup
+@@ -621,6 +684,7 @@ AEEResult htp_iface_start(remote_handle64 handle, uint32_t sess_id, uint64_t dsp
+             htp_iface_stop(handle);
+             return err;
+         }
++        ctx->power_flags |= HTP_PWR_DCVS;
+ 
+         memset(&request, 0, sizeof(request));
+         request.type         = HAP_power_set_HVX;
+@@ -629,6 +693,7 @@ AEEResult htp_iface_start(remote_handle64 handle, uint32_t sess_id, uint64_t dsp
+             htp_iface_stop(handle);
+             return err;
+         }
++        ctx->power_flags |= HTP_PWR_HVX;
+     }
+ 
+ #if __HVX_ARCH__ >= 75
+@@ -651,6 +716,7 @@ AEEResult htp_iface_start(remote_handle64 handle, uint32_t sess_id, uint64_t dsp
+             htp_iface_stop(handle);
+             return err;
+         }
++        ctx->power_flags |= HTP_PWR_HMX;
+     }
+ #else
+     {
+@@ -666,6 +732,7 @@ AEEResult htp_iface_start(remote_handle64 handle, uint32_t sess_id, uint64_t dsp
+             htp_iface_stop(handle);
+             return err;
+         }
++        ctx->power_flags |= HTP_PWR_HMX;
+     }
+ #endif
+ 
+@@ -747,13 +814,19 @@ AEEResult htp_iface_stop(remote_handle64 handle) {
+         ctx->main_thread = 0;
+     }
+ 
+-    int err = dspqueue_close(ctx->dsp_queue); ctx->dsp_queue = NULL;
+-    if (err != 0) {
+-        FARF(ERROR, "Queue close failed with 0x%08x", (unsigned) err);
+-        return err;
++    int close_err = AEE_SUCCESS;
++    if (ctx->dsp_queue) {
++        close_err = dspqueue_close(ctx->dsp_queue);
++        ctx->dsp_queue = NULL;
++        if (close_err != 0) {
++            FARF(ERROR, "Queue close failed with 0x%08x", (unsigned) close_err);
++        }
+     }
+ 
+-    work_queue_free(ctx->hvx_queue);
++    if (ctx->hvx_queue) {
++        work_queue_free(ctx->hvx_queue);
++        ctx->hvx_queue = NULL;
++    }
+ 
+     if (ctx->hmx_queue) {
+         hmx_queue_free(ctx->hmx_queue);
+@@ -767,7 +840,20 @@ AEEResult htp_iface_stop(remote_handle64 handle) {
+     }
+ 
+     for (int i = 0; i < ctx->n_threads; i++) {
+-        dma_queue_free(ctx->dma[i]);
++        if (ctx->dma[i]) {
++            dma_queue_free(ctx->dma[i]);
++            ctx->dma[i] = NULL;
++        }
++    }
++
++    for (uint32_t i = 0; i < HTP_MAX_MMAPS; i++) {
++        if (ctx->mmap[i].size) {
++            htp_munmap(ctx->mmap[i].base, ctx->mmap[i].size, ctx->mmap[i].flags);
++            ctx->mmap[i].size  = 0;
++            ctx->mmap[i].base  = 0;
++            ctx->mmap[i].fd    = -1;
++            ctx->mmap[i].flags = 0;
++        }
+     }
+ 
+     vtcm_free(ctx);
+@@ -778,22 +864,12 @@ AEEResult htp_iface_stop(remote_handle64 handle) {
+         ctx->ddr_spad_size = 0;
+     }
+ 
+-#if (__HEXAGON_ARCH__ >= 79)
+-    {
+-        HAP_power_request_t request;
+-        memset(&request, 0, sizeof(request));
+-        request.type                    = HAP_power_set_DCVS_v3;
+-        request.dcvs_v3.set_dcvs_enable = TRUE;
+-        request.dcvs_v3.dcvs_enable     = TRUE;
+-        HAP_set_ddr_perf_mode(&request, 0);
+-        HAP_power_set((void *) ctx, &request);
+-    }
+-#endif
++    htp_power_release(ctx);
+ 
+     free(ctx);
+     h->ctx = NULL;
+ 
+-    return AEE_SUCCESS;
++    return close_err;
+ }
+ 
+ AEEResult htp_iface_hwinfo(remote_handle64 handle, uint32_t * n_threads, uint32_t * n_hvx, uint32_t * n_hmx, uint64_t * vtcm_size) {
