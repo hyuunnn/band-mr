@@ -155,7 +155,7 @@ else()
         GIT_SHALLOW FALSE
     )
     FetchContent_MakeAvailable(ggml)
-    set(BANDMR_GGML_HEXAGON_BIN_DIR "${CMAKE_BINARY_DIR}/_deps/ggml-build/src/ggml-hexagon")
+    set(BANDMR_GGML_HEXAGON_BIN_DIR "${ggml_BINARY_DIR}/src/ggml-hexagon")
 endif()
 
 # Backend selection shared by both GGUF engines
@@ -178,7 +178,7 @@ target_include_directories(bs_roformer
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/bs_roformer/include
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/bs_roformer/src
 )
-target_link_libraries(bs_roformer PUBLIC ggml gguf_backend PRIVATE log)
+target_link_libraries(bs_roformer PUBLIC ggml gguf_backend)
 
 # Share the ggml backend and Vulkan shaders between the two GGUF engines.
 add_library(bsroformer_jni SHARED
@@ -205,20 +205,18 @@ if(BANDMR_ENABLE_HEXAGON)
             message(FATAL_ERROR "Expected ggml-hexagon target htp-${HTP_ARCH} was not defined")
         endif()
     endforeach()
-    if(BANDMR_HTP_TARGETS)
-        if(BANDMR_HTP_SKEL_OUT_DIR)
-            add_custom_target(bandmr_copy_htp_skels
-                COMMAND ${CMAKE_COMMAND} -E make_directory "${BANDMR_HTP_SKEL_OUT_DIR}"
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    ${BANDMR_HTP_SO_FILES}
-                    "${BANDMR_HTP_SKEL_OUT_DIR}/"
-                COMMENT "Copying Hexagon HTP skeleton libraries to ${BANDMR_HTP_SKEL_OUT_DIR}"
-            )
-            add_dependencies(bandmr_copy_htp_skels ${BANDMR_HTP_TARGETS})
-            add_dependencies(bsroformer_jni bandmr_copy_htp_skels)
-        else()
-            add_dependencies(bsroformer_jni ${BANDMR_HTP_TARGETS})
-        endif()
+    if(BANDMR_HTP_SKEL_OUT_DIR)
+        add_custom_target(bandmr_copy_htp_skels
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${BANDMR_HTP_SKEL_OUT_DIR}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${BANDMR_HTP_SO_FILES}
+                "${BANDMR_HTP_SKEL_OUT_DIR}/"
+            COMMENT "Copying Hexagon HTP skeleton libraries to ${BANDMR_HTP_SKEL_OUT_DIR}"
+        )
+        add_dependencies(bandmr_copy_htp_skels ${BANDMR_HTP_TARGETS})
+        add_dependencies(bsroformer_jni bandmr_copy_htp_skels)
+    else()
+        add_dependencies(bsroformer_jni ${BANDMR_HTP_TARGETS})
     endif()
 endif()
 # Route ggml's exit() calls to __wrap_exit in gguf_backend.cpp.

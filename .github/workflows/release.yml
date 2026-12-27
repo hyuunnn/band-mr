@@ -57,6 +57,7 @@ jobs:
           java-version: "17"
 
       - name: Validate toolchain and restore signing keystore
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -67,11 +68,13 @@ jobs:
           test -d "${HEXAGON_SDK_ROOT:?}"
           : "${KEYSTORE_BASE64:?}" "${KEYSTORE_PASSWORD:?}" "${KEY_ALIAS:?}" "${KEY_PASSWORD:?}"
           umask 077
+          trap 'rm -f /tmp/release-cert.der' EXIT
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > release.keystore
           test -s release.keystore
-          keytool -list -keystore release.keystore -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD >/dev/null
+          keytool -exportcert -keystore release.keystore -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD -file /tmp/release-cert.der
+          test -s /tmp/release-cert.der
           python3 - <<'PY'
-          import os, pathlib, sys
+          import hashlib, os, pathlib, sys
 
           def escape_prop(val: str, name: str) -> str:
               if "\n" in val or "\r" in val:
@@ -95,6 +98,10 @@ jobs:
               f"keyPassword={escape_prop(os.environ['KEY_PASSWORD'], 'KEY_PASSWORD')}",
           ]
           pathlib.Path("keystore.properties").write_text("\n".join(lines) + "\n", encoding="ascii")
+
+          cert_sha256 = hashlib.sha256(pathlib.Path("/tmp/release-cert.der").read_bytes()).hexdigest()
+          with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out_f:
+              out_f.write(f"cert_sha256={cert_sha256}\n")
           PY
 
       - name: Set up Android SDK and host toolchain
@@ -121,15 +128,45 @@ jobs:
       - name: Stage and verify band-mr-<version>.apk
         env:
           APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          EXPECTED_CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/${APK_NAME}"
           ls -lh "dist/${APK_NAME}"
-          "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/apksigner" verify --print-certs "dist/${APK_NAME}"
-          python3 - "dist/${APK_NAME}" <<'PY'
-          import sys, zipfile
+          python3 - "dist/${APK_NAME}" "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/apksigner" <<'PY'
+          import base64, hashlib, os, re, subprocess, sys, zipfile
 
-          apk_path = sys.argv[1]
+          apk_path, apksigner = sys.argv[1], sys.argv[2]
+          expected_sha = os.environ["EXPECTED_CERT_SHA256"].strip().lower()
+          if not expected_sha:
+              sys.exit("ERROR: EXPECTED_CERT_SHA256 is empty")
+
+          res = subprocess.run(
+              [apksigner, "verify", "--print-certs-pem", apk_path],
+              capture_output=True,
+              text=True,
+          )
+          if res.returncode != 0:
+              sys.stderr.write(res.stdout + res.stderr)
+              sys.exit(f"ERROR: apksigner verification failed with exit code {res.returncode}")
+
+          in_pem = False
+          for line in res.stdout.splitlines():
+              if line.startswith("-----BEGIN CERTIFICATE-----"):
+                  in_pem = True
+              elif line.startswith("-----END CERTIFICATE-----"):
+                  in_pem = False
+              elif not in_pem:
+                  print(line)
+
+          pems = re.findall(
+              r"-----BEGIN CERTIFICATE-----\s*([A-Za-z0-9+/=\s]+?)\s*-----END CERTIFICATE-----",
+              res.stdout,
+          )
+          actual_shas = [hashlib.sha256(base64.b64decode(p)).hexdigest() for p in pems]
+          if actual_shas != [expected_sha]:
+              sys.exit(f"ERROR: APK signing cert mismatch: got {actual_shas}, expected {[expected_sha]}")
+
           required = [
               "lib/arm64-v8a/libbsroformer_jni.so",
               *(f"assets/htp/libggml-htp-{arch}.so" for arch in ("v73", "v75", "v79", "v81", "v85")),
@@ -140,7 +177,7 @@ jobs:
                   info = infos.get(entry)
                   if info is None or info.file_size <= 0:
                       sys.exit(f"ERROR: Missing or empty APK entry: {entry}")
-          print(f"Verified {len(required)} required Hexagon/JNI entries in {apk_path}")
+          print(f"Verified release cert ({expected_sha[:12]}...) and {len(required)} required Hexagon/JNI entries in {apk_path}")
           PY
 
       - name: Upload APK workflow artifact
