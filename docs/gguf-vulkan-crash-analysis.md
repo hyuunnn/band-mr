@@ -1,6 +1,8 @@
 # GGUF Vulkan 분리 크래시 분석 — Vulkan 1.1 기기 (SM-N986N)
 
-> 관찰·분석 기준: 앱 0.1.30 (versionCode 32), 2026-12-16. 코드 위치·동작 설명은 그 시점 기준이며 이후 달라질 수 있다.
+> 관찰·분석 기준: 앱 0.1.30 (versionCode 32), 2026-12-16. 아래 본문과 코드 위치는 그 시점의 크래시 분석 기록이다.
+>
+> **후속 해결 (`b419a56`, 2026-12-20)**: `OpenGgufBackend(kGgufBackendVulkan)`이 `ggml_backend_vk_init` 호출 전에 `ProbeVulkan12Device()`로 물리 GPU의 Vulkan 1.2 및 `timelineSemaphore` 지원을 확인하도록 수정해 SIGSEGV를 사전 차단했다(미지원 기기는 프로세스 종료 없이 `GpuSeparationException`으로 안내). GPU 크래시 마커도 `GpuExecution.kt`(`GPU_ATTEMPT_MARKER_NAME`)로 옮겨 앱 시작 정리(`BandMrApp.cleanUpStaleFiles`)에서 소비한다.
 
 ## 요약
 

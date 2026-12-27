@@ -26,9 +26,9 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 5. **BS-Roformer SW 6스템은 Adreno에서 `ggml-opencl`이 `ggml-vulkan`보다 구간당 약 6배 빠르다(2026-12-14, [7장](#7-bs-roformer-opencl-백엔드-2026-12-14)).**
    - SM-S931N에서 4초 구간 추론이 Vulkan **13.7~29.1초** → OpenCL 중앙값 **3.42초**, 30초 입력 전체가 **189초 → 34.4초**로 줄었다. 3분 입력(60구간) 지속 실행은 열 쓰로틀링을 포함해 **5분 26초**다.
    - CPU 출력 대비 오차도 OpenCL(SNR **69.2~102.6 dB**)이 Vulkan(**46.6~48.1 dB**)보다 작다.
-   - 앱은 설정에서 고른 GPU 방식(Vulkan 기본, OpenCL은 퀄컴 기기에서 선택)으로만 실행하고, 실패하면 다른 방식이나 CPU로 넘기지 않는다. Demucs GGUF는 그래프의 `ROLL` 연산을 `ggml-opencl`이 지원하지 않아 OpenCL로 실행할 수 없다.
+   - 앱은 설정에서 고른 GPU 방식(Vulkan 기본, OpenCL은 퀄컴 기기에서 선택)으로만 실행하고, 실패하면 다른 방식이나 CPU로 넘기지 않는다. Demucs GGUF는 이후 `ROLL` 연산을 제거해 OpenCL 실행이 가능해졌으나, 실측에서 Vulkan보다 15~22% 느리고 GPU 메모리 잔류·`ggml_cl_pad` 스택 UB 부담이 있어 `openCl = false`를 유지한다([9장](#9-demucs-gguf-opencl-백엔드-실측-2026-12-26)).
 
-### 현재 기준 모델·백엔드 선택 가이드
+### 모델·백엔드 선택 가이드 (기준선 `979ba72`, 후속 최적화는 `#22`·`#28` 문서 참고)
 
 | 목적 | 권장 선택 |
 |---|---|
@@ -36,7 +36,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 | 4스템 최고 품질 + 빠른 속도 + 적당한 메모리 | **SCNet-Roformer ONNX + GPU(WebGPU)** (3분 15초 곡 약 2분 01초, 피크 734 MiB) |
 | GPU 미지원/비활성화 기기에서 메모리 부족 방지 | **Demucs GGUF + CPU** (피크 ~700 MiB vs ONNX ~3.5 GiB) |
 | 모델 다운로드 용량·저장 공간 절약 | **Demucs GGUF** (4스템 105 MB / 6스템 74 MB) |
-| BS-Roformer 6스템 사용 | **GGUF + GPU(Adreno는 설정에서 OpenCL 선택, 그 밖은 Vulkan)** (SM-S931N OpenCL 30초 34.4초·피크 562 MiB, Vulkan은 `GGML_VK_MAX_NODES_PER_SUBMIT=20` 적용 후 30초 189초·피크 714 MiB) |
+| BS-Roformer 6스템 사용 | **GGUF + GPU(Adreno는 설정에서 OpenCL 선택, 그 밖은 Vulkan)** (SM-S931N 단독 CLI 기준 OpenCL 30초 34.4초·피크 533~562 MiB vs Vulkan 피크 576 MiB; 앱 내 Vulkan은 2장 기준선 30초 189초·피크 714 MiB이며 `v0.1.35`~`v0.1.36` 최적화 후 비쓰로틀 구간 ~11~12초) |
 
 ---
 
@@ -146,6 +146,8 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
   3. 가중치만 FP16이고 연산 누적은 FP32(`GGML_PREC_F32`)다. GPU에서는 Adreno 830 드라이버가 `VK_KHR_cooperative_matrix`를 노출하지 않아(`matrix cores: none`) FP16 텐서 코어 가속을 받지 못하고, CPU에서는 `arm64-v8a` 호환성을 위해 기본 ISA로 빌드하므로 런타임 SIMD 분기가 강한 ONNX Runtime 대비 FP16 가중치 해제·연산 속도가 크게 떨어진다.
 - **BS-Roformer Vulkan의 최적화 한계**: Adreno 830에서 `matrix cores: none` 상태로 GPU 점유율이 이미 평균 94.0%(활성 95.0%)에 포화되어 있고 파이프라인 오버헤드도 0.3%(`0.63초`)뿐이다. 같은 품질·현재 Vulkan 백엔드 안에서는 추가 단축 여지가 크지 않으며(오버랩을 25%→12.5%로 줄여도 ~14% 수준), 큰 폭의 가속은 Q8 양자화(품질 검증 필요)나 NPU(QNN) 등 다른 백엔드 전환이 필요하다. 이후 추가한 `ggml-opencl` 백엔드는 같은 기기에서 구간당 약 6배 빠르다([7장](#7-bs-roformer-opencl-백엔드-2026-12-14)).
 
+> **기준선 시점 참고 (`979ba72` / `f7ffab7`)**: 위 3장 분석은 2장·3장 측정 당시 구현 기준이다. 이후 Demucs의 `ROLL` 제거·`float` 병렬 STFT·`GGML_LLAMAFILE` CPU 가속 및 BS-Roformer Vulkan 무손실 최적화(−22%, FA −9~10%)는 [추론 최적화 기록](issue-22-inference-optimization.md)·[이슈 #28 기록](issue-28-bs-roformer-vulkan-fa.md)에, Q8_0 기각과 Demucs OpenCL 실측 결과는 아래 [8장](#8-bs-roformer-q8_0과-fp16-비교-2026-12-1416)·[9장](#9-demucs-gguf-opencl-백엔드-실측-2026-12-26)에 정리되어 있다.
+
 ---
 
 ## 4. 분리 결과 파일(WAV) 수치 비교
@@ -220,7 +222,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 | 항목 (SM-S931N, Adreno 830, 드라이버 `0800.64.8`) | Vulkan | OpenCL |
 |---|---|---|
 | 4초 구간 추론 | 13.69 / 21.53 / 29.05 / 19.45초 (앞 4구간) | 중앙값 3.42초 (3.37~3.68초, 10구간) |
-| 30초 입력 추론 합계 | 189초 (2장, 앱 내 측정) | 34.42초 |
+| 30초 입력 추론 합계 | 188.14초 (2장, 앱 내 순수 추론 합계; wall 189.04초) | 34.42초 |
 | 3분 입력(30초 입력 6회 반복, 60구간) | 측정하지 않음 | 326.15초, 구간 중앙값 5.67초 (3.36~8.49초) |
 | 엔진 열기 | 0.3~0.8초 | 커널 캐시 없음 25.7~34.9초, 있음 0.9~1.3초 |
 | 프로세스 피크 RSS | 576 MiB | 533~562 MiB |
@@ -230,7 +232,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 - 3분 입력은 충전 중에 배터리 38.0°C에서 시작해 42.9°C(시스템 발열 단계 2)까지 올랐고, 5구간(3.42초)과 10구간(5.47초) 사이부터 구간당 5~6초로 느려졌다.
 - CPU 기준 출력은 같은 소스를 Mac(arm64)의 ggml CPU 백엔드로 실행한 앞 3구간이다. 입력이 합성음이라 `vocals`·`guitar`·`piano`는 −109 dBFS 이하로 사실상 무음이어서 뺐다. 실제 곡의 스템별 품질 비교는 하지 않았다.
 - 앱 안(14초 합성 입력, 5구간): 커널 캐시가 없는 첫 실행은 첫 구간까지 40.0초, 이후 구간당 약 3.5초였고, 캐시가 생긴 두 번째 실행은 첫 구간까지 5.8초였다. 커널 캐시는 `code_cache/opencl-kernels`에 321개 파일 8.3 MB로 남는다.
-- Demucs 6스템 GGUF는 OpenCL에서 `Unsupported Demucs backend operator: ROLL`로 그래프 검사에서 걸려 실행되지 않는다.
+- Demucs 6스템 GGUF는 OpenCL에서 `Unsupported Demucs backend operator: ROLL`로 그래프 검사에서 걸려 실행되지 않는다. *(이후 `ROLL` 제거 후 OpenCL 실측은 [9장](#9-demucs-gguf-opencl-백엔드-실측-2026-12-26) 참고)*
 - `ggml-opencl`은 Adreno와 Intel GPU만 지원한다. 다른 Adreno 세대·드라이버에서는 측정하지 않았다.
 - OpenCL은 엔진을 닫아도 GPU 메모리를 돌려주지 않는다(2026-12-16, 독립 실행 파일, `dumpsys gpu --gpumem`). 장치 조회 뒤 16 MB, 엔진을 열면 412 MB, 추론 중 900~1,160 MB, 엔진을 닫은 뒤 436 MB였고 한 프로세스에서 두 번째로 열고 닫아도 같았다. Vulkan은 닫으면 26 MB로 돌아온다. `ggml-opencl`이 컨텍스트·커널·사전 할당 버퍼(약 395 MB)를 프로세스 수명으로 잡고 해제 API를 두지 않기 때문이다. 대신 같은 프로세스의 두 번째 열기는 2.0초다.
 
@@ -271,7 +273,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 
 [추론 최적화 기록](issue-22-inference-optimization.md)에서 `htdemucs.cpp`의 `ROLL` 연산을 `ggml_pad_ext`로 제거한 뒤, Demucs GGUF(6스템·4스템)도 OpenCL에서 BS-Roformer처럼 빨라지는지 `SM-S931N` 실기기에서 검증했다. 앱과 동일한 NDK Release 플래그·정적 `ggml`(`4b326040`)·`GGML_VK_MAX_NODES_PER_SUBMIT=20`·`segment=262144`·`threads=4`로 독립 실행 파일을 링크해 결정론적 44.1 kHz 스테레오 합성 입력 3구간을 측정했다.
 
-**결론: Demucs GGUF는 OpenCL을 켜지 않는다(`ModelRuntime.GGML_DEMUCS`의 `openCl = false` 유지).** 출력 손상은 없으나 Vulkan보다 오히려 **15~22% 더 느리고**, 종료 후 GPU 메모리 잔류(~436 MiB)와 핀 고정 `ggml-opencl`의 `ggml_cl_pad` 스택 UB 부담만 늘어난다.
+**결론: Demucs GGUF는 OpenCL을 켜지 않는다(`ModelRuntime.GGML_DEMUCS`의 `openCl = false` 유지).** 출력 손상은 없으나 Vulkan보다 오히려 **15~22% 더 느리고**, 종료 후 GPU 메모리 잔류(~436 MB)와 핀 고정 `ggml-opencl`의 `ggml_cl_pad` 스택 UB 부담만 늘어난다.
 
 ### 9.1 속도·메모리 비교 (`SM-S931N`)
 
@@ -299,4 +301,4 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 *(합성 입력의 6스템 3~5번 스템은 신호 진폭 자체가 ~`1e-4` 수준이라 절대 오차는 OpenCL `≤6.5e-5`, Vulkan `≤1.5e-4`로 청감상 무음이다.)*
 
 - **출력 손상 없음**: 모든 스템에서 `non_finite = 0`이며, CPU 대비 오차는 Vulkan과 동등하거나 소폭 더 작다.
-- **`ggml_cl_pad` 스택 UB 확인**: 핀 고정 `ggml-opencl.cpp:22157-22202`는 4바이트 `int` 스트라이드(`s_nb0..3`, `d_nb0..3`)를 `clSetKernelArg(..., sizeof(cl_ulong), ...)`으로 넘겨 스택 4바이트 초과 읽기 UB가 존재한다. 이번 실측에서 출력이 깨지지 않은 이유는 커널(`pad.cl:27-28`)이 인덱스 계산을 32비트 `uint`로 절단해 리틀엔디언 arm64의 상위 32비트 쓰레기 값이 마스킹됐기 때문이며, UB 자체가 해소된 것은 아니다. 향후 `ggml` 업그레이드나 패치로 UB를 고치더라도 Vulkan 대비 속도 열세와 프로세스 수명 GPU 메모리 잔류(~436 MiB) 때문에 Demucs OpenCL 개방은 실익이 없다.
+- **`ggml_cl_pad` 스택 UB 확인**: 핀 고정 `ggml-opencl.cpp:22157-22202`는 4바이트 `int` 스트라이드(`s_nb0..3`, `d_nb0..3`)를 `clSetKernelArg(..., sizeof(cl_ulong), ...)`으로 넘겨 스택 4바이트 초과 읽기 UB가 존재한다. 이번 실측에서 출력이 깨지지 않은 이유는 커널(`pad.cl:27-28`)이 인덱스 계산을 32비트 `uint`로 절단해 리틀엔디언 arm64의 상위 32비트 쓰레기 값이 마스킹됐기 때문이며, UB 자체가 해소된 것은 아니다. 향후 `ggml` 업그레이드나 패치로 UB를 고치더라도 Vulkan 대비 속도 열세와 프로세스 수명 GPU 메모리 잔류(~436 MB) 때문에 Demucs OpenCL 개방은 실익이 없다.

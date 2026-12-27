@@ -18,7 +18,7 @@
 | **`perf/bs-roformer-mask-cpu`** (`ec0c762`, PR #25) | BS-Roformer MaskEstimator 연속 입력(Vulkan/CPU) + CPU/iSTFT/JNI | **반영 완료 (`v0.1.35`)** | **3백엔드 모두 100% 비트 동일** (`0 byte`, `0 LSB`) | **Vulkan −22.0%** (`cpu_sec` 5×↓), **CPU −9.7%**, **OpenCL 평균 −19~33 ms/청크** (`get` 평균 3.5×↓), 독립 CLI 피크 RAM **−8~9 MiB** | **반영 완료** (3백엔드 모두 무손실 단축·RAM 절감) |
 | **`perf/ggml-llamafile`** (`228bbde`, PR #26) | `CMakeLists.txt` `GGML_LLAMAFILE=ON` (CPU NEON GEMM) | **반영 완료 (`v0.1.35`)** | 전 모델 **`max 1 LSB`**, 활성 **SNR 102.9~133.5 dB** | **BS-Roformer CPU 2.14× (−53.2%)**, **Demucs 6s CPU 1.41× (−29.0%)**, **Demucs 4s CPU 1.12× (`cpu_sec` −20.2%)**, RAM 변화 0, 바이너리 +68 KB | **반영 완료** (CMake 1줄, 기본 ISA 유지, CPU 대폭 단축) |
 | `BeatAnalyzer` 경량화 | `BeatAnalyzer.kt` 4스레드 + 홀수 탭 FIR | 미진행 (현 속도 충분) | — | — | 보류 |
-| 보류 GPU 그래프 항목 | Demucs `conv_2d_direct` / `flash_attn_ext` / OpenCL, BS-Roformer `glu_b cont` / 2D 평탄화 | **후속 검증 완료** ([#28](https://github.com/hyuunnn/band-mr/issues/28)) | — | — | 후속 이슈 #27·#28로 이관 |
+| 보류 GPU 그래프 항목 | Demucs `conv_2d_direct` / `flash_attn_ext` / OpenCL, BS-Roformer `glu_b cont` / 2D 평탄화 | **후속 검증 완료** ([#27](https://github.com/hyuunnn/band-mr/issues/27)·[#28](https://github.com/hyuunnn/band-mr/issues/28)) | — | — | 실측 기각 확정 (6장 참고; Vulkan FA 연속화만 #28 채택) |
 
 ### 제외 / 금지 항목 (재검토 방지)
 
@@ -59,6 +59,7 @@
 - **`ggml_conv_2d_direct` 전환 (보류)**: 단일 최대 216 MiB(청크당 ~1.25 GiB) `im2col` 트래픽 제거 잠재력은 크나, Vulkan `coopmat1` 경로가 `ggml_prec_set_acc(F32)`를 무시하고 **FP16 누산(`f16acc`)**을 강제하며 `dconv` 좁은 채널(`OC=6, 12, 24`)에서 `BS_K=64` 타일 낭비 가능성이 있음 → 별도 브랜치로 실기기 SNR·속도 A/B 검증 후 결정.
 - **`ggml_flash_attn_ext` 적용 (보류)**: `kq` 트래픽(청크당 2.88 GiB, 단일 128 MiB) 절감 여지가 크나, OpenCL FA가 6스템 `hd=48`을 미지원(`{40, 64, 80, ...}`만 지원) → `supports_op` 기반 폴백 분기 및 실기기 SNR·속도 검증 필요.
 - **Demucs OpenCL 개방 (`ModelCatalog.kt` `openCl = false` 유지, 보류)**: `ROLL` 제거로 그래프 검증 1차 차단자는 사라졌으나, 핀 고정 `ggml-opencl.cpp:22157-22202` `ggml_cl_pad`의 `int`→`sizeof(cl_ulong)` 스택 UB, `dconv` 소형 `MUL_MAT`의 GEMV 폴백, 엔진 종료 후 ~436 MB GPU 메모리 잔류 트레이드오프를 실기기 검증 후 결정.
+  - *(후속 결과: 위 보류 3건은 2026-12-26 실기기 검증에서 모두 기각 확정 — [6장](#6-보류--기각-확정-항목-최종-정리) 참고.)*
 - **추가 기각 2건**:
   - `group_norm_rows()` 입력 `p = ggml_cont(permute(x, ...))` (`L108`): `GROUP_NORM`이 연속 입력 필수라 제거 불가.
   - `attention()`의 `q`/`k` `heads()` `ggml_cont` (`L219-220`): 제거해도 Vulkan/OpenCL `mul_mat` 내부에서 `copy_to_contiguous`를 재실행해 절감 효과 0.
@@ -220,7 +221,7 @@
 
 1. **MaskEstimator 입력 1회 연속화 (`model.h`, `model.cpp`)**:
    - 루프 진입 전 1회 `ggml_cont(permute(input, 0, 2, 1, 3))`(`[D, T, F, B]`)로 372개 `mlp.0` 입력을 연속화해 Vulkan의 372회 `y_needs_reformat` 복사 셰이더와 CPU의 비연속 스트라이드 우회를 제거.
-   - **실기기 검증으로 밝혀진 OpenCL 예외 처리 (`backend_kind_ != kGgufBackendOpenCl`)**: Adreno OpenCL에서는 `band_in`이 연속이 되면 372개 `mlp.0` 행렬곱이 모두 `adreno_xmem`(`ggml-opencl.cpp:25611-25777`)으로 전환되어 호출마다 `CL_HALF_FLOAT` 이미지 2개·버퍼 1개 생성/해제 오버헤드로 **오히려 `graph`가 +55~130 ms 악화되고 출력 비트 일치도 깨짐(SNR 65.2~71.7 dB)**. OpenCL에서만 기존 비연속 뷰를 유지하도록 분기해 3백엔드 모두 무손실 이득을 달성.
+   - **실기기 검증으로 밝혀진 OpenCL 예외 처리 (`backend_kind_ != kGgufBackendOpenCl`)**: Adreno OpenCL에서는 `band_in`이 연속이 되면 372개 `mlp.0` 행렬곱이 모두 `adreno_xmem`(`ggml-opencl.cpp:25611-25773`)으로 전환되어 호출마다 `CL_HALF_FLOAT` 이미지 2개·버퍼 1개 생성/해제 오버헤드로 **오히려 `graph`가 +55~130 ms 악화되고 출력 비트 일치도 깨짐(SNR 65.2~71.7 dB)**. OpenCL에서만 기존 비연속 뷰를 유지하도록 분기해 3백엔드 모두 무손실 이득을 달성.
 2. **CPU 후처리·iSTFT·JNI 버퍼 재사용 (`inference.h`, `inference.cpp`, `stft.h`, `bsroformer_jni.cpp`)**:
    - `EnsureChannelFreqMaps` 사전 매핑 + Pass-1 루프 역전(`t`-외부/`f`-내부)으로 34 MB `mask_output`을 순차 읽기로 전환(부동소수점 누적 순서 유지 → 비트 동일).
    - `compute_istft`의 `frames_time_domain`(청크당 ~34 MB 복사) 제거(IFFT 직후 직접 overlap-add) + `EnsureIstftWindowSum` 1회 캐시 + `make_padded_window` 헬퍼 통합 + `n_frames <= 0 || expected_len <= 0` 통일.
@@ -257,7 +258,7 @@
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | **분기 전 진단** (34.7~37.1℃) | `main` (`cl_1, cl_4`) | 6,134 | 3,037.2~3,042.0 | 12.6~16.8 | 96.1~117.2 | 3,164.4~3,186.6 | 2.19~2.89 | 535.7~541.0 |
 | **분기 전 진단** | `opt(prepack=true)` (`cl_2, cl_3`) | 6,136 | **3,092.9~3,169.4 (+55~130 ms 악화)** | **1.4~1.5** | 91.0~105.3 | 3,205.7~3,290.6 *(악화)* | 3.63~3.64 *(+1s)* | 527.2~531.9 |
-| **분기 전 진단** | `opt` + `XMEM_GEMM=0` (`cl_noxmem`) | 6,136 | 3,047.5~3,051.4 | 7.2~7.3 | 143.7~166.5 | 3,218.7~3,245.2 *(별도 2구간 실행 시 graph 5.9~7.1s 급증)* | 2.33 | 527.2 |
+| **분기 전 진단** | `opt` + `GGML_OPENCL_ADRENO_XMEM_GEMM=0` (`cl_noxmem`) | 6,136 | 3,047.5~3,051.4 | 7.2~7.3 | 143.7~166.5 | 3,218.7~3,245.2 *(별도 2구간 실행 시 graph 5.9~7.1s 급증)* | 2.33 | 527.2 |
 | **최종 분기 적용** (38.1~39.6℃) | `main` (`cl_fix_1, cl_fix_4`) | 6,134 | 3,039.9~3,043.3 | 16.4~19.5 | 172.7~218.2 | 3,255.8~3,306.8 | 2.91~3.67 | 536.1~536.8 |
 | **최종 분기 적용** | **`opt` (`cl_fix_2, cl_fix_3`)** | 6,134 | **3,037.4~3,097.3** *(안정 3,037.4~3,039.9)* | **4.2~6.4 (평균 3.5×↓)** | **162.9~188.2** | **3,233.6~3,287.5 (평균 −19~33 ms, 안정 구간 −20~50 ms)** | 3.24~3.44 | **526.9~527.3 (−9.3 MiB)** |
 
@@ -318,7 +319,7 @@
 ## 6. 보류 / 기각 확정 항목 (최종 정리)
 
 - **`BeatAnalyzer` 경량화 (보류)**: 현 기본 2스레드 속도로 체감 불편이 없어 미진행.
-- **Demucs OpenCL 개방 (기각 확정, 2026-12-26)**: `SM-S931N` 실측 결과 출력 손상은 없으나(`non_finite=0`, SNR ~67 dB) Vulkan보다 15~22% 느리고(6스템 2.23s vs 2.66s, 4스템 2.52s vs 2.89s) 종료 후 ~436 MiB GPU 메모리 잔류·`ggml_cl_pad` 스택 UB 부담만 있어 개방하지 않는다. 상세 실측은 [`docs/onnx-gguf-runtime-benchmark.md`](onnx-gguf-runtime-benchmark.md) 9장.
+- **Demucs OpenCL 개방 (기각 확정, 2026-12-26)**: `SM-S931N` 실측 결과 출력 손상은 없으나(`non_finite=0`, SNR ~67 dB) Vulkan보다 15~22% 느리고(6스템 2.23s vs 2.66s, 4스템 2.52s vs 2.89s) 종료 후 ~436 MB GPU 메모리 잔류·`ggml_cl_pad` 스택 UB 부담만 있어 개방하지 않는다. 상세 실측은 [`docs/onnx-gguf-runtime-benchmark.md`](onnx-gguf-runtime-benchmark.md) 9장.
 - **후속 GPU 그래프 항목 (이슈 #27·#28 실측 기각 확정)**:
   - Demucs `ggml_conv_2d_direct` (Vulkan/CPU) · `ggml_flash_attn_ext` (Vulkan): 실측 역효과(+14~193% 느림) 및 6스템 `hd=48` Vulkan `ErrorDeviceLost` 크래시.
   - BS-Roformer Transformer 2D 평탄화 · `glu_b cont` 등: Vulkan FA 입력(`Q/K/V`) 연속화([이슈 #28 기록](issue-28-bs-roformer-vulkan-fa.md) 채택) 제외 단독 이득 1.5~3% 대비 OOB·`adreno_xmem`·0-bit 깨짐 부담 과다.

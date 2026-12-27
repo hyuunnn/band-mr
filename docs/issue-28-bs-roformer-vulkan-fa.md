@@ -2,7 +2,7 @@
 
 - **관련 이슈**: [#28 v0.1.35 이후 남은 고효율 최적화 2건 (BS-Roformer Vulkan FA 연속화 · AudioDecode 박싱 제거)](https://github.com/hyuunnn/band-mr/issues/28)
 - **선행 기록**: [`docs/issue-22-inference-optimization.md`](issue-22-inference-optimization.md) · [`docs/onnx-gguf-runtime-benchmark.md`](onnx-gguf-runtime-benchmark.md)
-- **기준 커밋**: `94bcf5f` (`main`, `v0.1.35` 최적화 반영 상태) · **브랜치**: `perf/issue-28`
+- **기준 커밋**: `94bcf5f` (`main`, `v0.1.35` 최적화 반영 상태) · **브랜치**: `perf/issue-28` → PR #29 (`3b9924c`) 반영 완료 (`v0.1.36`)
 - **핀 고정 `ggml` 커밋**: `4b326040f9303c302abf1ab9703261be2286b167`
 - **실기기 검증 환경**: 갤럭시 S25 (`SM-S931N`, Android 17, `CP2A.260605.016.S931NKSSEDZL2`, `SM8750` Snapdragon 8 Elite / Adreno 830)
 - **검증 일시**: 2026-12-26
@@ -13,8 +13,8 @@
 
 | 항목 | 수정 범위 | 출력 일치성 | `SM-S931N` 실기기 전후 실측 요약 | 판정 |
 |---|---|---|---|---|
-| **① BS-Roformer Vulkan 전용 FA `Q/K/V` 연속화** | `app/src/main/cpp/bs_roformer/src/model.cpp` (`+15 / -3`줄), `AGENTS.md` (`+1`줄) | **3백엔드 전수 0-bit 동일** (`0 byte`, `0 LSB`, `SNR = ∞`) | Vulkan FA 커널 **1.85× 단축**, 비쓰로틀 청크 **−1.19~1.35초 (−8.9~10.6%)** (35.2℃ 고온 −7.0%), `VmHWM` ±1 MiB, 첫 구간 TDR 0건, OpenCL·CPU 무회귀 | **채택 확정** |
-| **② `AudioDecode` `LinearResampler` 박싱 제거** | `AudioDecode.kt` (`+65 / -30`줄), `AudioDecodeSinkTest.kt` (`+44 / -4`줄) | **전 레이트 0-bit 동일** (2,116만 8,000 short 전수 일치) | 4분 스테레오 ART 실측: **48k→44.1k `988.7 → 285.8 ms` (3.46×)** · 힙 할당 **`1,295.4 → 0.38 MiB` (−99.97%)** · GC `62~66회 → 0~1회`; **44.1k→44.1k `817.5 → 105.9 ms` (7.72×)** · 힙 할당 **`1,276~1,315 → 0.03~0.06 MiB` (−99.99%)** | **채택 확정** |
+| **① BS-Roformer Vulkan 전용 FA `Q/K/V` 연속화** | `app/src/main/cpp/bs_roformer/src/model.cpp` (`+15 / -3`줄), `AGENTS.md` (`+1`줄) | **3백엔드 전수 0-bit 동일** (`0 byte`, `0 LSB`, `SNR = ∞`) | Vulkan FA 커널 **1.85× 단축**, 비쓰로틀 청크 **−1.19~1.35초 (−8.9~10.6%)** (35.2℃ 고온 −7.0%), `VmHWM` ±1 MiB, 첫 구간 TDR 0건, OpenCL·CPU 무회귀 | **반영 완료 (`v0.1.36`)** |
+| **② `AudioDecode` `LinearResampler` 박싱 제거** | `AudioDecode.kt` (`+65 / -30`줄), `AudioDecodeSinkTest.kt` (`+44 / -4`줄) | **전 레이트 0-bit 동일** (2,116만 8,000 short 전수 일치) | 4분 스테레오 ART 실측: **48k→44.1k `988.7 → 285.8 ms` (3.46×)** · 힙 할당 **`1,295.4 → 0.38 MiB` (−99.97%)** · GC `62~66회 → 0~1회`; **44.1k→44.1k `817.5 → 105.9 ms` (7.72×)** · 힙 할당 **`1,276~1,315 → 0.03~0.06 MiB` (−99.99%)** | **반영 완료 (`v0.1.36`)** |
 
 ---
 
@@ -165,7 +165,7 @@
 
 ## 6. 최종 판정
 
-**2건 모두 채택 확정.**
+**2건 모두 채택 확정 · `v0.1.36` (PR #29) 반영 완료.**
 
 - **① BS-Roformer Vulkan FA `Q/K/V` 연속화**: 1개 파일 `+15/-3`줄로 3백엔드 출력 **0-bit 동일**, 피크 RAM 변화 없음, 첫 구간 TDR 0건을 유지하면서 Vulkan FA 커널 **1.85×**, 전체 비쓰로틀 청크 **−8.9~10.6%** 단축.
 - **② `AudioDecode` `LinearResampler` 박싱 제거**: 출력 프레임당 힙 객체 8개 → 0개로 줄여 `SM-S931N` ART 4분 곡 기준 **3.46×(48k→44.1k) ~ 7.72×(44.1k→44.1k)** 단축, 힙 할당 **~1.3 GiB → <0.4 MiB(−99.97% 이상)** 감소, 출력 **0-bit 동일**.
