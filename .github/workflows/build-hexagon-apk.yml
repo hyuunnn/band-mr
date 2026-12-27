@@ -18,10 +18,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install JDK 17 and ensure host c++ compiler
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure host c++ compiler
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends openjdk-17-jdk-headless g++
           if ! command -v c++ >/dev/null 2>&1; then
             ln -sf "$(command -v clang++ || command -v g++)" /usr/bin/c++
           fi
@@ -36,7 +40,6 @@ jobs:
           mv /tmp/ct/cmdline-tools /opt/android-sdk/cmdline-tools/latest
           rm -rf /tmp/cmdline-tools.zip /tmp/ct
           ln -sfn "${ANDROID_NDK_ROOT}" /opt/android-sdk/ndk/29.0.14206865
-          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
           yes | /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk --licenses >/dev/null || true
           /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk \
             "platforms;android-37.0" \
@@ -45,7 +48,6 @@ jobs:
 
       - name: Run unit tests and assembleDebug APK with Hexagon NPU (v73..v85)
         env:
-          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
           ANDROID_HOME: /opt/android-sdk
         run: |
           chmod +x ./gradlew
