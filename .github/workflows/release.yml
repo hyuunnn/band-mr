@@ -1,0 +1,110 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: "Optional release tag (e.g. v0.1.39) to upload band-mr-<version>.apk to GitHub Releases. Leave empty to build artifact only."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/snapdragon-toolchain/arm64-android:v0.8
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure host c++ compiler
+        run: |
+          if ! command -v c++ >/dev/null 2>&1; then
+            ln -sf "$(command -v clang++ || command -v g++)" /usr/bin/c++
+          fi
+
+      - name: Set up Android SDK and link container NDK r29
+        run: |
+          mkdir -p /opt/android-sdk/cmdline-tools /opt/android-sdk/ndk
+          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/ct
+          mv /tmp/ct/cmdline-tools /opt/android-sdk/cmdline-tools/latest
+          rm -rf /tmp/cmdline-tools.zip /tmp/ct
+          ln -sfn "${ANDROID_NDK_ROOT}" /opt/android-sdk/ndk/29.0.14206865
+          yes | /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk --licenses >/dev/null || true
+          /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk \
+            "platforms;android-37.0" \
+            "build-tools;36.0.0" \
+            "cmake;3.31.6"
+
+      - name: Restore release signing keystore from secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "ERROR: KEYSTORE_BASE64 secret is not configured." >&2
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > release.keystore
+          printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+
+      - name: Run unit tests and assembleRelease APK
+        env:
+          ANDROID_HOME: /opt/android-sdk
+          LANG: C.UTF-8
+          LC_ALL: C.UTF-8
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
+
+      - name: Stage and verify band-mr-<version>.apk
+        id: stage
+        run: |
+          VERSION=$(python3 -c 'import re, pathlib; m=re.search(r"versionName\s*=\s*\"([^\"]+)\"", pathlib.Path("app/build.gradle.kts").read_text()); print(m.group(1))')
+          APK_NAME="band-mr-${VERSION}.apk"
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/${APK_NAME}"
+          ls -lh "dist/${APK_NAME}"
+          /opt/android-sdk/build-tools/36.0.0/apksigner verify --print-certs "dist/${APK_NAME}"
+          for arch in v73 v75 v79 v81 v85; do
+            unzip -l "dist/${APK_NAME}" | grep -q "assets/htp/libggml-htp-${arch}.so"
+          done
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: band-mr-${{ steps.stage.outputs.version }}
+          path: dist/${{ steps.stage.outputs.apk_name }}
+          retention-days: 14
+
+      - name: Publish APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.publish_tag }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.publish_tag }}
+          files: dist/${{ steps.stage.outputs.apk_name }}
+          generate_release_notes: true
+
+      - name: Clean up signing secrets
+        if: always()
+        run: rm -f release.keystore keystore.properties

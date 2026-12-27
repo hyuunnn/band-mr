@@ -120,7 +120,7 @@
 
 ### 6.2 빌드·단위 테스트 및 실기기 설치 검증
 - **macOS 로컬 무회귀 검증**: `./gradlew :app:testDebugUnitTest :app:assembleDebug` 통과(`testDemucsStftNative`, `GpuExecutionTest`, `GgufSeparatorTest`, `SettingsStoreTest` 포함).
-- **GitHub Actions 풀스택 Release APK 빌드** (`.github/workflows/build-hexagon-apk.yml`, `run 52116128108`):
+- **GitHub Actions 풀스택 Release APK 빌드** (`.github/workflows/release.yml`, 초기 검증 `run 52116128108`):
   - `ghcr.io/snapdragon-toolchain/arm64-android:v0.8`에서 `./gradlew :app:testDebugUnitTest :app:assembleRelease` 통과(10분 5초).
   - 생성된 `app-release.apk`(96 MiB)에 `lib/arm64-v8a/libbsroformer_jni.so`와 `assets/htp/libggml-htp-v{73,75,79,81,85}.so` 5종 번들 확인.
 - **실기기 업데이트 설치 (`SM-S931N`)**: 로컬 서명 키(`~/.android/debug.keystore`, 기존 `0.1.38`과 동일 서명)로 재서명 후 `adb install -r`로 기존 데이터 유지 업데이트 설치 및 `MainActivity` 정상 기동 확인.
