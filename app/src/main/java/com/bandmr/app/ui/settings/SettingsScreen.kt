@@ -275,7 +275,11 @@ private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
                                     unavailableMessage = if (available) {
                                         null
                                     } else {
-                                        "이 기기에서는 ${method.label}을(를) 사용할 수 없어요."
+                                        when (method) {
+                                            GpuMethod.OPENCL -> "이 기기에서는 OpenCL을 사용할 수 없어요."
+                                            GpuMethod.HEXAGON -> "이 기기에서는 Hexagon NPU를 사용할 수 없어요."
+                                            GpuMethod.VULKAN -> null
+                                        }
                                     }
                                     if (available) Locator.settings.setGpuMethod(method)
                                 } finally {

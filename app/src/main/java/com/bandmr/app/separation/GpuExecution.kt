@@ -11,10 +11,10 @@ internal enum class ExecutionBackend(val stageSuffix: String) {
     NPU(" (NPU)"),
 }
 
-/** GPU 가속을 켠 분리가 GPU에서 실패했다. [message]를 그대로 사용자에게 보인다. */
+/** 하드웨어 가속(GPU·NPU)을 켠 분리가 실패했다. [message]를 그대로 사용자에게 보인다. */
 internal class GpuSeparationException(cause: Throwable?) : IllegalStateException(MESSAGE, cause) {
     companion object {
-        const val MESSAGE = "GPU로 분리하지 못했습니다. 설정에서 GPU 가속을 끄면 CPU로 분리할 수 있습니다"
+        const val MESSAGE = "하드웨어 가속으로 분리하지 못했습니다. 설정에서 하드웨어 가속을 끄면 CPU로 분리할 수 있습니다"
     }
 }
 

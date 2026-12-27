@@ -78,6 +78,14 @@ jobs:
         id: stage
         run: |
           VERSION=$(python3 -c 'import re, pathlib; m=re.search(r"versionName\s*=\s*\"([^\"]+)\"", pathlib.Path("app/build.gradle.kts").read_text()); print(m.group(1))')
+          case "${GITHUB_REF}" in
+            refs/tags/v*)
+              if [ "v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
+                echo "ERROR: Tag ${GITHUB_REF_NAME} does not match app/build.gradle.kts versionName (${VERSION})." >&2
+                exit 1
+              fi
+              ;;
+          esac
           APK_NAME="band-mr-${VERSION}.apk"
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/${APK_NAME}"
