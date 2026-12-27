@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -49,6 +49,8 @@ jobs:
       - name: Run unit tests and assembleDebug APK with Hexagon NPU (v73..v85)
         env:
           ANDROID_HOME: /opt/android-sdk
+          LANG: C.UTF-8
+          LC_ALL: C.UTF-8
         run: |
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
