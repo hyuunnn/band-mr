@@ -20,11 +20,11 @@ class ReferenceTonePlayer {
     private val lock = Any()
     private val generation = AtomicInteger(0)
     private var activeTrack: AudioTrack? = null
-    private var worker: Thread? = null
+    private val chimePcm: ShortArray by lazy { synthesizeChime() }
 
     /**
      * [frequencyHz]의 기준음을 [durationMs] 동안 재생한다.
-     * 재생이 끝나거나 취소되면 [onDone]이 호출된다.
+     * 재생이 정상 완료되면 [onDone]이 호출된다.
      */
     fun playReferenceTone(
         frequencyHz: Double,
@@ -32,14 +32,12 @@ class ReferenceTonePlayer {
         onDone: (() -> Unit)? = null,
     ) {
         if (frequencyHz <= 0.0) return
-        val pcm = synthesizePluck(frequencyHz, durationMs)
-        playPcm(pcm, onDone)
+        playAsync(onDone) { synthesizePluck(frequencyHz, durationMs) }
     }
 
     /** 정음 완료 시 짧고 은은한 2음 확인 차임 */
     fun playTunedChime() {
-        val pcm = synthesizeChime()
-        playPcm(pcm, onDone = null)
+        playAsync(onDone = null) { chimePcm }
     }
 
     fun stop() {
@@ -49,16 +47,21 @@ class ReferenceTonePlayer {
         }
     }
 
-    private fun playPcm(pcm: ShortArray, onDone: (() -> Unit)?) {
+    private fun playAsync(onDone: (() -> Unit)?, synthesize: () -> ShortArray) {
         val token = generation.incrementAndGet()
         synchronized(lock) {
             releaseTrackLocked()
         }
         val thread = Thread({
-            var track: AudioTrack? = null
+            var created: AudioTrack? = null
+            var published = false
             try {
+                if (generation.get() != token) return@Thread
+                val pcm = synthesize()
+                if (generation.get() != token) return@Thread
+
                 val byteLength = pcm.size * 2
-                val created = AudioTrack.Builder()
+                val audioTrack = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -75,25 +78,18 @@ class ReferenceTonePlayer {
                     .setTransferMode(AudioTrack.MODE_STATIC)
                     .setBufferSizeInBytes(byteLength)
                     .build()
+                created = audioTrack
 
-                if (generation.get() != token) {
-                    created.release()
-                    return@Thread
-                }
-                val written = created.write(pcm, 0, pcm.size)
-                if (written <= 0) {
-                    created.release()
-                    return@Thread
-                }
+                if (generation.get() != token) return@Thread
+                val written = audioTrack.write(pcm, 0, pcm.size)
+                if (written <= 0) return@Thread
+
                 synchronized(lock) {
-                    if (generation.get() != token) {
-                        created.release()
-                        return@Thread
-                    }
-                    activeTrack = created
+                    if (generation.get() != token) return@Thread
+                    activeTrack = audioTrack
+                    published = true
+                    audioTrack.play()
                 }
-                track = created
-                created.play()
 
                 // MODE_STATIC 재생이 끝날 때까지 대기 (중단 요청 시 즉시 탈출)
                 val waitMs = (pcm.size * 1000L) / SAMPLE_RATE + 40L
@@ -105,10 +101,12 @@ class ReferenceTonePlayer {
                 // 오디오 트랙 초기화·중단 예외는 조용히 정리
             } finally {
                 synchronized(lock) {
-                    if (activeTrack === track) {
-                        releaseTrackLocked()
+                    if (published) {
+                        if (activeTrack === created) {
+                            releaseTrackLocked()
+                        }
                     } else {
-                        runCatching { track?.release() }
+                        runCatching { created?.release() }
                     }
                 }
                 if (generation.get() == token) {
@@ -116,15 +114,13 @@ class ReferenceTonePlayer {
                 }
             }
         }, "TunerTone")
-        worker = thread
         thread.start()
     }
 
     private fun releaseTrackLocked() {
         val t = activeTrack ?: return
         activeTrack = null
-        runCatching { t.pause() }
-        runCatching { t.flush() }
+        runCatching { t.stop() }
         runCatching { t.release() }
     }
 
@@ -181,11 +177,8 @@ class ReferenceTonePlayer {
 
             for (i in 0 until totalSamples) {
                 val t = i.toDouble() / SAMPLE_RATE
-                var v = 0.0
-                if (i < split + (SAMPLE_RATE * 0.08).toInt()) {
-                    val env1 = min(1.0, i / (SAMPLE_RATE * 0.006)) * exp(-18.0 * t)
-                    v += sin(twoPi * f1 * t) * env1
-                }
+                val env1 = min(1.0, i / (SAMPLE_RATE * 0.006)) * exp(-18.0 * t)
+                var v = sin(twoPi * f1 * t) * env1
                 if (i >= split) {
                     val t2 = (i - split).toDouble() / SAMPLE_RATE
                     val env2 = min(1.0, (i - split) / (SAMPLE_RATE * 0.006)) * exp(-14.0 * t2)

@@ -112,4 +112,45 @@ class PitchDetectorTest {
         val noise = FloatArray(detector.windowSize) { (rng.nextFloat() * 2f - 1f) * 0.25f }
         assertNull("White noise should not produce a pitch", detector.detect(noise).frequencyHz)
     }
+
+    @Test
+    fun detectsFlatA0AndLowBassWithHighFrequencyRipple() {
+        val detector = PitchDetector(sampleRate = 48_000)
+
+        // A0(27.5Hz)보다 플랫된 25.5Hz도 24Hz 하한 내에서 정확히 검출
+        val flatA0 = synthTone(25.5, 48_000, detector.windowSize, harmonics = doubleArrayOf(0.5, 1.0, 0.7))
+        val flatA0Result = detector.detect(flatA0)
+        assertNotNull("Expected detection for flat A0 (25.5 Hz)", flatA0Result.frequencyHz)
+        assertTrue(
+            "Flat A0 error too large: ${flatA0Result.frequencyHz}",
+            abs(TunerTheory.centsBetween(flatA0Result.frequencyHz!!, 25.5)) < 2.5f,
+        )
+
+        // 고주파 성분이 섞여 다수의 양의 로브가 생겨도 5현 베이스 B0(30.87Hz) 피크가 잘리지 않는다
+        val b0 = 30.8677
+        val base = synthTone(b0, 48_000, detector.windowSize, harmonics = doubleArrayOf(0.4, 1.0, 0.7, 0.4))
+        val rng = Random(7)
+        for (i in base.indices) {
+            base[i] += (rng.nextFloat() * 2f - 1f) * 0.04f
+        }
+        val b0Result = detector.detect(base)
+        assertNotNull("Expected B0 detection with noise", b0Result.frequencyHz)
+        assertTrue(
+            "B0 with noise error too large: ${b0Result.frequencyHz}",
+            abs(TunerTheory.centsBetween(b0Result.frequencyHz!!, b0)) < 2.5f,
+        )
+    }
+
+    @Test
+    fun referenceToneAndChimeSynthesisStayWithinRange() {
+        val pluck = ReferenceTonePlayer.synthesizePluck(41.2034, ReferenceTonePlayer.REFERENCE_DURATION_MS)
+        assertTrue(pluck.isNotEmpty())
+        assertTrue(pluck.any { it != 0.toShort() })
+        assertTrue(pluck.all { it > Short.MIN_VALUE && it < Short.MAX_VALUE })
+
+        val chime = ReferenceTonePlayer.synthesizeChime()
+        assertTrue(chime.isNotEmpty())
+        assertTrue(chime.any { it != 0.toShort() })
+        assertTrue(chime.all { it > Short.MIN_VALUE && it < Short.MAX_VALUE })
+    }
 }

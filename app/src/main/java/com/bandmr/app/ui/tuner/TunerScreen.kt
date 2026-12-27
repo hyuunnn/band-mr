@@ -93,6 +93,7 @@ import com.bandmr.app.ui.components.DesignBackdrop
 import com.bandmr.app.ui.components.StatusBadge
 import com.bandmr.app.ui.components.StudioPanel
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -278,7 +279,7 @@ fun TunerScreen() {
                     cents = state.cents,
                     active = state.active,
                     inTune = state.inTune,
-                    inputLevel = state.inputLevel,
+                    inputLevelFlow = engine.inputLevel,
                     listening = state.listening,
                     palette = palette,
                 )
@@ -366,12 +367,15 @@ fun TunerScreen() {
             onSave = { saved ->
                 customEditorTarget = null
                 manualStringNumber = null
+                engine.stopReferenceTone()
                 scope.launch {
                     Locator.settings.saveCustomTuning(saved)
-                    Locator.settings.setTunerPreferFlats(saved.defaultPreferFlats)
                 }
             },
-            onDismiss = { customEditorTarget = null },
+            onDismiss = {
+                customEditorTarget = null
+                engine.stopReferenceTone()
+            },
         )
     }
 
@@ -467,10 +471,12 @@ private fun TunerTopControls(
         }
 
         // A4 기준 주파수 · ♯/♭ · 완료 알림음
-        ScrollableChipStrip(
-            edgeColor = MaterialTheme.colorScheme.background,
-            showScrollIndicator = false,
-            spacing = 8.dp,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             FilterChip(
                 selected = a4Hz != TunerTheory.DEFAULT_A4_HZ,
@@ -640,7 +646,7 @@ private fun PresetStringsPanel(
             val target = preset.strings.firstOrNull { it.stringNumber == manualStringNumber }
             val hz = target?.frequencyHz(a4Hz.toDouble())
             if (target != null && hz != null) {
-                "${target.stringNumber}번줄 ${target.label(preferFlats)} (${String.format("%.1f Hz", hz)}) 고정 중 · 다시 누르면 기준음 재생"
+                "${target.stringNumber}번줄 ${target.label(preferFlats)} (${String.format(Locale.US, "%.1f Hz", hz)}) 고정 중 · 다시 누르면 기준음 재생"
             } else {
                 "수동 고정 중 · '자동 감지'를 누르면 모든 줄을 자동으로 찾아요."
             }
@@ -665,20 +671,19 @@ private fun ChromaticReferencePanel(
     onPlayNote: (midi: Int) -> Unit,
 ) {
     StudioPanel {
+        Text("기준음 듣기", style = MaterialTheme.typography.titleSmall)
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("기준음 듣기", style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(2, 3, 4, 5).forEach { oct ->
-                    FilterChip(
-                        selected = octave == oct,
-                        onClick = { onOctaveChange(oct) },
-                        label = { Text("${oct}옥타브") },
-                    )
-                }
+            listOf(2, 3, 4, 5).forEach { oct ->
+                FilterChip(
+                    selected = octave == oct,
+                    onClick = { onOctaveChange(oct) },
+                    label = { Text("${oct}옥타브") },
+                )
             }
         }
 
@@ -727,9 +732,8 @@ private fun ChromaticReferencePanel(
             }
         }
 
-        val a4Midi = 69
         Text(
-            text = "원하는 음을 누르면 기준음이 재생돼요 (A4 = ${a4Hz}Hz · ${String.format("%.1f Hz", TunerTheory.midiToHz(a4Midi, a4Hz.toDouble()))}).",
+            text = "원하는 음을 누르면 기준음이 재생돼요 (A4 = ${a4Hz}Hz).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -752,6 +756,7 @@ private fun PresetPickerDialog(
     onDismiss: () -> Unit,
 ) {
     var selectedGroup by remember { mutableStateOf(currentPreset.group) }
+    var deleteCandidate by remember { mutableStateOf<TuningPreset?>(null) }
     val presets = remember(selectedGroup, customPresets) {
         TuningPresets.byGroup(selectedGroup, customPresets)
     }
@@ -850,10 +855,13 @@ private fun PresetPickerDialog(
                                     )
                                 }
                                 if (item.isCustom) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         IconButton(
                                             onClick = { onEditCustom(item) },
-                                            modifier = Modifier.size(34.dp),
+                                            modifier = Modifier.size(40.dp),
                                         ) {
                                             Icon(
                                                 Icons.Default.Edit,
@@ -863,8 +871,8 @@ private fun PresetPickerDialog(
                                             )
                                         }
                                         IconButton(
-                                            onClick = { onDeleteCustom(item) },
-                                            modifier = Modifier.size(34.dp),
+                                            onClick = { deleteCandidate = item },
+                                            modifier = Modifier.size(40.dp),
                                         ) {
                                             Icon(
                                                 Icons.Default.Delete,
@@ -900,6 +908,25 @@ private fun PresetPickerDialog(
             TextButton(onClick = onDismiss) { Text("닫기") }
         },
     )
+
+    deleteCandidate?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteCandidate = null },
+            title = { Text("커스텀 튜닝 삭제") },
+            text = { Text("「${target.name}」 튜닝을 삭제할까요?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteCandidate = null
+                        onDeleteCustom(target)
+                    },
+                ) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteCandidate = null }) { Text("취소") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -963,7 +990,9 @@ private fun CustomTuningEditorDialog(
 
                 // 줄 수 선택 + 전체 반음 이동
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -990,11 +1019,13 @@ private fun CustomTuningEditorDialog(
                         OutlinedButton(
                             onClick = { shiftAll(-1) },
                             enabled = midis.all { it - 1 >= TuningPresets.MIN_CUSTOM_MIDI },
-                        ) { Text("-1반음") }
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        ) { Text("-1반음", maxLines = 1) }
                         OutlinedButton(
                             onClick = { shiftAll(+1) },
                             enabled = midis.all { it + 1 <= TuningPresets.MAX_CUSTOM_MIDI },
-                        ) { Text("+1반음") }
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        ) { Text("+1반음", maxLines = 1) }
                     }
                 }
 
@@ -1044,7 +1075,7 @@ private fun CustomTuningEditorDialog(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = String.format("%.1f Hz", hz),
+                                    text = String.format(Locale.US, "%.1f Hz", hz),
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1111,21 +1142,24 @@ private fun A4CalibrationDialog(
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedButton(
                         onClick = { hz = (hz - 1).coerceAtLeast(TunerTheory.MIN_A4_HZ) },
                         enabled = hz > TunerTheory.MIN_A4_HZ,
-                    ) { Text("-1 Hz") }
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    ) { Text("-1 Hz", maxLines = 1) }
                     OutlinedButton(
                         onClick = { hz = TunerTheory.DEFAULT_A4_HZ },
                         enabled = hz != TunerTheory.DEFAULT_A4_HZ,
-                    ) { Text("440") }
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    ) { Text("440", maxLines = 1) }
                     OutlinedButton(
                         onClick = { hz = (hz + 1).coerceAtMost(TunerTheory.MAX_A4_HZ) },
                         enabled = hz < TunerTheory.MAX_A4_HZ,
-                    ) { Text("+1 Hz") }
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    ) { Text("+1 Hz", maxLines = 1) }
                 }
                 Slider(
                     value = hz.toFloat(),

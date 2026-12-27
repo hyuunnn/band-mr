@@ -2,6 +2,10 @@ package com.bandmr.app.data
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.bandmr.app.rhythm.BeatModel
+import com.bandmr.app.tuner.InstrumentGroup
+import com.bandmr.app.tuner.TunerTheory
+import com.bandmr.app.tuner.TuningPreset
+import com.bandmr.app.tuner.TuningPresets
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -133,6 +137,63 @@ class SettingsStoreTest {
             settings.setLibrarySort(sort)
             assertEquals(sort, settings.librarySort.first())
         }
+    }
+
+    @Test
+    fun `튜너 설정은 기본값과 범위 제한을 유지하고 저장한다`() = runTest {
+        val settings = settings()
+        assertEquals(TunerTheory.DEFAULT_A4_HZ, settings.tunerA4Hz.first())
+        assertFalse(settings.tunerPreferFlats.first())
+        assertTrue(settings.tunerSoundEnabled.first())
+        assertEquals(TuningPresets.CHROMATIC.id, settings.tunerPresetId.first())
+
+        settings.setTunerA4Hz(460)
+        assertEquals(TunerTheory.MAX_A4_HZ, settings.tunerA4Hz.first())
+        settings.setTunerA4Hz(410)
+        assertEquals(TunerTheory.MIN_A4_HZ, settings.tunerA4Hz.first())
+        settings.setTunerA4Hz(442)
+        assertEquals(442, settings.tunerA4Hz.first())
+
+        settings.setTunerPreferFlats(true)
+        assertTrue(settings.tunerPreferFlats.first())
+        settings.setTunerSoundEnabled(false)
+        assertFalse(settings.tunerSoundEnabled.first())
+
+        settings.setTunerPresetId("guitar6_drop_d")
+        assertEquals("guitar6_drop_d", settings.tunerPresetId.first())
+        settings.setTunerPresetId("nonexistent_preset")
+        assertEquals(TuningPresets.CHROMATIC.id, settings.tunerPresetId.first())
+    }
+
+    @Test
+    fun `커스텀 튜닝 저장과 삭제 시 선택 상태가 일관되게 갱신되고 무효 입력은 무시된다`() = runTest {
+        val settings = settings()
+        val facgce = TuningPresets.createCustom(
+            id = "custom_1",
+            name = "FACGCE",
+            midisLowToHigh = listOf(41, 45, 48, 55, 60, 64),
+        )
+        settings.saveCustomTuning(facgce)
+        assertEquals("custom_1", settings.tunerPresetId.first())
+        assertEquals(listOf(41, 45, 48, 55, 60, 64), settings.tunerCustomPresets.first().single().strings.map { it.midi })
+
+        // 무효 커스텀(줄 수 부족)은 저장·선택을 오염시키지 않는다
+        val invalid = TuningPreset(
+            id = "custom_invalid",
+            group = InstrumentGroup.CUSTOM,
+            name = "Invalid",
+            subtitle = "E2",
+            strings = facgce.strings.take(2),
+            isCustom = true,
+        )
+        settings.saveCustomTuning(invalid)
+        assertEquals("custom_1", settings.tunerPresetId.first())
+        assertEquals(1, settings.tunerCustomPresets.first().size)
+
+        // 현재 선택된 커스텀 튜닝 삭제 시 크로매틱으로 되돌린다
+        settings.deleteCustomTuning("custom_1")
+        assertTrue(settings.tunerCustomPresets.first().isEmpty())
+        assertEquals(TuningPresets.CHROMATIC.id, settings.tunerPresetId.first())
     }
 
     private fun TestScope.settings() = SettingsStore(

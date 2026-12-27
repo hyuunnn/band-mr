@@ -27,11 +27,16 @@ class TunerSmoother(
     private var inTuneTargetStringNumber: Int? = null
     private var lastTriggeredStringNumber: Int? = null
 
+    data class Target(
+        val stringNumber: Int,
+        val frequencyHz: Double,
+    )
+
     data class Output(
         /** 현재 유효한 신호가 들어오고 있는지(홀드 중이면 false) */
         val active: Boolean,
         val frequencyHz: Double?,
-        /** 프리셋 모드에서 이번에 새로 정음 완료 조건을 충족한 줄 번호 */
+        /** 프리셋 모드에서 이번에 정음 완료 조건을 충족한 줄 번호 */
         val newlyTunedStringNumber: Int?,
     )
 
@@ -54,6 +59,24 @@ class TunerSmoother(
         nowMs: Long,
         targetStringNumber: Int? = null,
         targetHz: Double? = null,
+    ): Output = update(
+        detectedHz = detectedHz,
+        nowMs = nowMs,
+        resolveTarget = if (targetStringNumber != null && targetHz != null) {
+            { Target(targetStringNumber, targetHz) }
+        } else {
+            null
+        },
+    )
+
+    /**
+     * [resolveTarget]은 스무딩된 주파수(`smoothedHz`)를 받아 목표 줄과 기준 주파수를 결정한다.
+     * 단발성 옥타브 스파이크가 들어와도 스무딩된 주파수 기준으로 목표 줄을 유지해 정음 홀드가 끊기지 않는다.
+     */
+    fun update(
+        detectedHz: Double?,
+        nowMs: Long,
+        resolveTarget: ((smoothedHz: Double) -> Target?)?,
     ): Output {
         if (detectedHz == null) {
             inTuneStartMs = Long.MIN_VALUE
@@ -102,27 +125,31 @@ class TunerSmoother(
         smoothedHz = next
 
         var newlyTuned: Int? = null
-        if (targetStringNumber != null && targetHz != null && targetHz > 0.0) {
-            val centsFromTarget = TunerTheory.centsBetween(next, targetHz)
+        val target = resolveTarget?.invoke(next)
+        if (target != null && target.frequencyHz > 0.0) {
+            val centsFromTarget = TunerTheory.centsBetween(next, target.frequencyHz)
             if (abs(centsFromTarget) <= TunerTheory.IN_TUNE_CENTS) {
-                if (inTuneTargetStringNumber != targetStringNumber) {
-                    inTuneTargetStringNumber = targetStringNumber
+                if (inTuneTargetStringNumber != target.stringNumber) {
+                    inTuneTargetStringNumber = target.stringNumber
                     inTuneStartMs = nowMs
                 } else if (
                     inTuneStartMs != Long.MIN_VALUE &&
                     (nowMs - inTuneStartMs) >= tunedHoldMs &&
-                    lastTriggeredStringNumber != targetStringNumber
+                    lastTriggeredStringNumber != target.stringNumber
                 ) {
-                    lastTriggeredStringNumber = targetStringNumber
-                    newlyTuned = targetStringNumber
+                    lastTriggeredStringNumber = target.stringNumber
+                    newlyTuned = target.stringNumber
                 }
             } else {
                 inTuneStartMs = Long.MIN_VALUE
                 inTuneTargetStringNumber = null
-                if (lastTriggeredStringNumber == targetStringNumber && abs(centsFromTarget) > TunerTheory.IN_TUNE_CENTS * 2.5f) {
+                if (lastTriggeredStringNumber == target.stringNumber && abs(centsFromTarget) > TunerTheory.IN_TUNE_CENTS * 2.5f) {
                     lastTriggeredStringNumber = null
                 }
             }
+        } else {
+            inTuneStartMs = Long.MIN_VALUE
+            inTuneTargetStringNumber = null
         }
 
         return Output(

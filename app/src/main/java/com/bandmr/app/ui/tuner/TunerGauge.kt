@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -32,6 +34,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bandmr.app.tuner.TunerTheory
+import kotlinx.coroutines.flow.StateFlow
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -48,20 +52,23 @@ internal data class TunerPalette(
 @Composable
 internal fun rememberTunerPalette(): TunerPalette {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    return if (isDark) {
-        TunerPalette(
-            inTune = Color(0xFF4ADE80),
-            flat = Color(0xFFFBBF24),
-            sharp = Color(0xFFF87171),
-            neutral = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    } else {
-        TunerPalette(
-            inTune = Color(0xFF15803D),
-            flat = Color(0xFFD97706),
-            sharp = Color(0xFFDC2626),
-            neutral = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    val neutral = MaterialTheme.colorScheme.onSurfaceVariant
+    return remember(isDark, neutral) {
+        if (isDark) {
+            TunerPalette(
+                inTune = Color(0xFF4ADE80),
+                flat = Color(0xFFFBBF24),
+                sharp = Color(0xFFF87171),
+                neutral = neutral,
+            )
+        } else {
+            TunerPalette(
+                inTune = Color(0xFF15803D),
+                flat = Color(0xFFD97706),
+                sharp = Color(0xFFDC2626),
+                neutral = neutral,
+            )
+        }
     }
 }
 
@@ -77,7 +84,7 @@ internal fun TunerArcGauge(
     cents: Float,
     active: Boolean,
     inTune: Boolean,
-    inputLevel: Float,
+    inputLevelFlow: StateFlow<Float>,
     listening: Boolean,
     palette: TunerPalette,
     modifier: Modifier = Modifier,
@@ -122,8 +129,8 @@ internal fun TunerArcGauge(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                val radius = minOf(w * 0.44f, h * 0.78f)
                 val center = Offset(w / 2f, h * 0.86f)
+                val radius = minOf(w * 0.44f, center.y - 24.dp.toPx())
                 val sweepTotal = 152f
                 val startAngle = 270f - sweepTotal / 2f
                 val topLeft = Offset(center.x - radius, center.y - radius)
@@ -291,8 +298,8 @@ internal fun TunerArcGauge(
             roundedCents > 0 -> "+${roundedCents}¢"
             else -> "${roundedCents}¢"
         }
-        val detectedText = detectedHz?.let { String.format("%.1f Hz", it) } ?: "— Hz"
-        val targetText = targetHz?.let { String.format("목표 %.1f Hz", it) } ?: "자동 감지"
+        val detectedText = detectedHz?.let { String.format(Locale.US, "%.1f Hz", it) } ?: "— Hz"
+        val targetText = targetHz?.let { String.format(Locale.US, "목표 %.1f Hz", it) } ?: "자동 감지"
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -318,7 +325,8 @@ internal fun TunerArcGauge(
 
         // 얇은 마이크 입력 레벨 바
         InputLevelBar(
-            level = if (listening) inputLevel else 0f,
+            inputLevelFlow = inputLevelFlow,
+            listening = listening,
             accent = if (inTune) palette.inTune else MaterialTheme.colorScheme.primary,
             modifier = Modifier
                 .fillMaxWidth()
@@ -345,12 +353,14 @@ private fun MetricCell(label: String, value: String, valueColor: Color) {
 
 @Composable
 private fun InputLevelBar(
-    level: Float,
+    inputLevelFlow: StateFlow<Float>,
+    listening: Boolean,
     accent: Color,
     modifier: Modifier = Modifier,
 ) {
+    val rawLevel by inputLevelFlow.collectAsState()
     val animatedLevel by animateFloatAsState(
-        targetValue = level.coerceIn(0f, 1f),
+        targetValue = if (listening) rawLevel.coerceIn(0f, 1f) else 0f,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "tunerInputLevel",
     )

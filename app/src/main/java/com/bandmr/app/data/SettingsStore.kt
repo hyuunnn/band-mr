@@ -163,6 +163,11 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     }
 
     suspend fun saveCustomTuning(preset: TuningPreset) {
+        if (!preset.isCustom || preset.id.isBlank() ||
+            preset.strings.size !in TuningPresets.MIN_CUSTOM_STRINGS..TuningPresets.MAX_CUSTOM_STRINGS
+        ) {
+            return
+        }
         dataStore.edit { prefs ->
             val current = CustomTuningCodec.decode(prefs[tunerCustomPresetsKey]).toMutableList()
             val idx = current.indexOfFirst { it.id == preset.id }

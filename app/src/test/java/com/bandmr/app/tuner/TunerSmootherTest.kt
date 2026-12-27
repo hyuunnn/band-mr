@@ -75,4 +75,30 @@ class TunerSmootherTest {
         }
         assertEquals("Should trigger tuned completion exactly once", 1, triggered)
     }
+
+    @Test
+    fun singleFrameOctaveSpikeDoesNotResetAutoModeInTuneHold() {
+        val smoother = TunerSmoother(tunedHoldMs = 400L)
+        val guitar = TuningPresets.byId("guitar6_standard")
+        val a2Hz = 110.0
+
+        var triggeredString: Int? = null
+        for (i in 0..20) {
+            // 정음 홀드 도중 10번째 프레임에 1프레임짜리 옥타브 스파이크(220Hz)를 섞는다
+            val rawHz = if (i == 10) 220.0 else a2Hz
+            val out = smoother.update(
+                detectedHz = rawHz,
+                nowMs = i * 25L,
+                resolveTarget = { smoothedHz ->
+                    TunerTheory.nearestString(smoothedHz, guitar)?.let {
+                        TunerSmoother.Target(it.stringNumber, it.frequencyHz())
+                    }
+                },
+            )
+            if (out.newlyTunedStringNumber != null) {
+                triggeredString = out.newlyTunedStringNumber
+            }
+        }
+        assertEquals("Spike should not break A2 (5th string) in-tune hold", 5, triggeredString)
+    }
 }

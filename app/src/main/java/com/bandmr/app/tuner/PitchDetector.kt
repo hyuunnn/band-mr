@@ -34,6 +34,8 @@ class PitchDetector(
     private val fftIm = FloatArray(fftSize)
     private val prefixSq = DoubleArray(windowSize + 1)
     private val nsdf = FloatArray(windowSize / 2 + 1)
+    private val peakLags = IntArray(windowSize / 4 + 1)
+    private val peakVals = FloatArray(windowSize / 4 + 1)
 
     private val minLag: Int = (sampleRate / maxFrequencyHz).toInt().coerceAtLeast(2)
     private val maxLag: Int = (sampleRate / minFrequencyHz).toInt().coerceAtMost(windowSize / 2 - 2)
@@ -112,9 +114,6 @@ class PitchDetector(
 
         var maxPeakVal = 0f
         var peakCount = 0
-        // 최대 로브 수는 windowSize/4 이하이지만 실용적으로 256개면 충분
-        val peakLags = IntArray(256)
-        val peakVals = FloatArray(256)
 
         while (tau < nsdfLimit) {
             var bestLag = tau
@@ -182,7 +181,7 @@ class PitchDetector(
     companion object {
         const val DEFAULT_SAMPLE_RATE = 48_000
         const val DEFAULT_WINDOW_SIZE = 4096
-        const val MIN_FREQUENCY_HZ = 26.0
+        const val MIN_FREQUENCY_HZ = 24.0
         const val MAX_FREQUENCY_HZ = 2_200.0
         const val DEFAULT_RMS_THRESHOLD = 0.008f
         const val DEFAULT_CLARITY_THRESHOLD = 0.72f

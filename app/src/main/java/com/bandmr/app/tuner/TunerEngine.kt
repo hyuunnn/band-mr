@@ -25,8 +25,6 @@ data class TunerConfig(
 data class TunerUiState(
     val listening: Boolean = false,
     val errorMessage: String? = null,
-    /** 마이크 입력 레벨(0..1) */
-    val inputLevel: Float = 0f,
     /** 현재 유효한 음이 들어오고 있는지(홀드 상태면 false) */
     val active: Boolean = false,
     val detectedHz: Double? = null,
@@ -40,15 +38,11 @@ data class TunerUiState(
     val activeStringNumber: Int? = null,
     /** 현재 프리셋에서 정음 완료 판정된 줄 번호 집합 */
     val tunedStrings: Set<Int> = emptySet(),
-    /** 기준음을 재생 중인 줄 번호(크로매틱 A4 기준음 재생 중이면 [A4_TONE_KEY], 미재생이면 null) */
+    /** 기준음을 재생 중인 키(프리셋 줄 번호 또는 크로매틱 MIDI 번호, 미재생이면 null) */
     val playingToneKey: Int? = null,
-    /** 새 줄이 정음 완료될 때마다 증가(UI 햅틱 피드백 트리거용) */
+    /** 줄이 정음 완료 판정될 때마다 증가(UI 햅틱 피드백 트리거용) */
     val tunedEventCount: Int = 0,
-) {
-    companion object {
-        const val A4_TONE_KEY = -1
-    }
-}
+)
 
 /**
  * 마이크(AudioRecord) → [PitchDetector] → [TunerSmoother] 실시간 파이프라인과
@@ -59,16 +53,24 @@ class TunerEngine {
     private val _state = MutableStateFlow(TunerUiState())
     val state: StateFlow<TunerUiState> = _state.asStateFlow()
 
+    /**
+     * 마이크 입력 레벨(0..1).
+     * 매 홉(~47Hz)마다 변하는 입력 레벨을 메인 UI 상태와 분리해 게이지 레벨 바만 리컴포지션한다.
+     */
+    private val _inputLevel = MutableStateFlow(0f)
+    val inputLevel: StateFlow<Float> = _inputLevel.asStateFlow()
+
     @Volatile
     private var config = TunerConfig()
 
     @Volatile
-    private var running = false
+    private var activeSessionId = 0L
 
     @Volatile
     private var muteMicUntilMs = 0L
 
     private val lifecycleLock = Any()
+    private var nextSessionId = 0L
     private var captureThread: Thread? = null
     private var activeRecord: AudioRecord? = null
 
@@ -82,16 +84,79 @@ class TunerEngine {
         val presetChanged = old.preset.id != newConfig.preset.id || old.preset.strings != newConfig.preset.strings
         val manualChanged = old.manualStringNumber != newConfig.manualStringNumber
         val a4Changed = old.a4Hz != newConfig.a4Hz
+        val flatsChanged = old.preferFlats != newConfig.preferFlats
 
+        if (presetChanged) {
+            tonePlayer.stop()
+        }
         if (presetChanged || manualChanged || a4Changed) {
             synchronized(smootherLock) {
                 if (presetChanged) smoother.reset() else smoother.resetInTuneHold()
             }
+        }
+
+        if (presetChanged || manualChanged || a4Changed || flatsChanged) {
+            val a4 = newConfig.a4Hz.toDouble()
+            val manualString = if (newConfig.preset.isChromatic) {
+                null
+            } else {
+                newConfig.manualStringNumber?.let { num ->
+                    newConfig.preset.strings.firstOrNull { it.stringNumber == num }
+                }
+            }
             _state.update { current ->
-                current.copy(
-                    tunedStrings = if (presetChanged) emptySet() else current.tunedStrings,
-                    activeStringNumber = if (presetChanged) newConfig.manualStringNumber else current.activeStringNumber,
-                )
+                if (presetChanged) {
+                    current.copy(
+                        active = false,
+                        detectedHz = null,
+                        noteName = manualString?.noteName(newConfig.preferFlats),
+                        octave = manualString?.octave(),
+                        targetHz = manualString?.frequencyHz(a4),
+                        cents = 0f,
+                        inTune = false,
+                        activeStringNumber = manualString?.stringNumber,
+                        tunedStrings = emptySet(),
+                        playingToneKey = null,
+                    )
+                } else if (current.detectedHz == null) {
+                    current.copy(
+                        noteName = manualString?.noteName(newConfig.preferFlats),
+                        octave = manualString?.octave(),
+                        targetHz = manualString?.frequencyHz(a4),
+                        cents = 0f,
+                        inTune = false,
+                        activeStringNumber = manualString?.stringNumber,
+                    )
+                } else {
+                    val hz = current.detectedHz
+                    if (newConfig.preset.isChromatic) {
+                        val pitch = TunerTheory.toChromaticPitch(hz, a4, newConfig.preferFlats)
+                        current.copy(
+                            noteName = pitch.noteName,
+                            octave = pitch.octave,
+                            targetHz = pitch.targetHz,
+                            cents = pitch.cents,
+                            inTune = current.active && abs(pitch.cents) <= TunerTheory.IN_TUNE_CENTS,
+                            activeStringNumber = null,
+                        )
+                    } else {
+                        val target = manualString ?: TunerTheory.nearestString(hz, newConfig.preset, a4)
+                        if (target == null) {
+                            current
+                        } else {
+                            val targetHz = target.frequencyHz(a4)
+                            val cents = TunerTheory.centsBetween(hz, targetHz)
+                            current.copy(
+                                noteName = target.noteName(newConfig.preferFlats),
+                                octave = target.octave(),
+                                targetHz = targetHz,
+                                cents = cents,
+                                inTune = current.active && abs(cents) <= TunerTheory.IN_TUNE_CENTS,
+                                activeStringNumber = target.stringNumber,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -101,17 +166,19 @@ class TunerEngine {
         _state.update { it.copy(tunedStrings = emptySet()) }
     }
 
-    /** 프리셋 줄 또는 A4 기준음을 재생한다. 재생 중에는 스피커 소리가 튜너에 잡히지 않게 마이크를 잠시 뮤트한다. */
+    /** 프리셋 줄 또는 기준음을 재생한다. 재생 중에는 스피커 소리가 튜너에 잡히지 않게 마이크를 잠시 뮤트한다. */
     fun playReferenceTone(frequencyHz: Double, toneKey: Int) {
         val now = SystemClock.elapsedRealtime()
         muteMicUntilMs = now + ReferenceTonePlayer.REFERENCE_DURATION_MS + 180L
         synchronized(smootherLock) { smoother.reset() }
+        _inputLevel.value = 0f
         _state.update {
             it.copy(
                 playingToneKey = toneKey,
                 active = false,
                 detectedHz = null,
-                inputLevel = 0f,
+                cents = 0f,
+                inTune = false,
             )
         }
         tonePlayer.playReferenceTone(frequencyHz) {
@@ -133,7 +200,7 @@ class TunerEngine {
     @SuppressLint("MissingPermission")
     fun start() {
         synchronized(lifecycleLock) {
-            if (running) return
+            if (activeRecord != null) return
             val opened = openAudioRecord()
             if (opened == null) {
                 _state.update {
@@ -145,12 +212,13 @@ class TunerEngine {
                 return
             }
             val (record, sampleRate) = opened
+            val sessionId = ++nextSessionId
+            activeSessionId = sessionId
             activeRecord = record
-            running = true
             synchronized(smootherLock) { smoother.reset() }
             _state.update { it.copy(listening = true, errorMessage = null) }
 
-            val thread = Thread({ runCaptureLoop(record, sampleRate) }, "BandMrTuner")
+            val thread = Thread({ runCaptureLoop(record, sampleRate, sessionId) }, "BandMrTuner")
             captureThread = thread
             thread.start()
         }
@@ -159,12 +227,12 @@ class TunerEngine {
     fun stop() {
         val threadToJoin: Thread?
         synchronized(lifecycleLock) {
-            running = false
+            activeSessionId = 0L
             val record = activeRecord
             activeRecord = null
             if (record != null) {
+                // read() 블로킹만 깨우고 release()는 캡처 스레드 종료 시점에 단일 수행한다.
                 runCatching { record.stop() }
-                runCatching { record.release() }
             }
             threadToJoin = captureThread
             captureThread = null
@@ -173,17 +241,20 @@ class TunerEngine {
             runCatching { threadToJoin.join(350L) }
         }
         tonePlayer.stop()
+        _inputLevel.value = 0f
         _state.update {
             it.copy(
                 listening = false,
                 active = false,
-                inputLevel = 0f,
+                detectedHz = null,
+                cents = 0f,
+                inTune = false,
                 playingToneKey = null,
             )
         }
     }
 
-    private fun runCaptureLoop(record: AudioRecord, sampleRate: Int) {
+    private fun runCaptureLoop(record: AudioRecord, sampleRate: Int, sessionId: Long) {
         val windowSize = PitchDetector.DEFAULT_WINDOW_SIZE
         val hopSize = HOP_SIZE
         val detector = PitchDetector(sampleRate = sampleRate, windowSize = windowSize)
@@ -195,17 +266,22 @@ class TunerEngine {
         var smoothedLevel = 0f
 
         try {
+            if (activeSessionId != sessionId) return
             record.startRecording()
-            while (running) {
+            while (activeSessionId == sessionId) {
                 val read = record.read(readBuf, 0, readBuf.size, AudioRecord.READ_BLOCKING)
                 if (read <= 0) {
-                    if (!running) break
+                    if (activeSessionId != sessionId) break
                     if (read == AudioRecord.ERROR_INVALID_OPERATION || read == AudioRecord.ERROR_DEAD_OBJECT) {
-                        _state.update {
-                            it.copy(
-                                listening = false,
-                                errorMessage = "마이크 입력이 중단되었습니다. 다시 시도해 주세요.",
-                            )
+                        if (activeSessionId == sessionId) {
+                            _inputLevel.value = 0f
+                            _state.update {
+                                it.copy(
+                                    listening = false,
+                                    active = false,
+                                    errorMessage = "마이크 입력이 중단되었습니다. 다시 시도해 주세요.",
+                                )
+                            }
                         }
                         break
                     }
@@ -218,6 +294,7 @@ class TunerEngine {
                     filled = 0
                     ringPos = 0
                     smoothedLevel *= 0.6f
+                    if (activeSessionId == sessionId) publishInputLevel(0f)
                     continue
                 }
 
@@ -241,48 +318,63 @@ class TunerEngine {
                 val rawLevel = sqrt((detection.rms * 7.5f).coerceIn(0f, 1f))
                 smoothedLevel = max(rawLevel, smoothedLevel * 0.78f)
 
-                publishDetection(detection.frequencyHz, smoothedLevel, nowMs)
+                if (activeSessionId == sessionId) {
+                    publishInputLevel(smoothedLevel)
+                    publishDetection(detection.frequencyHz, nowMs)
+                }
             }
         } catch (_: Throwable) {
-            if (running) {
+            if (activeSessionId == sessionId) {
+                _inputLevel.value = 0f
                 _state.update {
                     it.copy(
                         listening = false,
+                        active = false,
                         errorMessage = "마이크 입력 중 오류가 발생했습니다.",
                     )
                 }
             }
         } finally {
+            runCatching { record.stop() }
+            runCatching { record.release() }
             synchronized(lifecycleLock) {
                 if (activeRecord === record) {
                     activeRecord = null
-                    runCatching { record.stop() }
-                    runCatching { record.release() }
+                    captureThread = null
                 }
-                running = false
+                if (activeSessionId == sessionId) {
+                    activeSessionId = 0L
+                }
             }
         }
     }
 
-    private fun publishDetection(rawHz: Double?, inputLevel: Float, nowMs: Long) {
+    private fun publishInputLevel(level: Float) {
+        val quantized = if (level < 0.02f) 0f else ((level * 50f).toInt() / 50f).coerceIn(0f, 1f)
+        _inputLevel.value = quantized
+    }
+
+    private fun publishDetection(rawHz: Double?, nowMs: Long) {
         val cfg = config
         val a4 = cfg.a4Hz.toDouble()
-
-        // 프리셋 모드일 때 정음 홀드 판정용 목표 줄 계산
         val preset = cfg.preset
-        val preliminaryTarget: TuningString? = when {
-            preset.isChromatic -> null
-            cfg.manualStringNumber != null -> preset.strings.firstOrNull { it.stringNumber == cfg.manualStringNumber }
-            rawHz != null -> TunerTheory.nearestString(rawHz, preset, a4)
-            else -> null
-        }
+        var matchedString: TuningString? = null
 
         val smoothed = synchronized(smootherLock) {
             smoother.update(
                 detectedHz = rawHz,
                 nowMs = nowMs,
-                targetStringNumber = preliminaryTarget?.stringNumber,
-                targetHz = preliminaryTarget?.frequencyHz(a4),
+                resolveTarget = if (preset.isChromatic) {
+                    null
+                } else {
+                    { smoothedHz ->
+                        val target = cfg.manualStringNumber?.let { num ->
+                            preset.strings.firstOrNull { it.stringNumber == num }
+                        } ?: TunerTheory.nearestString(smoothedHz, preset, a4)
+                        matchedString = target
+                        target?.let { TunerSmoother.Target(it.stringNumber, it.frequencyHz(a4)) }
+                    }
+                },
             )
         }
 
@@ -294,12 +386,15 @@ class TunerEngine {
         }
 
         if (hz == null) {
-            val manualString = cfg.manualStringNumber?.let { num ->
-                preset.strings.firstOrNull { it.stringNumber == num }
+            val manualString = if (preset.isChromatic) {
+                null
+            } else {
+                cfg.manualStringNumber?.let { num ->
+                    preset.strings.firstOrNull { it.stringNumber == num }
+                }
             }
             _state.update { current ->
                 current.copy(
-                    inputLevel = inputLevel,
                     active = false,
                     detectedHz = null,
                     noteName = manualString?.noteName(cfg.preferFlats),
@@ -317,7 +412,6 @@ class TunerEngine {
             val pitch = TunerTheory.toChromaticPitch(hz, a4, cfg.preferFlats)
             _state.update { current ->
                 current.copy(
-                    inputLevel = inputLevel,
                     active = smoothed.active,
                     detectedHz = hz,
                     noteName = pitch.noteName,
@@ -329,9 +423,9 @@ class TunerEngine {
                 )
             }
         } else {
-            val targetString = cfg.manualStringNumber?.let { num ->
-                preset.strings.firstOrNull { it.stringNumber == num }
-            } ?: TunerTheory.nearestString(hz, preset, a4)
+            val targetString = matchedString
+                ?: cfg.manualStringNumber?.let { num -> preset.strings.firstOrNull { it.stringNumber == num } }
+                ?: TunerTheory.nearestString(hz, preset, a4)
             if (targetString == null) return
             val targetHz = targetString.frequencyHz(a4)
             val cents = TunerTheory.centsBetween(hz, targetHz)
@@ -339,7 +433,6 @@ class TunerEngine {
             _state.update { current ->
                 val updatedTuned = if (newlyTuned != null) current.tunedStrings + newlyTuned else current.tunedStrings
                 current.copy(
-                    inputLevel = inputLevel,
                     active = smoothed.active,
                     detectedHz = hz,
                     noteName = targetString.noteName(cfg.preferFlats),
