@@ -609,7 +609,7 @@ private fun PresetStringsPanel(
                             .fillMaxSize()
                             .padding(vertical = 10.dp, horizontal = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Text(
                             text = "${s.stringNumber}",
@@ -617,16 +617,16 @@ private fun PresetStringsPanel(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Box(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 2.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                text = s.noteName(preferFlats),
+                            NoteNameText(
+                                noteName = s.noteName(preferFlats),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = textColor,
-                                maxLines = 1,
-                                softWrap = false,
                             )
                         }
                         Box(
@@ -733,19 +733,17 @@ private fun ChromaticReferencePanel(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(vertical = 10.dp),
+                                    .padding(vertical = 12.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    text = TunerTheory.noteName(midi, preferFlats),
+                                NoteNameText(
+                                    noteName = TunerTheory.noteName(midi, preferFlats),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = if (playing) {
                                         MaterialTheme.colorScheme.onPrimaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.onSurface
                                     },
-                                    maxLines = 1,
-                                    softWrap = false,
                                 )
                             }
                         }

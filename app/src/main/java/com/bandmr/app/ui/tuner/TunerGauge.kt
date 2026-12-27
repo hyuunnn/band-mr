@@ -29,9 +29,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import com.bandmr.app.tuner.TunerTheory
 import kotlinx.coroutines.flow.StateFlow
@@ -263,32 +267,21 @@ internal fun TunerArcGauge(
             }
 
             // 중앙 대형 음이름 + 옥타브
-            Row(
-                verticalAlignment = Alignment.Bottom,
+            NoteNameText(
+                noteName = noteName ?: "—",
+                style = MaterialTheme.typography.displaySmall.copy(fontSize = 62.sp),
+                fontWeight = FontWeight.Bold,
+                accidentalScale = 0.56f,
+                color = if (noteName != null) {
+                    if (hasReading) accentColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                },
+                octave = octave,
+                octaveSize = 24.sp,
+                octaveColor = if (hasReading) accentColor.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 14.dp),
-            ) {
-                Text(
-                    text = noteName ?: "—",
-                    fontSize = 62.sp,
-                    lineHeight = 66.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (noteName != null) {
-                        if (hasReading) accentColor else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                    },
-                )
-                if (octave != null) {
-                    Text(
-                        text = octave.toString(),
-                        fontSize = 24.sp,
-                        lineHeight = 28.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (hasReading) accentColor.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 2.dp, bottom = 10.dp),
-                    )
-                }
-            }
+            )
         }
 
         // 센트 & 주파수 정밀 수치
@@ -332,6 +325,71 @@ internal fun TunerArcGauge(
                 .fillMaxWidth()
                 .padding(top = 4.dp),
         )
+    }
+}
+
+@Composable
+internal fun NoteNameText(
+    noteName: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight? = style.fontWeight,
+    accidentalScale: Float = 0.68f,
+    octave: Int? = null,
+    octaveSize: TextUnit = TextUnit.Unspecified,
+    octaveColor: Color = color,
+) {
+    val accidental = noteName.lastOrNull()?.takeIf { it == '♯' || it == '♭' }
+    val base = if (accidental != null) noteName.dropLast(1) else noteName
+    val baseSize = if (style.fontSize.isSpecified) style.fontSize else 16.sp
+    val tightStyle = style.copy(
+        fontSize = baseSize,
+        lineHeight = TextUnit.Unspecified,
+        fontWeight = fontWeight,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+    )
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = base,
+            style = tightStyle,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            modifier = if (octave != null) Modifier.alignByBaseline() else Modifier,
+        )
+        if (accidental != null) {
+            Text(
+                text = accidental.toString(),
+                style = tightStyle.copy(
+                    fontSize = baseSize * accidentalScale,
+                    lineHeight = TextUnit.Unspecified,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = color,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        if (octave != null) {
+            Text(
+                text = octave.toString(),
+                style = tightStyle.copy(
+                    fontSize = if (octaveSize.isSpecified) octaveSize else baseSize * 0.4f,
+                    lineHeight = TextUnit.Unspecified,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = octaveColor,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .padding(start = 2.dp)
+                    .alignByBaseline(),
+            )
+        }
     }
 }
 
