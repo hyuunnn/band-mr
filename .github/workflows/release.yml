@@ -5,12 +5,6 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
-    inputs:
-      publish_tag:
-        description: "Optional release tag (e.g. v0.1.39) to upload band-mr-<version>.apk to GitHub Releases. Leave empty to build artifact only."
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: write
@@ -34,10 +28,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Resolve version and validate release tag
+      - name: Resolve version and validate tag
         id: meta
-        env:
-          INPUT_PUBLISH_TAG: ${{ inputs.publish_tag }}
         run: |
           VERSION=$(python3 - <<'PY'
           import pathlib, re, sys
@@ -49,45 +41,33 @@ jobs:
           print(m.group(1))
           PY
           )
-          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
-            TARGET_TAG="${GITHUB_REF_NAME}"
-          else
-            TARGET_TAG="${INPUT_PUBLISH_TAG}"
-          fi
-          if [ -n "${TARGET_TAG}" ] && [ "${TARGET_TAG}" != "v${VERSION}" ]; then
-            echo "ERROR: Target release tag (${TARGET_TAG}) does not match app/build.gradle.kts versionName (v${VERSION})." >&2
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+            echo "ERROR: Tag ${GITHUB_REF_NAME} does not match app/build.gradle.kts versionName (v${VERSION})." >&2
             exit 1
           fi
-          APK_NAME="band-mr-${VERSION}.apk"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
-          echo "target_tag=${TARGET_TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=band-mr-${VERSION}.apk" >> "$GITHUB_OUTPUT"
 
-      - name: Validate container toolchain and restore signing keystore
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Validate toolchain and restore signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -z "${ANDROID_NDK_ROOT:-}" ] || [ ! -d "${ANDROID_NDK_ROOT}" ]; then
-            echo "ERROR: ANDROID_NDK_ROOT is missing or not a directory." >&2
-            exit 1
-          fi
-          if [ -z "${HEXAGON_SDK_ROOT:-}" ] || [ ! -d "${HEXAGON_SDK_ROOT}" ]; then
-            echo "ERROR: HEXAGON_SDK_ROOT is missing or not a directory." >&2
-            exit 1
-          fi
-          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
-            echo "ERROR: One or more required signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) are not configured." >&2
-            exit 1
-          fi
+          test -d "${ANDROID_NDK_ROOT:?}"
+          test -d "${HEXAGON_SDK_ROOT:?}"
+          : "${KEYSTORE_BASE64:?}" "${KEYSTORE_PASSWORD:?}" "${KEY_ALIAS:?}" "${KEY_PASSWORD:?}"
           umask 077
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > release.keystore
-          if [ ! -s release.keystore ]; then
-            echo "ERROR: Decoded release.keystore is empty." >&2
-            exit 1
-          fi
+          test -s release.keystore
+          keytool -list -keystore release.keystore -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD >/dev/null
           python3 - <<'PY'
           import os, pathlib, sys
 
@@ -115,36 +95,26 @@ jobs:
           pathlib.Path("keystore.properties").write_text("\n".join(lines) + "\n", encoding="ascii")
           PY
 
-      - name: Set up JDK 17 (Temurin)
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Ensure host c++ compiler
+      - name: Set up Android SDK and host toolchain
         run: |
           if ! command -v c++ >/dev/null 2>&1; then
-            ln -sf "$(command -v clang++ || command -v g++)" /usr/bin/c++
+            CXX=$(command -v clang++ || command -v g++)
+            ln -sf "$CXX" /usr/bin/c++
           fi
-
-      - name: Set up Android SDK and link container NDK r29
-        run: |
           mkdir -p "${ANDROID_HOME}/cmdline-tools" "${ANDROID_HOME}/ndk"
           curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
           unzip -q /tmp/cmdline-tools.zip -d /tmp/ct
           mv /tmp/ct/cmdline-tools "${ANDROID_HOME}/cmdline-tools/latest"
           rm -rf /tmp/cmdline-tools.zip /tmp/ct
           ln -sfn "${ANDROID_NDK_ROOT}" "${ANDROID_HOME}/ndk/29.0.14206865"
-          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --sdk_root="${ANDROID_HOME}" --licenses >/dev/null || true
+          (yes || true) | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --sdk_root="${ANDROID_HOME}" --licenses >/dev/null
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --sdk_root="${ANDROID_HOME}" \
             "platforms;android-37.0" \
             "build-tools;${BUILD_TOOLS_VERSION}" \
             "cmake;3.31.6"
 
       - name: Run unit tests and assembleRelease APK
-        run: |
-          chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
 
       - name: Stage and verify band-mr-<version>.apk
         env:
@@ -179,12 +149,9 @@ jobs:
           retention-days: 14
 
       - name: Publish APK to GitHub Release
-        if: steps.meta.outputs.target_tag != ''
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.target_tag }}
-          name: ${{ steps.meta.outputs.target_tag }}
-          target_commitish: ${{ github.sha }}
           files: dist/${{ steps.meta.outputs.apk_name }}
           fail_on_unmatched_files: true
           generate_release_notes: true
