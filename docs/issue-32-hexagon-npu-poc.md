@@ -98,8 +98,33 @@
 
 ---
 
-## 6. 4단계(앱 정식 통합) 착수 전 남은 결정 사항
+## 6. 4단계: 앱 정식 통합 내역 및 빌드 검증 (`poc/issue-32-hexagon`)
 
-1. **Decision Gate 0 (법적·라이선스 확인)**: `ghcr.io/snapdragon-toolchain/arm64-android`는 PoC 검증용 CI 이미지이며 Qualcomm 공식 EULA 동의를 대체하지 않는다. 정식 배포 전 Qualcomm Software Center에서 **Hexagon SDK 6.7.0.0 Community Edition EULA 원문**을 확인해 컴파일된 오브젝트 코드(`libggml-htp-v*.so`, `htp_iface_stub` 링크 JNI)의 제3자 배포 허용 여부와 필수 고지 문구를 확정해야 한다.
-2. **macOS 로컬 개발 빌드 전략**: `src/ggml-hexagon/CMakeLists.txt`는 Linux x86_64/Windows Hexagon SDK를 요구하므로, 정식 통합 시 macOS 로컬 빌드에서는 `GGML_HEXAGON`을 조건부 비활성화(또는 CI 릴리스 APK 전용 빌드)로 설계해 로컬 개발 흐름이 막히지 않도록 해야 한다.
-3. **칩별 런타임(`libggml-htp-v{73,75,79,81,85}.so`) 배포 방식**: `filesDir` 동적 로딩이 `untrusted_app` 릴리스 조건에서 동작함을 확인했으므로 GitHub Releases 다운로드+SHA-256 핀 방식이 기술적으로 가능(단, Google Play 배포 계획이 있다면 실행 코드 외부 다운로드 정책을 고려해 패키징 방식 별도 검토 필요).
+### 6.1 통합 범위 및 주요 설계 결정
+- **조건부 네이티브 빌드 (`app/src/main/cpp/CMakeLists.txt`, `app/build.gradle.kts`)**:
+  - `HEXAGON_SDK_ROOT`가 존재하는 환경(Linux x86_64 CI 등)에서만 `GGML_HEXAGON=ON`, `BANDMR_WITH_HEXAGON=1`, `PREBUILT_LIB_DIR=android_aarch64`를 활성화해 `libbsroformer_jni.so`와 5종 DSP 스켈레톤(`libggml-htp-v{73,75,79,81,85}.so`)을 함께 빌드한다.
+  - macOS ARM64 로컬 개발 빌드는 `HEXAGON_SDK_ROOT`가 없으므로 `GGML_HEXAGON=OFF`로 기존 Vulkan + OpenCL + CPU 빌드를 무회귀 유지한다.
+- **APK `assets/htp/` 번들 + 첫 사용 전 자동 추출 (`HexagonRuntime.kt`, `BandMrApp.kt`)**:
+  - 빌드된 5종 `libggml-htp-v*.so`(각 ~1.88 MiB)를 APK `assets/htp/`에 번들하고, `HexagonRuntime.ensureExtracted`가 첫 사용 전 `FilePromote.file`로 `filesDir/htp/`에 원자적 추출한다(버전 스탬프 일치 시 재추출 스킵).
+  - `BandMrApp.onCreate`에서 스레드 생성 전에 `GGML_HEXAGON_OPLOWER=0`(실제 곡 전 스템 46~59 dB 보장)과 `GGML_HEXAGON_LIBHTP_DIR=${filesDir}/htp`를 설정한다.
+  - `AndroidManifest.xml`에 `<uses-native-library android:name="libcdsprpc.so" android:required="false" />`를 추가한다.
+- **그래프·추론 최적화 (`model.cpp`, `inference.cpp`, `gguf_backend.h/.cpp`, `bsroformer_jni.cpp`)**:
+  - `CanSplitQkvWeight` 분할 유지(단일 QKV 대비 −105 ms/구간), `K`/`V` 단일 패스 `ggml_cast(..., GGML_TYPE_F16)`, `Q` 직접 뷰, `MaskEstimator` `prepack_bands=true`.
+  - `inference.cpp`는 전 노드 지원 시 단일 `ggml_gallocr`, 미지원 노드 발생 시 `ggml_backend_sched(Hexagon + CPU)` 안전 폴백을 수행한다.
+- **가속 선택·안전장치·UI (`GpuMethod.kt`, `ModelCatalog.kt`, `GpuExecution.kt`, `GgufSeparator.kt`, `BsRoformerNative.kt`, `SeparationService.kt`, `SettingsScreen.kt`)**:
+  - `GpuMethod.HEXAGON` 추가, `ModelRuntime.hexagon`을 `GGML_BS_ROFORMER`에만 부여(미지원 모델은 `gpuMethodBlocker`로 사전 안내).
+  - 퀄컴 칩셋(`isAdrenoSoc`)이 아니면 FastRPC 드라이버를 열지 않으며, 설정에서 선택 시 `GgufNativeLibrary.hexagonAvailable`로 기기 지원 여부를 확인해 미지원 기기에서는 선택을 바꾸지 않는다.
+  - 분리 진행 표시는 `ExecutionBackend.NPU` (`" (NPU)"`)로 구분하고, 기존 `gpuAttemptMarkerFile` 크래시 복구 정책을 그대로 적용한다.
+- **고지 및 규칙 (`THIRD_PARTY_NOTICES.md`, `AGENTS.md`)**:
+  - `ggml-hexagon`(MIT) 및 Qualcomm Hexagon SDK 툴체인 빌드·`libcdsprpc.so` 동적 로드 고지와 회귀 방지 규칙을 추가했다.
+
+### 6.2 빌드·단위 테스트 및 실기기 설치 검증
+- **macOS 로컬 무회귀 검증**: `./gradlew :app:testDebugUnitTest :app:assembleDebug` 통과(`testDemucsStftNative`, `GpuExecutionTest`, `GgufSeparatorTest`, `SettingsStoreTest` 포함).
+- **GitHub Actions 풀스택 Release APK 빌드** (`.github/workflows/build-hexagon-apk.yml`, `run 52116128108`):
+  - `ghcr.io/snapdragon-toolchain/arm64-android:v0.8`에서 `./gradlew :app:testDebugUnitTest :app:assembleRelease` 통과(10분 5초).
+  - 생성된 `app-release.apk`(96 MiB)에 `lib/arm64-v8a/libbsroformer_jni.so`와 `assets/htp/libggml-htp-v{73,75,79,81,85}.so` 5종 번들 확인.
+- **실기기 업데이트 설치 (`SM-S931N`)**: 로컬 서명 키(`~/.android/debug.keystore`, 기존 `0.1.38`과 동일 서명)로 재서명 후 `adb install -r`로 기존 데이터 유지 업데이트 설치 및 `MainActivity` 정상 기동 확인.
+
+### 6.3 외부 공개 배포 전 참고 사항
+- 개인 기기 사용 및 비상업 오픈소스(GPL-3.0) 배포 선례(`NeriPlayer` 등)는 확인됐으나, 공개 GitHub Releases 배포 전 Qualcomm Software Center에서 `Hexagon SDK 6.7.0.0 Community Edition` EULA의 오브젝트 코드 재배포 조건을 최종 확인하는 것을 권장한다.
+
