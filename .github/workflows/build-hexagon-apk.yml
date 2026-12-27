@@ -6,8 +6,19 @@ on:
       - poc/issue-32-hexagon
     paths:
       - "app/**"
+      - "THIRD_PARTY_NOTICES.md"
+      - "LICENSE"
       - ".github/workflows/build-hexagon-apk.yml"
   workflow_dispatch:
+    inputs:
+      build_type:
+        description: "Gradle APK build variant (release or debug)"
+        required: true
+        default: "release"
+        type: choice
+        options:
+          - release
+          - debug
 
 jobs:
   build-apk:
@@ -46,27 +57,34 @@ jobs:
             "build-tools;36.0.0" \
             "cmake;3.31.6"
 
-      - name: Run unit tests and assembleDebug APK with Hexagon NPU (v73..v85)
+      - name: Run unit tests and assemble APK with Hexagon NPU (v73..v85)
         env:
           ANDROID_HOME: /opt/android-sdk
           LANG: C.UTF-8
           LC_ALL: C.UTF-8
+          BUILD_TYPE: ${{ inputs.build_type || 'release' }}
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+          if [ "$BUILD_TYPE" = "debug" ]; then
+            ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+          else
+            ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
+          fi
 
       - name: Verify bundled Hexagon HTP skeletons inside APK
+        env:
+          BUILD_TYPE: ${{ inputs.build_type || 'release' }}
         run: |
-          APK="app/build/outputs/apk/debug/app-debug.apk"
+          APK="app/build/outputs/apk/${BUILD_TYPE}/app-${BUILD_TYPE}.apk"
           ls -lh "$APK"
           unzip -l "$APK" | grep -E "libbsroformer_jni\.so|assets/htp/libggml-htp-"
           for arch in v73 v75 v79 v81 v85; do
             unzip -l "$APK" | grep -q "assets/htp/libggml-htp-${arch}.so"
           done
 
-      - name: Upload Hexagon Debug APK
+      - name: Upload Hexagon APK
         uses: actions/upload-artifact@v4
         with:
-          name: bandmr-hexagon-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: bandmr-hexagon-${{ inputs.build_type || 'release' }}-apk
+          path: app/build/outputs/apk/${{ inputs.build_type || 'release' }}/app-${{ inputs.build_type || 'release' }}.apk
           retention-days: 14
