@@ -7,6 +7,7 @@ enum GgufBackendKind {
     kGgufBackendCpu = 0,
     kGgufBackendVulkan = 1,
     kGgufBackendOpenCl = 2,
+    kGgufBackendHexagon = 3,
 };
 
 // 지정한 백엔드만 연다. 열 수 없으면 std::runtime_error를 던진다.

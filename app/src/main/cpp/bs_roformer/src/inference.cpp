@@ -3,9 +3,12 @@
 #include "stft.h"
 #include <complex>
 #include <algorithm>
+#include <cstdio>
+#include <map>
 #include <ggml.h>
 #include <ggml-alloc.h>
 #include <ggml-backend.h>
+#include "gguf_backend.h"
 #include <stdexcept>
 #include <utility>
 
@@ -89,6 +92,8 @@ struct Inference::GraphState {
     ggml_context* ctx = nullptr;
     ggml_cgraph* gf = nullptr;
     ggml_gallocr* allocr = nullptr;
+    ggml_backend_sched_t sched = nullptr;
+    ggml_backend_t cpu_fallback = nullptr;
     ggml_tensor* input_tensor = nullptr;
     ggml_tensor* pos_time = nullptr;
     ggml_tensor* pos_freq = nullptr;
@@ -97,7 +102,9 @@ struct Inference::GraphState {
     std::vector<int32_t> pos_freq_data;
 
     ~GraphState() {
+        if (sched) ggml_backend_sched_free(sched);
         if (allocr) ggml_gallocr_free(allocr);
+        if (cpu_fallback) ggml_backend_free(cpu_fallback);
         if (ctx) ggml_free(ctx);
     }
 };
@@ -161,16 +168,72 @@ Inference::GraphState& Inference::EnsureGraph(int n_frames) {
     graph->mask_out_tensor = model_->BuildMaskEstimatorGraph(graph->ctx, trans_out, graph->gf, n_frames, batch);
     if (!graph->mask_out_tensor) throw std::runtime_error("Failed to build BS-Roformer mask graph");
     ggml_backend_t backend = model_->GetBackend();
-    graph->allocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend));
-    if (!graph->allocr || !ggml_gallocr_alloc_graph(graph->allocr, graph->gf)) {
-        throw std::runtime_error("Failed to allocate BS-Roformer compute buffers");
-    }
+    if (model_->GetBackendKind() == kGgufBackendHexagon) {
+        const int n_nodes = ggml_graph_n_nodes(graph->gf);
+        int supported_count = 0;
+        std::map<std::string, int> unsupported_ops;
+        std::vector<std::string> unsupported_samples;
+        for (int i = 0; i < n_nodes; ++i) {
+            const ggml_tensor* node = ggml_graph_node(graph->gf, i);
+            if (ggml_backend_supports_op(backend, node)) {
+                ++supported_count;
+            } else {
+                const char* op_name = ggml_op_name(node->op);
+                ++unsupported_ops[op_name ? op_name : "unknown"];
+                if (unsupported_samples.size() < 20) {
+                    char buf[256];
+                    std::snprintf(buf, sizeof(buf), "%s(%s ne=[%lld,%lld,%lld,%lld] type=%s)",
+                                  op_name ? op_name : "?",
+                                  node->name,
+                                  (long long)node->ne[0], (long long)node->ne[1],
+                                  (long long)node->ne[2], (long long)node->ne[3],
+                                  ggml_type_name(node->type));
+                    unsupported_samples.emplace_back(buf);
+                }
+            }
+        }
+        std::fprintf(stderr, "[Hexagon] Graph offload: %d/%d nodes supported (%.2f%%)\n",
+                     supported_count, n_nodes,
+                     n_nodes > 0 ? 100.0 * supported_count / n_nodes : 0.0);
+        if (!unsupported_ops.empty()) {
+            std::fprintf(stderr, "[Hexagon] Unsupported ops by type:");
+            for (const auto& kv : unsupported_ops) {
+                std::fprintf(stderr, " %s=%d", kv.first.c_str(), kv.second);
+            }
+            std::fprintf(stderr, "\n");
+            for (const auto& sample : unsupported_samples) {
+                std::fprintf(stderr, "[Hexagon]   sample: %s\n", sample.c_str());
+            }
+            graph->cpu_fallback = OpenGgufBackend(kGgufBackendCpu, model_->GetNumThreads());
+            ggml_backend_t backends[2] = {backend, graph->cpu_fallback};
+            ggml_backend_buffer_type_t bufts[2] = {
+                ggml_backend_get_default_buffer_type(backend),
+                ggml_backend_get_default_buffer_type(graph->cpu_fallback),
+            };
+            graph->sched = ggml_backend_sched_new(backends, bufts, 2, kGraphCapacity, false, true);
+            if (!graph->sched || !ggml_backend_sched_alloc_graph(graph->sched, graph->gf)) {
+                throw std::runtime_error("Failed to allocate BS-Roformer Hexagon+CPU scheduled graph");
+            }
+            std::fprintf(stderr, "[Hexagon] Using ggml_backend_sched (splits=%d)\n",
+                         ggml_backend_sched_get_n_splits(graph->sched));
+        } else {
+            graph->allocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend));
+            if (!graph->allocr || !ggml_gallocr_alloc_graph(graph->allocr, graph->gf)) {
+                throw std::runtime_error("Failed to allocate BS-Roformer Hexagon compute buffers");
+            }
+        }
+    } else {
+        graph->allocr = ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend));
+        if (!graph->allocr || !ggml_gallocr_alloc_graph(graph->allocr, graph->gf)) {
+            throw std::runtime_error("Failed to allocate BS-Roformer compute buffers");
+        }
 
-    // The Vulkan backend checks the Flash Attention tensors' allocated buffer offsets.
-    for (int i = 0; i < ggml_graph_n_nodes(graph->gf); ++i) {
-        const ggml_tensor* node = ggml_graph_node(graph->gf, i);
-        if (!ggml_backend_supports_op(backend, node)) {
-            throw std::runtime_error(std::string("Unsupported BS-Roformer backend operator: ") + ggml_op_name(node->op));
+        // The Vulkan backend checks the Flash Attention tensors' allocated buffer offsets.
+        for (int i = 0; i < ggml_graph_n_nodes(graph->gf); ++i) {
+            const ggml_tensor* node = ggml_graph_node(graph->gf, i);
+            if (!ggml_backend_supports_op(backend, node)) {
+                throw std::runtime_error(std::string("Unsupported BS-Roformer backend operator: ") + ggml_op_name(node->op));
+            }
         }
     }
 
@@ -380,7 +443,9 @@ size_t Inference::ProcessChunkInto(const float* chunk_audio,
     ggml_backend_tensor_set(graph.pos_time, graph.pos_time_data.data(), 0, ggml_nbytes(graph.pos_time));
     ggml_backend_tensor_set(graph.pos_freq, graph.pos_freq_data.data(), 0, ggml_nbytes(graph.pos_freq));
 
-    const auto status = ggml_backend_graph_compute(model_->GetBackend(), graph.gf);
+    const auto status = graph.sched
+        ? ggml_backend_sched_graph_compute(graph.sched, graph.gf)
+        : ggml_backend_graph_compute(model_->GetBackend(), graph.gf);
     if (status != GGML_STATUS_SUCCESS) {
         throw std::runtime_error(std::string("GGML graph compute failed: ") + ggml_status_to_string(status));
     }

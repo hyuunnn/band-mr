@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <string>
@@ -27,7 +28,18 @@ ggml_tensor* RestoreDirectRopeFlat(ggml_context* ctx, ggml_tensor* rope_flat,
                         static_cast<size_t>(seq) * rope_flat->nb[2], 0);
 }
 
-bool CanSplitQkvWeight(const ggml_tensor* weight, int dim_inner) {
+bool EnvBool(const char* name, bool default_value) {
+    const char* raw = std::getenv(name);
+    if (!raw || !*raw) return default_value;
+    if (std::strcmp(raw, "0") == 0 || std::strcmp(raw, "false") == 0) return false;
+    if (std::strcmp(raw, "1") == 0 || std::strcmp(raw, "true") == 0) return true;
+    return default_value;
+}
+
+bool CanSplitQkvWeight(const ggml_tensor* weight, int dim_inner, int backend_kind) {
+    if (backend_kind == kGgufBackendHexagon && !EnvBool("BANDMR_HEXAGON_SPLIT_QKV", false)) {
+        return false;
+    }
     return weight && weight->ne[1] == 3 * dim_inner;
 }
 
@@ -93,6 +105,7 @@ BSRoformer::~BSRoformer() {
 void BSRoformer::Initialize(const std::string& model_path, int backend_kind, int num_threads) {
     backend_ = OpenGgufBackend(backend_kind, num_threads);
     backend_kind_ = backend_kind;
+    num_threads_ = num_threads;
     LoadWeights(model_path);
 }
 
@@ -386,7 +399,10 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
     // On Vulkan (Adreno), non-contiguous Q/K/V views hurt ggml_flash_attn_ext memory access
     // (1.85x faster FA kernels, -8.9~10.6% unthrottled chunk time on SM-S931N, 0-bit identical).
     // Keep OpenCL and CPU on direct views so their graphs remain unchanged.
+    const bool is_hexagon = (backend_kind_ == kGgufBackendHexagon);
     const bool cont_fa_inputs = (backend_kind_ == kGgufBackendVulkan);
+    const bool cast_kv_f16 = is_hexagon && EnvBool("BANDMR_HEXAGON_KV_F16", true);
+    const bool cont_q_fa = cont_fa_inputs || (is_hexagon && EnvBool("BANDMR_HEXAGON_CONT_Q", false));
 
     ggml_tensor* x = input;
     std::vector<ggml_tensor*> skip_outputs;
@@ -426,7 +442,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         ggml_tensor* time_qk_source = nullptr;
         size_t time_q_offset = 0;
         size_t time_k_offset = static_cast<size_t>(DIM_INNER) * sizeof(float);
-        if (CanSplitQkvWeight(t_qkv_w, DIM_INNER)) {
+        if (CanSplitQkvWeight(t_qkv_w, DIM_INNER, backend_kind_)) {
             ggml_tensor* t_qk_w = ggml_view_2d(ctx, t_qkv_w, t_qkv_w->ne[0], 2 * DIM_INNER,
                                               t_qkv_w->nb[1], 0);
             ggml_tensor* t_v_w = ggml_view_2d(ctx, t_qkv_w, t_qkv_w->ne[0], DIM_INNER,
@@ -441,10 +457,13 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
 
             ggml_tensor* V_view = ggml_view_4d(ctx, v_out, DIM_HEAD, T, HEADS, fb,
                                               v_out->nb[1], DIM_HEAD * sizeof(float), v_out->nb[2], 0);
-            V = cont_fa_inputs ? ggml_cont(ctx, V_view) : V_view;
+            V = cast_kv_f16 ? ggml_cast(ctx, V_view, GGML_TYPE_F16)
+                            : (cont_fa_inputs ? ggml_cont(ctx, V_view) : V_view);
             SetTensorName(V, "t" + std::to_string(layer) + ".v.fa");
         } else {
-            LogSplitQkvFallbackOnce("time attention", t_qkv_w, DIM_INNER);
+            if (!is_hexagon) {
+                LogSplitQkvFallbackOnce("time attention", t_qkv_w, DIM_INNER);
+            }
             ggml_tensor* qkv_out = ggml_mul_mat(ctx, t_qkv_w, x_norm);
             time_qk_source = qkv_out;
             SetTensorName(qkv_out, "t" + std::to_string(layer) + ".qkv.mm");
@@ -452,7 +471,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
             ggml_tensor* V_view = ggml_view_4d(ctx, qkv_out, DIM_HEAD, T, HEADS, fb,
                                               qkv_out->nb[1], DIM_HEAD * sizeof(float), qkv_out->nb[2],
                                               2 * DIM_INNER * sizeof(float));
-            V = ggml_cont(ctx, V_view);
+            V = cast_kv_f16 ? ggml_cast(ctx, V_view, GGML_TYPE_F16) : ggml_cont(ctx, V_view);
             SetTensorName(V, "t" + std::to_string(layer) + ".v.fa");
         }
 
@@ -477,8 +496,12 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         ggml_tensor* K_rope_perm = RestoreDirectRopeFlat(ctx, K_rope_flat, DIM_HEAD, HEADS, T, fb);
         ggml_tensor* Q_rope = ggml_permute(ctx, Q_rope_perm, 0, 2, 1, 3);
         ggml_tensor* K_rope = ggml_permute(ctx, K_rope_perm, 0, 2, 1, 3);
-        if (cont_fa_inputs) {
+        if (cont_q_fa) {
             Q_rope = ggml_cont(ctx, Q_rope);
+        }
+        if (cast_kv_f16) {
+            K_rope = ggml_cast(ctx, K_rope, GGML_TYPE_F16);
+        } else if (cont_fa_inputs) {
             K_rope = ggml_cont(ctx, K_rope);
         }
         SetTensorName(Q_rope, "t" + std::to_string(layer) + ".q.fa");
@@ -594,7 +617,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         ggml_tensor* freq_qk_source = nullptr;
         size_t freq_q_offset = 0;
         size_t freq_k_offset = static_cast<size_t>(DIM_INNER) * sizeof(float);
-        if (CanSplitQkvWeight(f_qkv_w, DIM_INNER)) {
+        if (CanSplitQkvWeight(f_qkv_w, DIM_INNER, backend_kind_)) {
             ggml_tensor* f_qk_w = ggml_view_2d(ctx, f_qkv_w, f_qkv_w->ne[0], 2 * DIM_INNER,
                                                f_qkv_w->nb[1], 0);
             ggml_tensor* f_v_w = ggml_view_2d(ctx, f_qkv_w, f_qkv_w->ne[0], DIM_INNER,
@@ -609,10 +632,13 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
 
             ggml_tensor* fV_view = ggml_view_4d(ctx, f_v_out, DIM_HEAD, F, HEADS, tb,
                                                f_v_out->nb[1], DIM_HEAD * sizeof(float), f_v_out->nb[2], 0);
-            fV = cont_fa_inputs ? ggml_cont(ctx, fV_view) : fV_view;
+            fV = cast_kv_f16 ? ggml_cast(ctx, fV_view, GGML_TYPE_F16)
+                             : (cont_fa_inputs ? ggml_cont(ctx, fV_view) : fV_view);
             SetTensorName(fV, "f" + std::to_string(layer) + ".v.fa");
         } else {
-            LogSplitQkvFallbackOnce("freq attention", f_qkv_w, DIM_INNER);
+            if (!is_hexagon) {
+                LogSplitQkvFallbackOnce("freq attention", f_qkv_w, DIM_INNER);
+            }
             ggml_tensor* f_qkv_out = ggml_mul_mat(ctx, f_qkv_w, x_fnorm);
             freq_qk_source = f_qkv_out;
             SetTensorName(f_qkv_out, "f" + std::to_string(layer) + ".qkv.mm");
@@ -620,7 +646,7 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
             ggml_tensor* fV_view = ggml_view_4d(ctx, f_qkv_out, DIM_HEAD, F, HEADS, tb,
                                                f_qkv_out->nb[1], DIM_HEAD * sizeof(float), f_qkv_out->nb[2],
                                                2 * DIM_INNER * sizeof(float));
-            fV = ggml_cont(ctx, fV_view);
+            fV = cast_kv_f16 ? ggml_cast(ctx, fV_view, GGML_TYPE_F16) : ggml_cont(ctx, fV_view);
             SetTensorName(fV, "f" + std::to_string(layer) + ".v.fa");
         }
 
@@ -645,8 +671,12 @@ ggml_tensor* BSRoformer::BuildTransformersGraph(
         ggml_tensor* fK_rope_perm = RestoreDirectRopeFlat(ctx, fK_rope_flat, DIM_HEAD, HEADS, F, tb);
         ggml_tensor* fQ_rope = ggml_permute(ctx, fQ_rope_perm, 0, 2, 1, 3);
         ggml_tensor* fK_rope = ggml_permute(ctx, fK_rope_perm, 0, 2, 1, 3);
-        if (cont_fa_inputs) {
+        if (cont_q_fa) {
             fQ_rope = ggml_cont(ctx, fQ_rope);
+        }
+        if (cast_kv_f16) {
+            fK_rope = ggml_cast(ctx, fK_rope, GGML_TYPE_F16);
+        } else if (cont_fa_inputs) {
             fK_rope = ggml_cont(ctx, fK_rope);
         }
         SetTensorName(fQ_rope, "f" + std::to_string(layer) + ".q.fa");
@@ -779,7 +809,9 @@ ggml_tensor* BSRoformer::BuildMaskEstimatorGraph(
     // On Adreno OpenCL, contiguous band_in activates adreno_xmem on all 372 mlp.0 matmuls,
     // adding per-call CL_HALF_FLOAT image/buffer overhead (+55~130 ms/chunk on SM-S931N and
     // breaking bit-exactness to SNR 65~72 dB). Keep the direct prepack on Vulkan (-22%) and CPU (-9.7%) only.
-    const bool prepack_bands = (backend_kind_ != kGgufBackendOpenCl);
+    const bool prepack_bands = (backend_kind_ == kGgufBackendHexagon)
+        ? EnvBool("BANDMR_HEXAGON_PREPACK_BANDS", true)
+        : (backend_kind_ != kGgufBackendOpenCl);
     ggml_tensor* x = prepack_bands
         ? ggml_cont(ctx, ggml_permute(ctx, input, 0, 2, 1, 3))  // [D, T, F, B]
         : input;                                                // [D, F, T, B]
