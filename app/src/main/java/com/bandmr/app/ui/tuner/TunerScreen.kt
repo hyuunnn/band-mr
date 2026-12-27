@@ -15,10 +15,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -564,7 +566,9 @@ private fun PresetStringsPanel(
 
         // 낮은 줄 → 높은 줄 순으로 배치
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Max),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             preset.strings.forEach { s ->
@@ -594,13 +598,16 @@ private fun PresetStringsPanel(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
                         .clickable { onSelectString(s) },
                     shape = MaterialTheme.shapes.medium,
                     color = bg,
                     border = BorderStroke(if (isSelected || isActive) 1.5.dp else 1.dp, borderColor),
                 ) {
                     Column(
-                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 2.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(vertical = 10.dp, horizontal = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
@@ -609,13 +616,19 @@ private fun PresetStringsPanel(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Text(
-                            text = s.noteName(preferFlats),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = textColor,
-                            maxLines = 1,
-                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = s.noteName(preferFlats),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = textColor,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                         Box(
                             modifier = Modifier.height(14.dp),
                             contentAlignment = Alignment.Center,
@@ -693,7 +706,9 @@ private fun ChromaticReferencePanel(
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (row in 0..1) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     for (col in 0..5) {
@@ -702,6 +717,7 @@ private fun ChromaticReferencePanel(
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .clickable { onPlayNote(midi) },
                             shape = MaterialTheme.shapes.small,
                             color = if (playing) {
@@ -715,7 +731,9 @@ private fun ChromaticReferencePanel(
                             ),
                         ) {
                             Box(
-                                modifier = Modifier.padding(vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
@@ -726,6 +744,8 @@ private fun ChromaticReferencePanel(
                                     } else {
                                         MaterialTheme.colorScheme.onSurface
                                     },
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                         }
