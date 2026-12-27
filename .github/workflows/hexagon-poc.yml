@@ -51,8 +51,11 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="${ANDROID_NDK_ROOT}/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a \
-            -DANDROID_PLATFORM=31 \
+            -DANDROID_PLATFORM=android-34 \
             -DANDROID_STL=c++_shared \
+            -DPREBUILT_LIB_DIR=android_aarch64 \
+            -DCMAKE_C_FLAGS="-D_GNU_SOURCE" \
+            -DCMAKE_CXX_FLAGS="-D_GNU_SOURCE" \
             -DGGML_DIR=/tmp/ggml \
             -DHEXAGON_SDK_ROOT="${HEXAGON_SDK_ROOT}" \
             -DHEXAGON_TOOLS_ROOT="${HEXAGON_TOOLS_ROOT}"
