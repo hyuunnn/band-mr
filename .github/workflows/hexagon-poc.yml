@@ -39,17 +39,7 @@ jobs:
           DSP_ARCH: ${{ inputs.dsp_arch || 'v79' }}
         run: |
           if [ "$DSP_ARCH" != "all" ]; then
-            python3 - <<'PY'
-            import os
-            from pathlib import Path
-            target = os.environ["DSP_ARCH"]
-            p = Path("/tmp/ggml/src/ggml-hexagon/CMakeLists.txt")
-            text = p.read_text()
-            for arch in ("v73", "v75", "v79", "v81", "v85"):
-                if arch != target:
-                    text = text.replace(f"build_htp_skel({arch})", f"# build_htp_skel({arch}) # skipped for PoC")
-            p.write_text(text)
-            PY
+            python3 -c 'import os, pathlib; t=os.environ["DSP_ARCH"]; p=pathlib.Path("/tmp/ggml/src/ggml-hexagon/CMakeLists.txt"); s=p.read_text(); [s:=s.replace(f"build_htp_skel({a})", f"# build_htp_skel({a}) # skipped") for a in ("v73","v75","v79","v81","v85") if a!=t]; p.write_text(s)'
           fi
           grep -n "build_htp_skel" /tmp/ggml/src/ggml-hexagon/CMakeLists.txt
 
