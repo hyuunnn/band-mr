@@ -28,7 +28,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
    - CPU 출력 대비 오차도 OpenCL(SNR **69.2~102.6 dB**)이 Vulkan(**46.6~48.1 dB**)보다 작다.
    - 앱은 설정에서 고른 GPU 방식(Vulkan 기본, OpenCL은 퀄컴 기기에서 선택)으로만 실행하고, 실패하면 다른 방식이나 CPU로 넘기지 않는다. Demucs GGUF는 이후 `ROLL` 연산을 제거해 OpenCL 실행이 가능해졌으나, 실측에서 Vulkan보다 15~22% 느리고 GPU 메모리 잔류·`ggml_cl_pad` 스택 UB 부담이 있어 `openCl = false`를 유지한다([9장](#9-demucs-gguf-opencl-백엔드-실측-2026-12-26)).
 
-### 모델·백엔드 선택 가이드 (기준선 `979ba72`, 후속 최적화는 `#22`·`#28` 문서 참고)
+### 모델·백엔드 선택 가이드 (기준선 `979ba72`, 후속 최적화는 [`#22`](issue-22-inference-optimization.md)·[`#28`](issue-28-bs-roformer-vulkan-fa.md)·[`#32`](issue-32-hexagon-npu-poc.md) 문서 참고)
 
 | 목적 | 권장 선택 |
 |---|---|
@@ -36,7 +36,7 @@ Band MR의 온디바이스 AI 분리 기능에서 **CPU vs GPU** 전환과 **ONN
 | 4스템 최고 품질 + 빠른 속도 + 적당한 메모리 | **SCNet-Roformer ONNX + GPU(WebGPU)** (3분 15초 곡 약 2분 01초, 피크 734 MiB) |
 | GPU 미지원/비활성화 기기에서 메모리 부족 방지 | **Demucs GGUF + CPU** (피크 ~700 MiB vs ONNX ~3.5 GiB) |
 | 모델 다운로드 용량·저장 공간 절약 | **Demucs GGUF** (4스템 105 MB / 6스템 74 MB) |
-| BS-Roformer 6스템 사용 | **GGUF + GPU(Adreno는 설정에서 OpenCL 선택, 그 밖은 Vulkan)** (SM-S931N 단독 CLI 기준 OpenCL 30초 34.4초·피크 533~562 MiB vs Vulkan 피크 576 MiB; 앱 내 Vulkan은 2장 기준선 30초 189초·피크 714 MiB이며 `v0.1.35`~`v0.1.36` 최적화 후 비쓰로틀 구간 ~11~12초) |
+| BS-Roformer 6스템 사용 | **GGUF + GPU/NPU(Qualcomm Hexagon v73~v85는 Hexagon NPU 권장([`#32`](issue-32-hexagon-npu-poc.md)), 그 외 Adreno는 OpenCL, 그 밖은 Vulkan)** (SM-S931N 단독 CLI 기준 OpenCL 30초 34.4초·피크 533~562 MiB vs Vulkan 피크 576 MiB; 앱 내 Vulkan은 2장 기준선 30초 189초·피크 714 MiB이며 `v0.1.35`~`v0.1.36` 최적화 후 비쓰로틀 구간 ~11~12초, Hexagon NPU `OPLOWER=0`은 구간 ~2.6초·무쓰로틀) |
 
 ---
 

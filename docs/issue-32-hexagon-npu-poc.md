@@ -7,7 +7,7 @@
 - **빌드 툴체인**: `ghcr.io/snapdragon-toolchain/arm64-android:v0.8` (Android NDK r29 · Hexagon SDK 6.7.0.0 · Hexagon Tools `21.0.04` / `toolv21_v79`, GitHub Actions `ubuntu-latest`)
 - **실기기 검증 환경**: 갤럭시 S25 (`SM-S931N`, Android 17, `SM8750` Snapdragon 8 Elite / Hexagon v79, `HTP0`: 8 threads · 6 HVX · 1 HMX · 8 MB VTCM)
 - **모델**: 배포 `model-v4` `model-bs-roformer-6s.gguf` (FP16, 334 MiB, `n_fft=2048, hop_length=512, num_bands=62, dim=256, depth=12, num_stems=6`, `segment_samples=176400`)
-- **검증 일시**: 2026-12-27
+- **검증 일시**: 2026-12-27 ~ 2026-12-29
 
 ---
 
