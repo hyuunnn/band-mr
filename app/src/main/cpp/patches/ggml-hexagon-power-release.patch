@@ -417,7 +417,14 @@ index 34fa3733..0da86cbc 100644
      }
  #endif
  
-@@ -747,13 +814,19 @@ AEEResult htp_iface_stop(remote_handle64 handle) {
+@@ -741,19 +808,25 @@ AEEResult htp_iface_stop(remote_handle64 handle) {
+     struct htp_context * ctx = h->ctx;
+ 
++    atomic_store(&ctx->killed, true);
+     if (ctx->main_thread) {
+-        atomic_store(&ctx->killed, true);
+         int status;
+         (void) qurt_thread_join(ctx->main_thread, &status);
          ctx->main_thread = 0;
      }
  
