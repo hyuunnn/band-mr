@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -242,6 +243,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
 /** OpenCL·Hexagon NPU는 고르기 전에 이 기기에서 쓸 수 있는지 확인하고, 쓸 수 없으면 선택을 바꾸지 않는다. */
 @Composable
 private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
+    val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
     var unavailableMessage by remember { mutableStateOf<String?>(null) }
     val selectable = enabled && !checking
@@ -261,34 +263,34 @@ private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
                             unavailableMessage = null
                             return@selectable
                         }
-                        if (method == GpuMethod.OPENCL || method == GpuMethod.HEXAGON) {
-                            checking = true
-                            Locator.appScope.launch {
-                                try {
-                                    val available = withContext(Dispatchers.IO) {
-                                        when (method) {
-                                            GpuMethod.OPENCL -> GgufNativeLibrary.openClAvailable()
-                                            GpuMethod.HEXAGON -> GgufNativeLibrary.hexagonAvailable(Locator.context)
-                                            GpuMethod.VULKAN -> true
-                                        }
-                                    }
-                                    unavailableMessage = if (available) {
-                                        null
-                                    } else {
-                                        when (method) {
-                                            GpuMethod.OPENCL -> "이 기기에서는 OpenCL을 사용할 수 없어요."
-                                            GpuMethod.HEXAGON -> "이 기기에서는 Hexagon NPU를 사용할 수 없어요."
-                                            GpuMethod.VULKAN -> null
-                                        }
-                                    }
-                                    if (available) Locator.settings.setGpuMethod(method)
-                                } finally {
-                                    checking = false
-                                }
+                        val probe: () -> Boolean
+                        val errorMessage: String
+                        when (method) {
+                            GpuMethod.VULKAN -> {
+                                unavailableMessage = null
+                                Locator.appScope.launch { Locator.settings.setGpuMethod(method) }
+                                return@selectable
                             }
-                        } else {
-                            unavailableMessage = null
-                            Locator.appScope.launch { Locator.settings.setGpuMethod(method) }
+                            GpuMethod.OPENCL -> {
+                                probe = { GgufNativeLibrary.openClAvailable() }
+                                errorMessage = "이 기기에서는 OpenCL을 사용할 수 없어요."
+                            }
+                            GpuMethod.HEXAGON -> {
+                                probe = { GgufNativeLibrary.hexagonAvailable(Locator.context) }
+                                errorMessage = "이 기기에서는 Hexagon NPU를 사용할 수 없어요."
+                            }
+                        }
+                        checking = true
+                        scope.launch {
+                            try {
+                                val available = withContext(Dispatchers.IO) { probe() }
+                                unavailableMessage = if (available) null else errorMessage
+                                if (available) {
+                                    Locator.appScope.launch { Locator.settings.setGpuMethod(method) }.join()
+                                }
+                            } finally {
+                                checking = false
+                            }
                         }
                     },
                 ),
