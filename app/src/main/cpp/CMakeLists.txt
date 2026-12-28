@@ -185,9 +185,13 @@ if(BANDMR_ENABLE_HEXAGON AND NOT BANDMR_GGML_USE_LOCAL)
         if(NOT _hex_patch_clean EQUAL 0 AND EXISTS "${BANDMR_GGML_SRC_DIR}/.git")
             execute_process(
                 COMMAND ${GIT_EXECUTABLE} -c safe.directory=* -C "${BANDMR_GGML_SRC_DIR}"
-                    checkout -- src/ggml-hexagon/ggml-hexagon.cpp src/ggml-hexagon/htp/htp-ctx.h src/ggml-hexagon/htp/main.c
+                    checkout -- src/ggml-hexagon
                 RESULT_VARIABLE _hex_patch_reset
+                ERROR_VARIABLE _hex_patch_reset_err
             )
+            if(NOT _hex_patch_reset EQUAL 0)
+                message(FATAL_ERROR "Failed to reset src/ggml-hexagon before applying ${BANDMR_HEXAGON_PATCH}: ${_hex_patch_reset_err}")
+            endif()
         endif()
         execute_process(
             COMMAND ${GIT_EXECUTABLE} -c safe.directory=* -C "${BANDMR_GGML_SRC_DIR}"
