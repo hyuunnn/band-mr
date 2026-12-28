@@ -101,9 +101,12 @@
 ## 6. 4단계: 앱 정식 통합 내역 및 빌드 검증 (`poc/issue-32-hexagon`)
 
 ### 6.1 통합 범위 및 주요 설계 결정
-- **조건부 네이티브 빌드 (`app/src/main/cpp/CMakeLists.txt`, `app/build.gradle.kts`)**:
-  - `HEXAGON_SDK_ROOT`가 존재하는 환경(Linux x86_64 CI 등)에서만 `GGML_HEXAGON=ON`, `BANDMR_WITH_HEXAGON=1`, `PREBUILT_LIB_DIR=android_aarch64`를 활성화해 `libbsroformer_jni.so`와 5종 DSP 스켈레톤(`libggml-htp-v{73,75,79,81,85}.so`)을 함께 빌드한다.
+- **조건부 네이티브 빌드 및 릴리스 CI (`app/src/main/cpp/CMakeLists.txt`, `app/build.gradle.kts`, `.github/workflows/release.yml`)**:
+  - `HEXAGON_SDK_ROOT`가 존재하는 환경(Linux x86_64 CI 등)에서만 `GGML_HEXAGON=ON`, `BANDMR_WITH_HEXAGON=1`, `PREBUILT_LIB_DIR=android_aarch64`를 활성화해 `libbsroformer_jni.so`와 5종 DSP 스켈레톤(`libggml-htp-v{73,75,79,81,85}.so`)을 함께 빌드한다(Debug/Release 변형별 HTP 스테이징 경로 분리, 로컬 `GGML_DIR` 지정 시 자동 패치 생략).
   - macOS ARM64 로컬 개발 빌드는 `HEXAGON_SDK_ROOT`가 없으므로 `GGML_HEXAGON=OFF`로 기존 Vulkan + OpenCL + CPU 빌드를 무회귀 유지한다.
+  - 정식 배포는 `v<versionName>` 태그 푸시 시 `.github/workflows/release.yml`(Node 24 액션: `checkout@v6`, `setup-java@v5`, `upload-artifact@v6`, `action-gh-release@v3`)에서 `testDebugUnitTest` + `assembleRelease` 실행 후 `apksigner` 서명 인증서 SHA-256 대조 및 필수 6종 엔트리(`libbsroformer_jni.so` + `assets/htp/libggml-htp-v{73,75,79,81,85}.so`)를 검증해 GitHub Releases(`band-mr-<versionName>.apk`)로 업로드한다.
+- **CDSP 세션·전력 수명주기 패치 (`app/src/main/cpp/patches/ggml-hexagon-power-release.patch`)**:
+  - `GGML_HEXAGON=ON` 빌드에서 페치된 `ggml-hexagon`에 멱등 패치를 적용해, 활성 백엔드·버퍼·이벤트 참조가 0이 되면 `dev_ctx->sess.reset()` → `htp_iface_stop()`(`ctx->killed` 선설정으로 콜백 폴백 기기 포함 안전 종료, HMX/HVX OFF, DCVS_v3 코너 `DISABLE`, `sleep_disable=FALSE`, `ddr_perf_mode=0`, `HAP_power_destroy`) → `DSPRPC_CONTROL_LATENCY=0` → `htp_iface_close()`로 CDSP 세션과 전력 투표를 완전 해제한다. 동일 프로세스 재오픈 시 `unsigned_pd_enabled` 플래그로 `DSPRPC_CONTROL_UNSIGNED_MODULE` 재호출을 처리한다.
 - **APK `assets/htp/` 번들 + 첫 사용 전 자동 추출 (`HexagonRuntime.kt`, `BandMrApp.kt`)**:
   - 빌드된 5종 `libggml-htp-v*.so`(각 ~1.88 MiB)를 APK `assets/htp/`에 번들한다. 설정 화면의 가용성 확인(`GgufNativeLibrary.hexagonAvailable`)은 파일 추출·DSP 세션 기동 없이 `htpdrv_get_arch`로 실제 HTP 아키텍처 번호(`73..85`)만 조회해 번들 일치 여부를 판별하며, 실제 분리 직전에 `HexagonRuntime.ensureExtracted`가 기기 아키텍처에 맞는 1종만 `FilePromote.file`로 `filesDir/htp/`에 원자적 추출한다(버전 스탬프 일치 시 재추출 스킵).
   - `BandMrApp.onCreate`에서 스레드 생성 전에 `GGML_HEXAGON_OPLOWER=0`(실제 곡 전 스템 46~59 dB 보장)과 `GGML_HEXAGON_LIBHTP_DIR=${filesDir}/htp`를 설정한다.
@@ -118,19 +121,24 @@
 - **고지 및 규칙 (`THIRD_PARTY_NOTICES.md`, `AGENTS.md`)**:
   - `ggml-hexagon`(MIT) 및 Qualcomm Hexagon SDK 툴체인 빌드·`libcdsprpc.so` 동적 로드 고지와 회귀 방지 규칙을 추가했다.
 
-### 6.2 빌드·단위 테스트 및 실기기 설치 검증
+### 6.2 빌드·단위 테스트 및 실기기 E2E 검증
 - **macOS 로컬 무회귀 검증**: `./gradlew :app:testDebugUnitTest :app:assembleDebug` 통과(`testDemucsStftNative`, `GpuExecutionTest`, `GgufSeparatorTest`, `SettingsStoreTest` 포함).
-- **GitHub Actions 풀스택 Release APK 빌드** (`.github/workflows/release.yml`, 초기 검증 `run 52116128108`):
-  - `ghcr.io/snapdragon-toolchain/arm64-android:v0.8`에서 `./gradlew :app:testDebugUnitTest :app:assembleRelease` 통과(10분 5초).
-  - 생성된 `app-release.apk`(96 MiB)에 `lib/arm64-v8a/libbsroformer_jni.so`와 `assets/htp/libggml-htp-v{73,75,79,81,85}.so` 5종 번들 확인.
-- **실기기 업데이트 설치 및 앱 UI E2E 검증 (`SM-S931N`)**:
-  - 로컬 서명 키(`~/.android/debug.keystore`, 기존 `0.1.38`과 동일 서명)로 재서명 후 `adb install -r`로 기존 데이터 유지 업데이트 설치 및 `MainActivity` 정상 기동 확인.
-  - 설정 화면에서 `하드웨어 가속 → Hexagon NPU` 선택 시 기기 지원 확인 즉시 통과(이후 `72b875c` 및 후속 정리에서 설정 확인은 추출·DSP 세션 없이 `nativeHexagonArch` + 번들 대조만 수행하고, 실제 추출은 분리 시작 시 `gpuAttemptMarker` 안에서 수행하도록 정리).
-  - 실제 밴드곡 24초 클립(`BS-Roformer 6스템 · GGUF`, `GGML_HEXAGON_OPLOWER=0`)을 앱 UI에서 분리한 결과:
-    - logcat: `BsRoformerNative: Opened BS-Roformer GGUF: backend=HTP0 stems=6 sr=44100` (경고·오류·크래시 0건)
-    - UI: 진행 중 `'분리 중 (NPU)… 1구간'` 표시 → **`23.74초`** 만에 `'분리 완료 · BS-Roformer 6스템 · GGUF'` 및 6스템 믹서 정상 전환 확인(테스트용 임시 곡 삭제 완료).
+- **GitHub Actions 풀스택 Release APK 빌드 (`.github/workflows/release.yml`, `run 52197287201`, 2026-12-28)**:
+  - `ghcr.io/snapdragon-toolchain/arm64-android:v0.8`에서 `./gradlew :app:testDebugUnitTest :app:assembleRelease` 통과(9분 33초, `ggml-hexagon-power-release.patch` 포함 `v73..v85` 전체 빌드 성공).
+  - `Stage and verify` 단계에서 `Verified release cert (3074fac92dc9...) and 6 required Hexagon/JNI entries in dist/band-mr-0.1.38.apk` 통과(96 MiB). 바이너리 심볼 검사로 `libbsroformer_jni.so`(`unsigned PD already enabled`, `releasing session`) 및 `assets/htp/libggml-htp-v79.so`(`HAP_power_destroy_client`) 반영 확인.
+- **실기기 설치 및 4회 연속 세션/취소/유휴 전력 E2E 검증 (`SM-S931N`, 2026-12-29, `band-mr-0.1.38.apk`, `GGML_HEXAGON_OPLOWER=0`)**:
+  - 설정 화면에서 `하드웨어 가속 → Hexagon NPU` 선택 즉시 통과(DSP 세션 미오픈 확인).
+  - **동일 프로세스(`PID 7382`, 앱 재시작 없음)에서 4회 연속 NPU 세션 테스트 전부 통과**(`avc: denied`·경고·크래시 0건):
+    1. **1회차 분리 (`e2e_band.wav`, 1:00)**: `51.43초` 완료(`Opened BS-Roformer GGUF: backend=HTP0 stems=6 sr=44100`), 종료 시 `manage_poll_qos: poll mode updated to 0` → `domain_deinit` (`closed device 172`, `193 us`) → `libggml-htp-v79.so, refs 0` (열린 핸들 0건).
+    2. **2회차 연속 분리 (`e2e_LongTitle`, 0:10)**: `7.98초` 완료 → `poll mode 0` → `domain_deinit` (`234 us`) → `refs 0` (열린 핸들 0건).
+    3. **3회차 중도 취소 (`e2e_band.wav`, `분리 중 (NPU)… 2구간`에서 취소)**: 즉시 `poll mode 0` → `domain_deinit` (`236 us`) → `refs 0` (열린 핸들 0건), 오류 배너 없이 `이 곡 분리하기` 상태로 복귀.
+    4. **취소 직후 재분리 (`e2e_1s.wav`, 0:01)**: `2.73초` 완료 → `poll mode 0` → `domain_deinit` (`194 us`) → `refs 0`, 6스템 믹서 정상 전환.
+  - **유휴 전력·메모리·발열 실측**:
+    - USB 충전 전류(`dumpsys battery current now`): 분리 전 유휴 **`+1,645 mA`** → 1분 곡 NPU 추론 중 `+248 mA` → 1회차 종료 20초 후 **`+1,551 mA`** → 4회차 종료 15초 후 **`+1,628 mA`** (기준선 대비 17 mA 이내로 완전 복귀, 기존 ~137 mA 유휴 누수 해소 확인).
+    - 메모리(`VmRSS`): 분리 전 `229 MiB` → 피크 `VmHWM 338 MiB` → 1회차 후 `241 MiB` → 4회차 후 `258 MiB` (반복 세션 누수 0).
+    - 배터리 온도: 분리 전 `27.0℃` → 1분 곡 완료 직후 `29.8℃` → 4회차 완료 15초 후 `29.1℃` 하강.
 
 ### 6.3 외부 공개 배포 전 참고 사항
 - 개인 기기 사용 및 비상업 오픈소스(GPL-3.0) 배포 선례(`NeriPlayer` 등)는 확인됐으나, 공개 GitHub Releases 배포 전 Qualcomm Software Center에서 `Hexagon SDK 6.7.0.0 Community Edition` EULA의 오브젝트 코드 재배포 조건을 최종 확인하는 것을 권장한다.
-- **CDSP 유휴 전력/세션 수명주기 패치 적용 (`app/src/main/cpp/patches/ggml-hexagon-power-release.patch`)**: 업스트림 `ggml-hexagon`(`4b326040`, `llama.cpp#35320`·`#35557`)은 분리 후에도 `dev_ctx->sess`를 프로세스 싱글턴에 유지해 `HTP_POWER_MODE_BURST`(`dcvs_enable=FALSE`, `sleep_disable=TRUE`, HVX/HMX ON, DDR perf ON, 호스트 `DSPRPC_CONTROL_LATENCY=1`)가 풀리지 않아 `SM8750` 기준 유휴 시 ~0.6 W(`+137 mA`) 소모·딥 슬립 차단을 일으킨다. `GGML_HEXAGON=ON` 빌드에서 멱등 패치를 적용해 활성 백엔드·버퍼·이벤트가 0이 되면 `dev_ctx->sess.reset()` → `htp_iface_stop()`(HMX/HVX OFF, DCVS_v3 코너 `DISABLE`, `sleep_disable=FALSE`, `ddr_perf_mode=0`, `HAP_power_destroy`) → `DSPRPC_CONTROL_LATENCY=0` → `htp_iface_close()`로 완전 해제하도록 반영했다(Linux CI 빌드 후 `SM-S931N` 2연속 분리·유휴 전류 실측으로 최종 검증 예정).
+- **CDSP 유휴 전력/세션 수명주기 패치 검증 완료 (`app/src/main/cpp/patches/ggml-hexagon-power-release.patch`)**: 업스트림 `ggml-hexagon`(`4b326040`, `llama.cpp#35320`·`#35557`)의 유휴 ~0.6 W(`+137 mA`) 소모·딥 슬립 차단 이슈에 대해, 6.2절 실기기 4회 연속 세션(정상 3회 + 중도 취소 1회) 검증에서 매 종료마다 `poll mode 0` · `domain_deinit` · `refs 0` 완전 해제 및 충전 전류 기준선 복귀(`+1,645 → +1,628 mA`)를 확인했다.
 
