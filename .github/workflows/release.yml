@@ -2,6 +2,8 @@ name: Release Android APK
 
 on:
   push:
+    branches:
+      - "poc/issue-32-hexagon"
     tags:
       - "v*"
   workflow_dispatch:
@@ -43,7 +45,7 @@ jobs:
           print(m.group(1))
           PY
           )
-          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
             echo "ERROR: Tag ${GITHUB_REF_NAME} does not match app/build.gradle.kts versionName (v${VERSION})." >&2
             exit 1
           fi
