@@ -41,7 +41,7 @@ GPL-3.0 오픈소스로, 비상업적으로 배포합니다. Demucs 가중치는
 | Beat This! small0 / final0 | BPM·박자 분석(빠름 / 정밀) | 15 MB / 88 MB |
 
 - **하드웨어 가속**(기본 켜짐): 켜면 선택한 GPU 또는 NPU로만, 끄면 CPU로만 분리합니다. 가속으로 분리하지 못하면 CPU로 넘어가지 않고 멈춘 뒤 안내합니다.
-- **가속 방식**: 기본값인 Vulkan은 모든 모델을 지원합니다. OpenCL은 퀄컴(Adreno) 기기에서 BS-Roformer SW만 지원하며(갤럭시 S25 기준 Vulkan보다 약 3.5~5배 빠름), **Hexagon NPU**는 스냅드래곤 8 Gen 2 이상(Hexagon v73~v85) 기기에서 BS-Roformer SW를 첫 실행 컴파일 대기·후반 발열 쓰로틀링 없이 가장 빠르게 분리합니다(3분 곡 기준 OpenCL 5분 26초 → 2~3분대).
+- **가속 방식**: 기본값인 Vulkan은 모든 모델을 지원합니다. OpenCL은 퀄컴(Adreno) 기기에서 BS-Roformer SW만 지원하며(갤럭시 S25 기준 Vulkan보다 약 3.5~5배 빠름), **Hexagon NPU**는 Hexagon v73~v85를 지원하는 퀄컴 스냅드래곤 기기에서 BS-Roformer SW를 첫 실행 컴파일 대기·후반 발열 쓰로틀링 없이 가장 빠르게 분리합니다(3분 곡 기준 OpenCL 5분 26초 → 2~3분대).
 - 모델은 [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)에서 받으며 SHA-256으로 검증합니다. 처리 속도는 [실기기 벤치마크](docs/onnx-gguf-runtime-benchmark.md), [추론 최적화 기록](docs/issue-22-inference-optimization.md), [이슈 #28 기록](docs/issue-28-bs-roformer-vulkan-fa.md), [이슈 #32 Hexagon NPU 기록](docs/issue-32-hexagon-npu-poc.md)을 참고하세요.
 
 ## 참고
