@@ -6,6 +6,14 @@
 #include <ggml-opencl.h>
 #include <ggml-vulkan.h>
 #include <vulkan/vulkan.h>
+#ifdef BANDMR_WITH_HEXAGON
+#include <ggml-hexagon.h>
+
+extern "C" {
+int htpdrv_init(void);
+int htpdrv_get_arch(int domain, int* arch);
+}
+#endif
 
 #include <cstdint>
 #include <mutex>
@@ -132,6 +140,43 @@ ggml_backend_reg_t OpenClRegistry() {
     return cached;
 }
 
+#ifdef BANDMR_WITH_HEXAGON
+constexpr int kCdspDomainId = 3;
+constexpr int kMinHexagonArch = 73;
+constexpr int kMaxHexagonArch = 85;
+
+std::mutex& HexagonMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+int ProbeHexagonArchLocked() {
+    static int cached = 0;
+    static bool probed = false;
+    if (!probed) {
+        probed = true;
+        if (htpdrv_init() == 0) {
+            int hwArch = 0;
+            if (htpdrv_get_arch(kCdspDomainId, &hwArch) == 0 && hwArch >= kMinHexagonArch) {
+                cached = hwArch > kMaxHexagonArch ? kMaxHexagonArch : hwArch;
+            }
+        }
+    }
+    return cached;
+}
+
+ggml_backend_reg_t HexagonRegistry() {
+    static ggml_backend_reg_t cached = nullptr;
+    static bool probed = false;
+    std::lock_guard<std::mutex> lock(HexagonMutex());
+    if (!probed) {
+        probed = true;
+        cached = ggml_backend_hexagon_reg();
+    }
+    return cached;
+}
+#endif
+
 } // namespace
 
 ggml_backend_t OpenGgufBackend(int kind, int threads) {
@@ -160,6 +205,19 @@ ggml_backend_t OpenGgufBackend(int kind, int threads) {
             if (!backend) throw std::runtime_error("ggml OpenCL backend is unavailable");
             return backend;
         }
+#ifdef BANDMR_WITH_HEXAGON
+        case kGgufBackendHexagon: {
+            if (GetGgufHexagonArch() <= 0) {
+                throw std::runtime_error("ggml Hexagon backend requires Hexagon v73+ hardware");
+            }
+            ggml_backend_reg_t reg = HexagonRegistry();
+            ggml_backend_t backend = reg && ggml_backend_reg_dev_count(reg) > 0
+                ? ggml_backend_dev_init(ggml_backend_reg_dev_get(reg, 0), nullptr)
+                : nullptr;
+            if (!backend) throw std::runtime_error("ggml Hexagon backend is unavailable");
+            return backend;
+        }
+#endif
         default:
             throw std::runtime_error("Unknown ggml backend kind: " + std::to_string(kind));
     }
@@ -173,6 +231,20 @@ bool IsGgufOpenClAvailable() {
     } catch (...) {
         return false;
     }
+}
+
+int GetGgufHexagonArch() {
+#ifdef BANDMR_WITH_HEXAGON
+    EnsureGgmlLogging();
+    try {
+        std::lock_guard<std::mutex> lock(HexagonMutex());
+        return ProbeHexagonArchLocked();
+    } catch (...) {
+        return 0;
+    }
+#else
+    return 0;
+#endif
 }
 
 // ggml-opencl은 커널 빌드 실패 등에서 exit(1)로 프로세스를 끝낸다. 링커 옵션 --wrap=exit로

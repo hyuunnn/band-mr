@@ -97,6 +97,8 @@ class SettingsStoreTest {
         assertEquals(GpuMethod.VULKAN, settings.gpuMethod.first())
         settings.setGpuMethod(GpuMethod.OPENCL)
         assertEquals(GpuMethod.OPENCL, settings.gpuMethod.first())
+        settings.setGpuMethod(GpuMethod.HEXAGON)
+        assertEquals(GpuMethod.HEXAGON, settings.gpuMethod.first())
         settings.setGpuMethod(GpuMethod.VULKAN)
         assertEquals(GpuMethod.VULKAN, settings.gpuMethod.first())
 

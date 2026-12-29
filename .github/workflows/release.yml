@@ -1,0 +1,201 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: ghcr.io/snapdragon-toolchain/arm64-android:v0.8
+    env:
+      ANDROID_HOME: /opt/android-sdk
+      BUILD_TOOLS_VERSION: "36.0.0"
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Resolve version and validate tag
+        id: meta
+        run: |
+          VERSION=$(python3 - <<'PY'
+          import pathlib, re, sys
+
+          text = pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          m = re.search(r'^\s*versionName\s*=\s*"([^"]+)"', text, re.MULTILINE)
+          if not m:
+              sys.exit("ERROR: Could not find versionName in app/build.gradle.kts")
+          print(m.group(1))
+          PY
+          )
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+            echo "ERROR: Tag ${GITHUB_REF_NAME} does not match app/build.gradle.kts versionName (v${VERSION})." >&2
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=band-mr-${VERSION}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Validate toolchain and restore signing keystore
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          test -d "${ANDROID_NDK_ROOT:?}"
+          test -d "${HEXAGON_SDK_ROOT:?}"
+          : "${KEYSTORE_BASE64:?}" "${KEYSTORE_PASSWORD:?}" "${KEY_ALIAS:?}" "${KEY_PASSWORD:?}"
+          umask 077
+          trap 'rm -f /tmp/release-cert.der' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > release.keystore
+          test -s release.keystore
+          keytool -exportcert -keystore release.keystore -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD -file /tmp/release-cert.der
+          test -s /tmp/release-cert.der
+          python3 - <<'PY'
+          import hashlib, os, pathlib, sys
+
+          def escape_prop(val: str, name: str) -> str:
+              if "\n" in val or "\r" in val:
+                  sys.exit(f"ERROR: Secret {name} contains newline characters.")
+              out = []
+              for i, ch in enumerate(val):
+                  if ch == "\\":
+                      out.append("\\\\")
+                  elif i == 0 and ch in (" ", "\t", "\f"):
+                      out.append("\\" + ch)
+                  elif ord(ch) > 127:
+                      out.append(f"\\u{ord(ch):04x}")
+                  else:
+                      out.append(ch)
+              return "".join(out)
+
+          lines = [
+              "storeFile=release.keystore",
+              f"storePassword={escape_prop(os.environ['KEYSTORE_PASSWORD'], 'KEYSTORE_PASSWORD')}",
+              f"keyAlias={escape_prop(os.environ['KEY_ALIAS'], 'KEY_ALIAS')}",
+              f"keyPassword={escape_prop(os.environ['KEY_PASSWORD'], 'KEY_PASSWORD')}",
+          ]
+          pathlib.Path("keystore.properties").write_text("\n".join(lines) + "\n", encoding="ascii")
+
+          cert_sha256 = hashlib.sha256(pathlib.Path("/tmp/release-cert.der").read_bytes()).hexdigest()
+          with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as out_f:
+              out_f.write(f"cert_sha256={cert_sha256}\n")
+          PY
+
+      - name: Set up Android SDK and host toolchain
+        run: |
+          if ! command -v c++ >/dev/null 2>&1; then
+            CXX=$(command -v clang++ || command -v g++)
+            ln -sf "$CXX" /usr/bin/c++
+          fi
+          mkdir -p "${ANDROID_HOME}/cmdline-tools" "${ANDROID_HOME}/ndk"
+          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/ct
+          mv /tmp/ct/cmdline-tools "${ANDROID_HOME}/cmdline-tools/latest"
+          rm -rf /tmp/cmdline-tools.zip /tmp/ct
+          ln -sfn "${ANDROID_NDK_ROOT}" "${ANDROID_HOME}/ndk/29.0.14206865"
+          (yes || true) | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --sdk_root="${ANDROID_HOME}" --licenses >/dev/null
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --sdk_root="${ANDROID_HOME}" \
+            "platforms;android-37.0" \
+            "build-tools;${BUILD_TOOLS_VERSION}" \
+            "cmake;3.31.6"
+
+      - name: Run unit tests and assembleRelease APK
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
+
+      - name: Stage and verify band-mr-<version>.apk
+        env:
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          EXPECTED_CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/${APK_NAME}"
+          ls -lh "dist/${APK_NAME}"
+          python3 - "dist/${APK_NAME}" "${ANDROID_HOME}/build-tools/${BUILD_TOOLS_VERSION}/apksigner" <<'PY'
+          import base64, hashlib, os, re, subprocess, sys, zipfile
+
+          apk_path, apksigner = sys.argv[1], sys.argv[2]
+          expected_sha = os.environ["EXPECTED_CERT_SHA256"].strip().lower()
+          if not expected_sha:
+              sys.exit("ERROR: EXPECTED_CERT_SHA256 is empty")
+
+          res = subprocess.run(
+              [apksigner, "verify", "--print-certs-pem", apk_path],
+              capture_output=True,
+              text=True,
+          )
+          if res.returncode != 0:
+              sys.stderr.write(res.stdout + res.stderr)
+              sys.exit(f"ERROR: apksigner verification failed with exit code {res.returncode}")
+
+          in_pem = False
+          for line in res.stdout.splitlines():
+              if line.startswith("-----BEGIN CERTIFICATE-----"):
+                  in_pem = True
+              elif line.startswith("-----END CERTIFICATE-----"):
+                  in_pem = False
+              elif not in_pem:
+                  print(line)
+
+          pems = re.findall(
+              r"-----BEGIN CERTIFICATE-----\s*([A-Za-z0-9+/=\s]+?)\s*-----END CERTIFICATE-----",
+              res.stdout,
+          )
+          actual_shas = [hashlib.sha256(base64.b64decode(p)).hexdigest() for p in pems]
+          if actual_shas != [expected_sha]:
+              sys.exit(f"ERROR: APK signing cert mismatch: got {actual_shas}, expected {[expected_sha]}")
+
+          required = [
+              "lib/arm64-v8a/libbsroformer_jni.so",
+              *(f"assets/htp/libggml-htp-{arch}.so" for arch in ("v73", "v75", "v79", "v81", "v85")),
+          ]
+          with zipfile.ZipFile(apk_path, "r") as zf:
+              infos = {info.filename: info for info in zf.infolist()}
+              for entry in required:
+                  info = infos.get(entry)
+                  if info is None or info.file_size <= 0:
+                      sys.exit(f"ERROR: Missing or empty APK entry: {entry}")
+          print(f"Verified release cert ({expected_sha[:12]}...) and {len(required)} required Hexagon/JNI entries in {apk_path}")
+          PY
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: band-mr-${{ steps.meta.outputs.version }}
+          path: dist/${{ steps.meta.outputs.apk_name }}
+          retention-days: 14
+
+      - name: Publish APK to GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/${{ steps.meta.outputs.apk_name }}
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+
+      - name: Clean up signing secrets
+        if: always()
+        run: rm -f release.keystore keystore.properties

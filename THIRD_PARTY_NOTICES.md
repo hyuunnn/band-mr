@@ -102,9 +102,9 @@ studio409 모델 카드의 MIT 표기와 별개로, ONNX 모델 카드는 MIT가
 
 ## BSRoformer.cpp / stems.cpp / ggml
 
-BS-Roformer 6스템의 온디바이스 OpenCL/Vulkan/CPU 추론에
+BS-Roformer 6스템의 온디바이스 Hexagon NPU/OpenCL/Vulkan/CPU 추론에
 [chenmozhijin/BSRoformer.cpp](https://github.com/chenmozhijin/BSRoformer.cpp)와
-[ggml-org/ggml](https://github.com/ggml-org/ggml)을 사용합니다. Demucs 4·6스템 GGUF의 그래프, STFT와 가중치 로더는
+[ggml-org/ggml](https://github.com/ggml-org/ggml)(`ggml-hexagon` 포함)을 사용합니다. Demucs 4·6스템 GGUF의 그래프, STFT와 가중치 로더는
 [stems.cpp `ea608c2`](https://github.com/betweentwomidnights/stems.cpp/tree/ea608c2a1f2db45a6aac5d4c23bf9446ff9a1548)에서 가져와
 262,144프레임 입력으로 실행하도록 수정했습니다.
 
@@ -137,12 +137,17 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Vulkan-Headers / SPIRV-Headers / OpenCL-Headers
+## Vulkan-Headers / SPIRV-Headers / OpenCL-Headers / Qualcomm Hexagon SDK
 
 ggml Vulkan 백엔드 빌드 시 [KhronosGroup/Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers)(Apache License 2.0)와
 [KhronosGroup/SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers)(MIT License) 헤더를,
 ggml OpenCL 백엔드 빌드 시 [KhronosGroup/OpenCL-Headers](https://github.com/KhronosGroup/OpenCL-Headers)(Apache License 2.0) 헤더를 사용합니다.
 Copyright The Khronos Group Inc.
+
+ggml Hexagon NPU 백엔드(`libggml-htp-v{73,75,79,81,85}.so` 및 FastRPC 스텁)는
+MIT 라이선스 소스인 `ggml-hexagon`을 Qualcomm Hexagon SDK 툴체인(`hexagon-clang` · `qaic` · SDK 헤더)으로
+빌드한 산출물입니다. 기기의 `libcdsprpc.so` 드라이버는 런타임에 동적 로드하며 앱에 번들하지 않습니다.
+Qualcomm Hexagon SDK — Copyright © Qualcomm Technologies, Inc. and/or its subsidiaries.
 
 ## ONNX Runtime
 

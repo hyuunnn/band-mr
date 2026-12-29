@@ -80,6 +80,11 @@ Java_com_bandmr_app_separation_GgufNativeLibrary_nativeOpenClAvailable(JNIEnv*, 
 }
 
 JNIEXPORT jint JNICALL
+Java_com_bandmr_app_separation_GgufNativeLibrary_nativeHexagonArch(JNIEnv*, jclass) {
+    return static_cast<jint>(GetGgufHexagonArch());
+}
+
+JNIEXPORT jint JNICALL
 Java_com_bandmr_app_separation_BsRoformerNative_nativeGetNumStems(JNIEnv*, jclass, jlong handle) {
     Session* session = FromHandle(handle);
     return session != nullptr ? static_cast<jint>(session->engine.GetNumStems()) : 0;

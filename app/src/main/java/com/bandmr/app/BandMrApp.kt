@@ -19,6 +19,7 @@ import com.bandmr.app.io.CacheStorage
 import com.bandmr.app.io.SourceFiles
 import com.bandmr.app.rhythm.BeatModelManager
 import com.bandmr.app.rhythm.RhythmAnalysis
+import com.bandmr.app.separation.HexagonRuntime
 import com.bandmr.app.separation.ModelManager
 import com.bandmr.app.separation.SepBus
 import com.bandmr.app.separation.StemFiles
@@ -52,6 +53,11 @@ class BandMrApp : Application() {
         runCatching { Os.setenv("GGML_VK_MAX_NODES_PER_SUBMIT", "20", false) }
         // ggml-opencl이 컴파일한 커널을 다음 실행에서 다시 쓰게 한다. 없으면 분리를 열 때마다 수십 초씩 다시 컴파일한다.
         runCatching { Os.setenv("GGML_OPENCL_KERNEL_CACHE_DIR", File(codeCacheDir, "opencl-kernels").path, false) }
+        // ggml-hexagon은 기본적으로 내부 F32 텐서를 F16으로 하향(OPLOWER=1)해 실제 곡에서 드럼 등 일부 스템 SNR이
+        // 27 dB대까지 떨어진다. OPLOWER=0으로 두면 구간당 +0.35초만으로 전 스템 46~59 dB 정밀도를 유지한다.
+        runCatching { Os.setenv("GGML_HEXAGON_OPLOWER", "0", false) }
+        // FastRPC(cdsprpcd)가 APK assets에서 추출한 libggml-htp-v*.so를 읽을 디렉터리를 지정한다.
+        runCatching { Os.setenv("GGML_HEXAGON_LIBHTP_DIR", HexagonRuntime.dir(this).path, false) }
         Locator.init(this)
         BackgroundTransfers.onTaskStarted = { TransferService.start(this) }
         cleanUpStaleFiles(System.currentTimeMillis())

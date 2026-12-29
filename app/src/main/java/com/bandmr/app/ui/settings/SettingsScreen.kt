@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,9 +143,9 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("GPU 가속", style = MaterialTheme.typography.titleMedium)
+                    Text("하드웨어 가속", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "지원 기기에서 GPU로 스템을 더 빠르게 분리해요. 분리 중에는 화면 반응이 다소 느려질 수 있어요. GPU로 분리하지 못하면 분리를 멈추고 알려 드리고, 이 설정을 끄면 CPU로 분리해요. GPU로 분리하던 중 앱이 꺼지면 다시 열 때 이 설정이 자동으로 꺼져요.",
+                        "지원 기기에서 GPU 또는 NPU로 스템을 더 빠르게 분리해요. GPU 분리 중에는 화면 반응이 다소 느려질 수 있어요. 가속으로 분리하지 못하면 분리를 멈추고 알려 드리고, 이 설정을 끄면 CPU로 분리해요. 분리하던 중 앱이 꺼지면 다시 열 때 이 설정이 자동으로 꺼져요.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -239,15 +240,16 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     }
 }
 
-/** OpenCL은 고르기 전에 이 기기에서 쓸 수 있는지 확인하고, 쓸 수 없으면 선택을 바꾸지 않는다. */
+/** OpenCL·Hexagon NPU는 고르기 전에 이 기기에서 쓸 수 있는지 확인하고, 쓸 수 없으면 선택을 바꾸지 않는다. */
 @Composable
 private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
+    val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
-    var openClUnavailable by remember { mutableStateOf(false) }
+    var unavailableMessage by remember { mutableStateOf<String?>(null) }
     val selectable = enabled && !checking
-    LaunchedEffect(enabled) { openClUnavailable = false }
+    LaunchedEffect(enabled) { unavailableMessage = null }
 
-    Text("GPU 방식", style = MaterialTheme.typography.titleSmall)
+    Text("가속 방식", style = MaterialTheme.typography.titleSmall)
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         GpuMethod.entries.forEach { method ->
             Row(
@@ -258,25 +260,37 @@ private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
                     onClick = {
                         if (checking) return@selectable
                         if (method == selected) {
-                            openClUnavailable = false
+                            unavailableMessage = null
                             return@selectable
                         }
-                        if (method == GpuMethod.OPENCL) {
-                            checking = true
-                            Locator.appScope.launch {
-                                try {
-                                    val available = withContext(Dispatchers.IO) {
-                                        GgufNativeLibrary.openClAvailable()
-                                    }
-                                    openClUnavailable = !available
-                                    if (available) Locator.settings.setGpuMethod(method)
-                                } finally {
-                                    checking = false
-                                }
+                        val probe: () -> Boolean
+                        val errorMessage: String
+                        when (method) {
+                            GpuMethod.VULKAN -> {
+                                unavailableMessage = null
+                                Locator.appScope.launch { Locator.settings.setGpuMethod(method) }
+                                return@selectable
                             }
-                        } else {
-                            openClUnavailable = false
-                            Locator.appScope.launch { Locator.settings.setGpuMethod(method) }
+                            GpuMethod.OPENCL -> {
+                                probe = { GgufNativeLibrary.openClAvailable() }
+                                errorMessage = "이 기기에서는 OpenCL을 사용할 수 없어요."
+                            }
+                            GpuMethod.HEXAGON -> {
+                                probe = { GgufNativeLibrary.hexagonAvailable(Locator.context) }
+                                errorMessage = "이 기기에서는 Hexagon NPU를 사용할 수 없어요."
+                            }
+                        }
+                        checking = true
+                        scope.launch {
+                            try {
+                                val available = withContext(Dispatchers.IO) { probe() }
+                                unavailableMessage = if (available) null else errorMessage
+                                if (available) {
+                                    Locator.appScope.launch { Locator.settings.setGpuMethod(method) }.join()
+                                }
+                            } finally {
+                                checking = false
+                            }
                         }
                     },
                 ),
@@ -295,9 +309,10 @@ private fun GpuMethodSelector(selected: GpuMethod, enabled: Boolean) {
             }
         }
     }
-    if (enabled && openClUnavailable) {
+    val message = unavailableMessage
+    if (enabled && message != null) {
         Text(
-            "이 기기에서는 OpenCL을 사용할 수 없어요.",
+            message,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
         )

@@ -34,13 +34,17 @@ enum class StemLayout(
 /**
  * 분리 모델 실행 런타임.
  *
- * ONNX Runtime은 WebGPU/CPU, GGUF는 ggml Vulkan/OpenCL/CPU를 쓴다.
- * [openCl]은 GPU 방식을 OpenCL로 골랐을 때 실행할 수 있는지다. ONNX Runtime에는 OpenCL 경로가 없고,
- * Demucs GGUF는 SM-S931N 실측에서 Vulkan보다 15~22% 느리고 `ggml_cl_pad` 스택 UB·종료 후 메모리 잔류 부담만 있어 꺼 둔다.
+ * ONNX Runtime은 WebGPU/CPU, GGUF는 ggml Vulkan/OpenCL/Hexagon NPU/CPU를 쓴다.
+ * [openCl]·[hexagon]은 해당 가속 방식을 골랐을 때 실행할 수 있는지다. ONNX Runtime에는 OpenCL/Hexagon 경로가 없고,
+ * Demucs GGUF는 SM-S931N 실측에서 OpenCL이 Vulkan보다 느리고 `ggml_cl_pad` 스택 UB·종료 후 메모리 잔류 부담이 있으며,
+ * Hexagon NPU는 Conv1d/복소 STFT 위주 구조라 1차 대상에서 제외한다.
  */
-enum class ModelRuntime(val openCl: Boolean = false) {
+enum class ModelRuntime(
+    val openCl: Boolean = false,
+    val hexagon: Boolean = false,
+) {
     ONNX,
-    GGML_BS_ROFORMER(openCl = true),
+    GGML_BS_ROFORMER(openCl = true, hexagon = true),
     GGML_DEMUCS,
 }
 
@@ -134,7 +138,7 @@ enum class Tier(
     BS_ROFORMER_6(
         id = "bs-roformer-6s",
         label = "BS-Roformer 6스템 · GGUF",
-        description = "보컬 · 드럼 · 베이스 · 기타 · 피아노 · 그 외 반주. 가장 깔끔하게 분리하지만 다른 모델보다 무거워 발열과 배터리 소모가 커요. 3분 곡 기준 기기에 따라 Vulkan은 20분 가까이 걸릴 수 있지만, 퀄컴 기기에서 GPU 방식을 OpenCL로 바꾸면 5분대까지 훨씬 빨라질 수 있어요. 기타 · 피아노가 꼭 필요하지 않다면 SCNet-Roformer, 빠른 6스템 분리는 Demucs 6스템을 권장해요",
+        description = "보컬 · 드럼 · 베이스 · 기타 · 피아노 · 그 외 반주. 가장 깔끔하게 분리하지만 다른 모델보다 무거워 발열과 배터리 소모가 커요. 3분 곡 기준 Vulkan은 20분 가까이 걸릴 수 있지만, 퀄컴 기기에서 OpenCL은 5분대, 지원 기기에서 Hexagon NPU는 2~3분대로 훨씬 빠르고 발열도 적어요. 기타 · 피아노가 꼭 필요하지 않다면 SCNet-Roformer, 빠른 6스템 분리는 Demucs 6스템을 권장해요",
         layout = StemLayout.SIX,
         url = MODEL_V4_URL + "BS-RoFormer-SW-6stem-fp16.gguf",
         sha256 = "f4bb0d024db4cbb1d38c043652f7277d830e25babafcf013403ee7344641a82a",

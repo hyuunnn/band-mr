@@ -8,12 +8,13 @@ import java.util.concurrent.CancellationException
 internal enum class ExecutionBackend(val stageSuffix: String) {
     CPU(""),
     GPU(" (GPU)"),
+    NPU(" (NPU)"),
 }
 
-/** GPU 가속을 켠 분리가 GPU에서 실패했다. [message]를 그대로 사용자에게 보인다. */
+/** 하드웨어 가속(GPU·NPU)을 켠 분리가 실패했다. [message]를 그대로 사용자에게 보인다. */
 internal class GpuSeparationException(cause: Throwable?) : IllegalStateException(MESSAGE, cause) {
     companion object {
-        const val MESSAGE = "GPU로 분리하지 못했습니다. 설정에서 GPU 가속을 끄면 CPU로 분리할 수 있습니다"
+        const val MESSAGE = "하드웨어 가속으로 분리하지 못했습니다. 설정에서 하드웨어 가속을 끄면 CPU로 분리할 수 있습니다"
     }
 }
 
@@ -63,15 +64,17 @@ internal fun isBackendFailure(t: Throwable): Boolean =
  * 고른 GPU 방식으로 [tier]를 분리할 수 없는 이유. 분리할 수 있으면 null.
  * 다른 방식으로 바꿔 실행하지 않고 사용자에게 알린다.
  */
-internal fun gpuMethodBlocker(tier: Tier, method: GpuMethod): String? =
-    if (method == GpuMethod.OPENCL && !tier.runtime.openCl) {
-        "'${tier.label}' 모델은 OpenCL로 분리할 수 없습니다. 설정에서 GPU 방식을 Vulkan으로 바꿔 주세요"
-    } else {
-        null
-    }
+internal fun gpuMethodBlocker(tier: Tier, method: GpuMethod): String? = when {
+    method == GpuMethod.OPENCL && !tier.runtime.openCl ->
+        "'${tier.label}' 모델은 OpenCL로 분리할 수 없습니다. 설정에서 가속 방식을 Vulkan으로 바꿔 주세요"
+    method == GpuMethod.HEXAGON && !tier.runtime.hexagon ->
+        "'${tier.label}' 모델은 Hexagon NPU로 분리할 수 없습니다. 설정에서 가속 방식을 Vulkan으로 바꿔 주세요"
+    else -> null
+}
 
 /**
- * ggml OpenCL 백엔드는 Adreno GPU만 지원한다. 다른 칩셋에서는 기기의 OpenCL 드라이버를 열어 보지 않는다.
+ * ggml OpenCL(Adreno GPU)과 Hexagon NPU(FastRPC)는 퀄컴 칩셋만 지원한다.
+ * 다른 칩셋에서는 기기의 OpenCL·FastRPC 드라이버를 열어 보지 않는다.
  * [socManufacturer]는 `Build.SOC_MANUFACTURER` 값이다(퀄컴 기기는 `QTI` 또는 `Qualcomm`).
  */
 internal fun isAdrenoSoc(socManufacturer: String): Boolean =

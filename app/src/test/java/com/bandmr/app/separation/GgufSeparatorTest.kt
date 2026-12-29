@@ -433,7 +433,65 @@ class GgufSeparatorTest {
         for (tier in listOf(Tier.BS_ROFORMER_6, Tier.DEMUCS_6_GGUF, Tier.DEMUCS_4_GGUF)) {
             assertEquals(GgufBackend.VULKAN, GgufSeparator.create(tier, GpuMethod.VULKAN).gpuBackend)
             assertEquals(GgufBackend.OPENCL, GgufSeparator.create(tier, GpuMethod.OPENCL).gpuBackend)
+            assertEquals(GgufBackend.HEXAGON, GgufSeparator.create(tier, GpuMethod.HEXAGON).gpuBackend)
         }
+    }
+
+    @Test
+    fun `Hexagon NPU 백엔드는 진행 표시를 NPU로 알리고 실패 시 CPU로 넘기지 않는다`() {
+        val stages = mutableListOf<String>()
+        val okSep = GgufSeparator(GgufBackend.HEXAGON) { _, backend ->
+            assertEquals(GgufBackend.HEXAGON, backend)
+            FakeEngine()
+        }
+        okSep.separate(
+            tmp.newFile(), ModelConfig(stemOrder = Tier.BS_ROFORMER_6.stemOrder), writeStereoWav(100), tmp.newFolder(),
+            segmentSamples = 64, preferGpu = true,
+            onProgress = { _, stage -> stages += stage },
+        )
+        assertTrue(stages.any { "(NPU)" in it })
+
+        val attempts = mutableListOf<GgufBackend>()
+        val failSep = GgufSeparator(GgufBackend.HEXAGON) { _, backend ->
+            attempts += backend
+            error("ggml Hexagon backend is unavailable")
+        }
+        assertThrows(GpuSeparationException::class.java) { separateBsRoformer(failSep) }
+        assertEquals(listOf(GgufBackend.HEXAGON), attempts)
+    }
+
+    @Test
+    fun `prepareGpu는 gpuAttemptMarker 안에서 실행되고 실패 시 마커를 지우며 CPU 실행에서는 호출되지 않는다`() {
+        val marker = File(tmp.root, GPU_ATTEMPT_MARKER_NAME)
+        var markerExistedInPrepare = false
+        var openCalled = false
+        val separator = GgufSeparator(GgufBackend.HEXAGON) { _, _ ->
+            openCalled = true
+            FakeEngine()
+        }
+
+        assertThrows(GpuSeparationException::class.java) {
+            separator.separate(
+                tmp.newFile(), ModelConfig(stemOrder = Tier.BS_ROFORMER_6.stemOrder), writeStereoWav(100), tmp.newFolder(),
+                segmentSamples = 64, preferGpu = true, gpuAttemptMarker = marker,
+                prepareGpu = {
+                    markerExistedInPrepare = marker.exists()
+                    error("Hexagon HTP 런타임 파일이 없습니다 (arch=0)")
+                },
+            )
+        }
+        assertTrue(markerExistedInPrepare)
+        assertFalse(marker.exists())
+        assertFalse(openCalled)
+
+        var preparedOnCpu = false
+        separator.separate(
+            tmp.newFile(), ModelConfig(stemOrder = Tier.BS_ROFORMER_6.stemOrder), writeStereoWav(100), tmp.newFolder(),
+            segmentSamples = 64, preferGpu = false, gpuAttemptMarker = marker,
+            prepareGpu = { preparedOnCpu = true },
+        )
+        assertFalse(preparedOnCpu)
+        assertTrue(openCalled)
     }
 
     @Test
@@ -441,5 +499,6 @@ class GgufSeparatorTest {
         assertEquals(0, GgufBackend.CPU.nativeId)
         assertEquals(1, GgufBackend.VULKAN.nativeId)
         assertEquals(2, GgufBackend.OPENCL.nativeId)
+        assertEquals(3, GgufBackend.HEXAGON.nativeId)
     }
 }

@@ -37,12 +37,12 @@ GPL-3.0 오픈소스로, 비상업적으로 배포합니다. Demucs 가중치는
 | Demucs htdemucs | 보컬·드럼·베이스·그 외 | GGUF 105 MB / ONNX 236 MB |
 | Demucs htdemucs_6s (기본) | 위 4종 + 기타·피아노 | GGUF 74 MB / ONNX 178 MB |
 | SCNet-Roformer | 4종. Demucs보다 품질이 높지만 느림(메모리 4GB 이상 권장) | 152 MB |
-| BS-Roformer SW | 6종. CPU로는 매우 느려 GPU 권장 | GGUF 350 MB |
+| BS-Roformer SW | 6종. CPU로는 매우 느려 GPU·NPU 권장 | GGUF 350 MB |
 | Beat This! small0 / final0 | BPM·박자 분석(빠름 / 정밀) | 15 MB / 88 MB |
 
-- **GPU 가속**(기본 켜짐): 켜면 GPU로만, 끄면 CPU로만 분리합니다. GPU로 분리하지 못하면 CPU로 넘어가지 않고 멈춘 뒤 안내합니다.
-- **GPU 방식**: 기본값인 Vulkan은 모든 모델을 지원합니다. OpenCL은 퀄컴(Adreno) 기기에서 BS-Roformer SW만 지원하며, 갤럭시 S25 기준 Vulkan보다 약 3.5~5배 빠릅니다.
-- 모델은 [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)에서 받으며 SHA-256으로 검증합니다. 처리 속도는 [실기기 벤치마크](docs/onnx-gguf-runtime-benchmark.md), [추론 최적화 기록](docs/issue-22-inference-optimization.md), [이슈 #28 기록](docs/issue-28-bs-roformer-vulkan-fa.md)을 참고하세요.
+- **하드웨어 가속**(기본 켜짐): 켜면 선택한 GPU 또는 NPU로만, 끄면 CPU로만 분리합니다. 가속으로 분리하지 못하면 CPU로 넘어가지 않고 멈춘 뒤 안내합니다.
+- **가속 방식**: 기본값인 Vulkan은 모든 모델을 지원합니다. OpenCL은 퀄컴(Adreno) 기기에서 BS-Roformer SW만 지원하며(갤럭시 S25 기준 Vulkan보다 약 3.5~5배 빠름), **Hexagon NPU**는 스냅드래곤 8 Gen 2 이상(Hexagon v73~v85) 기기에서 BS-Roformer SW를 첫 실행 컴파일 대기·후반 발열 쓰로틀링 없이 가장 빠르게 분리합니다(3분 곡 기준 OpenCL 5분 26초 → 2~3분대).
+- 모델은 [model-v4](https://github.com/hyuunnn/band-mr/releases/tag/model-v4)에서 받으며 SHA-256으로 검증합니다. 처리 속도는 [실기기 벤치마크](docs/onnx-gguf-runtime-benchmark.md), [추론 최적화 기록](docs/issue-22-inference-optimization.md), [이슈 #28 기록](docs/issue-28-bs-roformer-vulkan-fa.md), [이슈 #32 Hexagon NPU 기록](docs/issue-32-hexagon-npu-poc.md)을 참고하세요.
 
 ## 참고
 
@@ -59,6 +59,6 @@ JDK 17, Android SDK 37, Python 3, 호스트 C++ 컴파일러(`c++`)가 필요합
 ./gradlew :app:assembleRelease   # app/build/outputs/apk/release/app-release.apk
 ```
 
-릴리즈 서명은 `keystore.properties`로 설정하며 이 파일은 커밋하지 않습니다. 릴리즈 태그는 APK를 빌드한 커밋에 붙입니다.
+릴리즈 서명은 `keystore.properties`로 설정하며 이 파일은 커밋하지 않습니다. Hexagon NPU(`v73..v85`)가 포함된 정식 릴리즈 APK는 `v<versionName>` 태그 푸시 시 [release.yml](.github/workflows/release.yml)에서 자동 빌드·서명해 GitHub Releases(`band-mr-<versionName>.apk`)로 배포합니다(macOS 로컬 빌드에서는 `GGML_HEXAGON=OFF`로 빌드됩니다).
 
 [개발 규칙·코드 지도](AGENTS.md) · [모델 변환 절차](tools/README.md)

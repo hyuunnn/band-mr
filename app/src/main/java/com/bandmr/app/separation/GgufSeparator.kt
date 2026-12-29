@@ -11,6 +11,7 @@ internal enum class GgufBackend(val nativeId: Int) {
     CPU(0),
     VULKAN(1),
     OPENCL(2),
+    HEXAGON(3),
 }
 
 /**
@@ -37,6 +38,7 @@ internal class GgufSeparator(
         segmentSamples: Int,
         preferGpu: Boolean = true,
         gpuAttemptMarker: File? = null,
+        prepareGpu: () -> Unit = {},
         onProgress: (Float, String) -> Unit = { _, _ -> },
         isCancelled: () -> Boolean = { false },
     ): Map<Stem, File> = runOnSelectedBackend(
@@ -51,6 +53,12 @@ internal class GgufSeparator(
         },
         runOn = { backend ->
             val engineBackend = if (backend == ExecutionBackend.GPU) gpuBackend else GgufBackend.CPU
+            val displayBackend = if (backend == ExecutionBackend.GPU && gpuBackend == GgufBackend.HEXAGON) {
+                ExecutionBackend.NPU
+            } else {
+                backend
+            }
+            if (backend == ExecutionBackend.GPU) prepareGpu()
             openEngine(modelFile, engineBackend).use { engine ->
                 require(engine.numStems == config.stemOrder.size) {
                     "모델 스템 수(${engine.numStems})가 설정(${config.stemOrder.size})과 다릅니다"
@@ -59,7 +67,7 @@ internal class GgufSeparator(
                     "모델 샘플레이트(${engine.sampleRate}Hz)가 파이프라인(${config.sampleRate}Hz)과 다릅니다"
                 }
                 separateStemChunks(
-                    backend, config, inputWav, outDir, segmentSamples, onProgress, isCancelled,
+                    displayBackend, config, inputWav, outDir, segmentSamples, onProgress, isCancelled,
                     planar = engine.planar, infer = engine::processChunk,
                 )
             }
@@ -70,13 +78,14 @@ internal class GgufSeparator(
         private const val TAG = "GgufSeparator"
 
         /**
-         * [method]를 그대로 GPU 백엔드로 쓴다. 모델에 맞춰 다른 방식으로 바꾸지 않는다.
-         * OpenCL로 실행할 수 없는 모델은 호출 전에 [gpuMethodBlocker]로 걸러 낸다.
+         * [method]를 그대로 가속 백엔드로 쓴다. 모델에 맞춰 다른 방식으로 바꾸지 않는다.
+         * OpenCL·Hexagon NPU로 실행할 수 없는 모델은 호출 전에 [gpuMethodBlocker]로 걸러 낸다.
          */
         fun create(tier: Tier, method: GpuMethod): GgufSeparator {
             val gpuBackend = when (method) {
                 GpuMethod.VULKAN -> GgufBackend.VULKAN
                 GpuMethod.OPENCL -> GgufBackend.OPENCL
+                GpuMethod.HEXAGON -> GgufBackend.HEXAGON
             }
             return when (tier.runtime) {
                 ModelRuntime.GGML_BS_ROFORMER -> GgufSeparator(gpuBackend, BsRoformerNative::openEngine)

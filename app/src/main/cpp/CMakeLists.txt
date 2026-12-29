@@ -11,6 +11,24 @@ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(GGML_CUDA OFF CACHE BOOL "" FORCE)
 set(GGML_VULKAN ON CACHE BOOL "" FORCE)
 set(GGML_OPENCL ON CACHE BOOL "" FORCE)
+# Enable Qualcomm Hexagon NPU backend only when HEXAGON_SDK_ROOT is provided (Linux x86_64 / Windows CI).
+# Local macOS ARM64 builds omit HEXAGON_SDK_ROOT and continue building Vulkan + OpenCL + CPU cleanly.
+if(NOT HEXAGON_SDK_ROOT AND DEFINED ENV{HEXAGON_SDK_ROOT} AND NOT "$ENV{HEXAGON_SDK_ROOT}" STREQUAL "")
+    set(HEXAGON_SDK_ROOT "$ENV{HEXAGON_SDK_ROOT}" CACHE PATH "" FORCE)
+endif()
+if(NOT HEXAGON_TOOLS_ROOT AND DEFINED ENV{HEXAGON_TOOLS_ROOT} AND NOT "$ENV{HEXAGON_TOOLS_ROOT}" STREQUAL "")
+    set(HEXAGON_TOOLS_ROOT "$ENV{HEXAGON_TOOLS_ROOT}" CACHE PATH "" FORCE)
+endif()
+if(HEXAGON_SDK_ROOT AND EXISTS "${HEXAGON_SDK_ROOT}")
+    set(BANDMR_ENABLE_HEXAGON ON)
+    set(GGML_HEXAGON ON CACHE BOOL "" FORCE)
+    if(NOT PREBUILT_LIB_DIR)
+        set(PREBUILT_LIB_DIR "android_aarch64" CACHE STRING "" FORCE)
+    endif()
+else()
+    set(BANDMR_ENABLE_HEXAGON OFF)
+    set(GGML_HEXAGON OFF CACHE BOOL "" FORCE)
+endif()
 # The Adreno binary kernel library is published for Windows on ARM64 only.
 set(GGML_OPENCL_USE_ADRENO_BIN_KERNELS OFF CACHE BOOL "" FORCE)
 set(GGML_OPENCL_ADRENO_BIN_KERNELS_FETCH OFF CACHE BOOL "" FORCE)
@@ -127,7 +145,9 @@ endif()
 
 # Fetch pinned ggml commit (verified with BSRoformer.cpp + Android Vulkan)
 if(DEFINED GGML_DIR AND EXISTS "${GGML_DIR}/CMakeLists.txt")
-    add_subdirectory("${GGML_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/ggml" EXCLUDE_FROM_ALL)
+    set(BANDMR_GGML_SRC_DIR "${GGML_DIR}")
+    set(BANDMR_GGML_HEXAGON_BIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/ggml/src/ggml-hexagon")
+    set(BANDMR_GGML_USE_LOCAL ON)
 else()
     FetchContent_Declare(
         ggml
@@ -136,6 +156,60 @@ else()
         GIT_SHALLOW FALSE
     )
     FetchContent_MakeAvailable(ggml)
+    set(BANDMR_GGML_SRC_DIR "${ggml_SOURCE_DIR}")
+    set(BANDMR_GGML_HEXAGON_BIN_DIR "${ggml_BINARY_DIR}/src/ggml-hexagon")
+    set(BANDMR_GGML_USE_LOCAL OFF)
+endif()
+
+if(BANDMR_ENABLE_HEXAGON AND NOT BANDMR_GGML_USE_LOCAL)
+    # Upstream ggml-hexagon(4b326040) keeps dev_ctx->sess alive in the process singleton after
+    # ggml_backend_free() with HTP_POWER_MODE_BURST (sleep_disable=TRUE, HVX/HMX ON, DDR perf ON),
+    # drawing ~0.6W idle on SM8750 and blocking CDSP deep sleep (llama.cpp#35320).
+    # Patch fetched ggml-hexagon idempotently so sessions and HAP power votes are fully released on close.
+    set(BANDMR_HEXAGON_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/patches/ggml-hexagon-power-release.patch")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BANDMR_HEXAGON_PATCH}")
+    find_package(Git REQUIRED)
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} -c safe.directory=* -C "${BANDMR_GGML_SRC_DIR}"
+            apply --reverse --check "${BANDMR_HEXAGON_PATCH}"
+        RESULT_VARIABLE _hex_patch_applied
+        OUTPUT_QUIET ERROR_QUIET
+    )
+    if(NOT _hex_patch_applied EQUAL 0)
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} -c safe.directory=* -C "${BANDMR_GGML_SRC_DIR}"
+                apply --check "${BANDMR_HEXAGON_PATCH}"
+            RESULT_VARIABLE _hex_patch_clean
+            OUTPUT_QUIET ERROR_QUIET
+        )
+        if(NOT _hex_patch_clean EQUAL 0 AND EXISTS "${BANDMR_GGML_SRC_DIR}/.git")
+            execute_process(
+                COMMAND ${GIT_EXECUTABLE} -c safe.directory=* -C "${BANDMR_GGML_SRC_DIR}"
+                    checkout -- src/ggml-hexagon
+                RESULT_VARIABLE _hex_patch_reset
+                ERROR_VARIABLE _hex_patch_reset_err
+            )
+            if(NOT _hex_patch_reset EQUAL 0)
+                message(FATAL_ERROR "Failed to reset src/ggml-hexagon before applying ${BANDMR_HEXAGON_PATCH}: ${_hex_patch_reset_err}")
+            endif()
+        endif()
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} -c safe.directory=* -C "${BANDMR_GGML_SRC_DIR}"
+                apply --whitespace=nowarn "${BANDMR_HEXAGON_PATCH}"
+            RESULT_VARIABLE _hex_patch_res
+            ERROR_VARIABLE _hex_patch_err
+        )
+        if(NOT _hex_patch_res EQUAL 0)
+            message(FATAL_ERROR "Failed to apply ${BANDMR_HEXAGON_PATCH}: ${_hex_patch_err}")
+        endif()
+        message(STATUS "Applied Band MR Hexagon power-release patch to ${BANDMR_GGML_SRC_DIR}")
+    endif()
+elseif(BANDMR_ENABLE_HEXAGON AND BANDMR_GGML_USE_LOCAL)
+    message(WARNING "Using local GGML_DIR (${BANDMR_GGML_SRC_DIR}); skipping automatic ggml-hexagon-power-release.patch application")
+endif()
+
+if(BANDMR_GGML_USE_LOCAL)
+    add_subdirectory("${GGML_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/ggml" EXCLUDE_FROM_ALL)
 endif()
 
 # Backend selection shared by both GGUF engines
@@ -144,6 +218,9 @@ target_include_directories(gguf_backend
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     PRIVATE ${Vulkan_INCLUDE_DIR}
 )
+if(BANDMR_ENABLE_HEXAGON)
+    target_compile_definitions(gguf_backend PUBLIC BANDMR_WITH_HEXAGON=1)
+endif()
 target_link_libraries(gguf_backend PUBLIC ggml PRIVATE log)
 
 # Vendored BSRoformer.cpp core library
@@ -169,5 +246,32 @@ target_link_libraries(bsroformer_jni PRIVATE
     ggml
     log
 )
+if(BANDMR_ENABLE_HEXAGON)
+    # Build all Hexagon DSP skeletons (v73..v85) alongside libbsroformer_jni.so and copy them
+    # to BANDMR_HTP_SKEL_OUT_DIR when specified by Gradle so they are packaged into APK assets/htp/.
+    set(BANDMR_HTP_TARGETS)
+    set(BANDMR_HTP_SO_FILES)
+    foreach(HTP_ARCH v73 v75 v79 v81 v85)
+        if(TARGET htp-${HTP_ARCH})
+            list(APPEND BANDMR_HTP_TARGETS htp-${HTP_ARCH})
+            list(APPEND BANDMR_HTP_SO_FILES "${BANDMR_GGML_HEXAGON_BIN_DIR}/libggml-htp-${HTP_ARCH}.so")
+        else()
+            message(FATAL_ERROR "Expected ggml-hexagon target htp-${HTP_ARCH} was not defined")
+        endif()
+    endforeach()
+    if(BANDMR_HTP_SKEL_OUT_DIR)
+        add_custom_target(bandmr_copy_htp_skels
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${BANDMR_HTP_SKEL_OUT_DIR}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${BANDMR_HTP_SO_FILES}
+                "${BANDMR_HTP_SKEL_OUT_DIR}/"
+            COMMENT "Copying Hexagon HTP skeleton libraries to ${BANDMR_HTP_SKEL_OUT_DIR}"
+        )
+        add_dependencies(bandmr_copy_htp_skels ${BANDMR_HTP_TARGETS})
+        add_dependencies(bsroformer_jni bandmr_copy_htp_skels)
+    else()
+        add_dependencies(bsroformer_jni ${BANDMR_HTP_TARGETS})
+    endif()
+endif()
 # Route ggml's exit() calls to __wrap_exit in gguf_backend.cpp.
 target_link_options(bsroformer_jni PRIVATE -Wl,--wrap=exit)

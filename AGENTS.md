@@ -14,7 +14,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 ./gradlew :app:assembleRelease
 ```
 
-- 배포는 release APK. `local.properties`·서명 키·`keystore.properties`는 커밋하지 않는다. adb/sdkmanager는 `/opt/homebrew/bin`.
+- 배포는 release APK. 정식 배포는 macOS 로컬(`GGML_HEXAGON=OFF`)에서 빌드해 수동 업로드하지 않고, `app/build.gradle.kts` 버전 갱신 후 `v<versionName>` 태그를 푸시해 `.github/workflows/release.yml`에서 Hexagon NPU(`v73..v85`) 포함·서명(GitHub Secrets)·GitHub Releases(`band-mr-<versionName>.apk`) 업로드를 수행한다. `local.properties`·서명 키·`keystore.properties`는 커밋하지 않는다. adb/sdkmanager는 `/opt/homebrew/bin`.
 - AGP 내장 Kotlin을 사용한다. `kotlin.android`를 추가하거나 KSP를 Kotlin과 같은 버전으로 맞추지 않는다.
 - 로직 수정 후 `testDebugUnitTest` 필수. DSP 수정은 기존 구현과 수치·바이트 비교 테스트를 추가한다(`LegacyDspReference.kt`는 비교용이라 지우지 않는다).
 - 연결된 SM-S931N(Android 17)에서 실기기 검증 가능. 미연결 시 빌드·JVM 테스트로 검증한다.
@@ -28,7 +28,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 |---|---|
 | `audio/` | AudioTrackEngine, SourceWavPlayer, StemMixPlayer, PlayerController, MixCache, DSP·WAV·파형, BeatGrid·QueuedBeatClock |
 | `io/` | FilePromote, CacheStorage, SourceFiles |
-| `separation/` | 모델 관리(`ModelManager`, `ModelDownload`), MixCache 입력 분리, StemFiles, SeparationCommit, SepBus |
+| `separation/` | 모델 관리(`ModelManager`, `ModelDownload`), MixCache 입력 분리, Hexagon 런타임 추출(`HexagonRuntime`), StemFiles, SeparationCommit, SepBus |
 | `rhythm/` | Beat This! 모델 관리(`BeatModelManager`), 박자 분석(`BeatAnalyzer`, `RhythmAnalysis`) |
 | `tuner/` | FFT 가속 MPM 피치 검출(`PitchDetector`), 음정·프리셋·커스텀 직렬화(`TunerTheory`), 스무딩·정음 홀드(`TunerSmoother`), 기준음 재생(`ReferenceTonePlayer`), `TunerEngine` |
 | `playback/` | PlaybackService, MediaSession·알림, SkipButton 공통 정의 |
@@ -140,8 +140,9 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 분리·내보내기 입력은 MixCache WAV. 별도 raw 디코딩을 만들지 않는다.
 - ONNX의 `OrtSession`과 GGUF 모델의 ggml 엔진은 분리 시도마다 열고 닫는다. 세션·엔진을 캐시하지 않는다.
 - AI 분리는 설정(`gpuAcceleration`, 기본 켜짐)이 켜져 있으면 GPU로만, 꺼져 있으면 CPU로만 한다. 초기화·추론 오류나 비유한 출력(NaN/Inf) 시 GPU 세션이나 엔진을 닫고 부분 파일을 지운 뒤 `GpuSeparationException`의 안내로 끝낸다. CPU나 다른 GPU 방식으로 자동으로 넘기지 않으며, 사용자가 설정을 바꿔 고른다. 사용자 취소(`CancellationException`)와 WAV 입출력 오류는 GPU 실패로 바꾸지 않는다.
-- GPU 방식은 설정(`GpuMethod`, 기본 Vulkan)으로 고른다. Vulkan이면 ONNX 모델은 WebGPU, GGUF 모델은 ggml Vulkan을 쓴다. OpenCL이면 `ModelRuntime.openCl`인 모델(BS-Roformer)만 ggml OpenCL로 분리하고, 나머지는 입력을 준비하기 전에 `gpuMethodBlocker`의 안내로 끝낸다. 방식에 따른 속도 차이는 앱이 판단해 바꾸지 않는다(SM-S931N의 BS-Roformer는 `v0.1.35` 기준 구간당 OpenCL 약 3.3초, Vulkan 약 13.5~20.9초).
-- 설정에서 OpenCL은 고를 때 `GgufNativeLibrary.openClAvailable`로 확인하고, 쓸 수 없는 기기에서는 선택을 바꾸지 않는다. 퀄컴 칩셋(`isAdrenoSoc`)이 아니면 기기의 OpenCL 드라이버를 열지 않는다(ggml OpenCL은 Adreno만 지원한다).
+- GPU 방식은 설정(`GpuMethod`, 기본 Vulkan)으로 고른다. Vulkan이면 ONNX 모델은 WebGPU, GGUF 모델은 ggml Vulkan을 쓴다. OpenCL이면 `ModelRuntime.openCl`인 모델(BS-Roformer)만 ggml OpenCL로 분리하고, Hexagon NPU이면 `ModelRuntime.hexagon`인 모델(BS-Roformer)만 ggml Hexagon으로 분리한다. 나머지는 입력을 준비하기 전에 `gpuMethodBlocker`의 안내로 끝낸다. 방식에 따른 속도 차이는 앱이 판단해 바꾸지 않는다(SM-S931N의 BS-Roformer는 구간당 Hexagon `OPLOWER=0` 약 2.6초, OpenCL 약 3.3초·후반 8.5초, Vulkan 약 12.2초).
+- 설정에서 OpenCL은 `GgufNativeLibrary.openClAvailable`, Hexagon NPU는 `GgufNativeLibrary.hexagonAvailable`로 확인하고, 쓸 수 없는 기기에서는 선택을 바꾸지 않는다. 퀄컴 칩셋(`isAdrenoSoc`)이 아니면 OpenCL·FastRPC 드라이버를 열지 않는다. Hexagon 가용성 확인은 DSP 세션을 열지 않고 `htpdrv_get_arch`로 실제 아키텍처 번호(`73..85`)만 조회해 APK `assets/htp/`의 번들과 대조한다(v73 미만 구형 퀄컴 기기를 v73으로 클램프하는 `ggml_backend_hexagon_reg()` 오탐 방지).
+- Hexagon NPU 빌드는 `HEXAGON_SDK_ROOT`가 있는 환경(Linux x86_64 CI 등)에서만 `GGML_HEXAGON=ON`으로 활성화한다(macOS 로컬 빌드는 `OFF` 유지). 빌드된 `libggml-htp-v{73,75,79,81,85}.so`는 APK `assets/htp/`에 번들하고 분리 직전 `HexagonRuntime.ensureExtracted`가 기기 아키텍처에 맞는 1종만 `filesDir/htp/`로 추출한다(`GGML_HEXAGON_LIBHTP_DIR`). `BandMrApp.onCreate`의 `GGML_HEXAGON_OPLOWER=0`을 빼지 않는다(`OPLOWER=1`은 실제 곡에서 드럼 등 일부 스템 SNR이 27 dB대까지 저하; 실측은 [이슈 #32 기록](docs/issue-32-hexagon-npu-poc.md)). 매니페스트의 `libcdsprpc.so` `uses-native-library`를 빼면 앱에서 FastRPC 드라이버를 열 수 없다. 또한 `GGML_HEXAGON=ON` 빌드에서는 `app/src/main/cpp/patches/ggml-hexagon-power-release.patch`를 빼지 않는다(미적용 시 분리 종료 후에도 CDSP가 `BURST` + `sleep_disable=TRUE`로 유지되어 유휴 발열·배터리 소모가 이어진다).
 - GGUF는 GPU 시도 마커(`gpuAttemptMarkerFile`)를 기록한 뒤 GPU 백엔드를 초기화한다. 크래시로 남은 마커는 앱 시작 정리(`BandMrApp.cleanUpStaleFiles`)에서 소비해 GPU 설정을 끄며, `SeparationService.run`은 `startupCleanup.await()` 뒤에 설정을 읽고 분리를 시작한다. CPU 모드에서는 ggml CPU 백엔드를 직접 연다.
 - `OpenGgufBackend(kGgufBackendVulkan)`은 `ggml_backend_vk_init` 전에 물리 GPU의 Vulkan 1.2와 `timelineSemaphore` 지원을 확인한다. 현재 핀된 ggml은 로더 버전만 봐서 Vulkan 1.1 기기(Adreno 650 등)에서 SIGSEGV가 난다.
 - `BandMrApp.onCreate`의 `GGML_VK_MAX_NODES_PER_SUBMIT=20`(ggml 기본 100)을 빼지 않는다. ggml Vulkan은 엔진을 연 뒤 첫 추론을 노드 수로만 나눠 제출하는데, 기본값이면 SM-S931N에서 BS-Roformer 첫 구간이 `ErrorDeviceLost`로 끝난다. Demucs GGUF의 속도와 출력은 두 값에서 같다.
@@ -149,7 +150,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - `libOpenCL.so`는 링크 의존성으로 두지 않고 `opencl/cl_loader.cpp`가 런타임에 연다. 링크 의존성으로 두면 OpenCL이 없는 기기에서 JNI 라이브러리 전체가 로드되지 않는다. ggml이 새 OpenCL 함수를 쓰면 링크 오류가 나므로 `cl_functions.def`에 추가한다. OpenCL 2.0 드라이버에 없는 함수는 ggml이 그 드라이버에서 부르지 않거나 오류 반환을 처리하는지 확인한 뒤 `CL_FN_OPTIONAL`로 둔다. 매니페스트의 `uses-native-library`를 빼면 앱에서 드라이버를 열 수 없다.
 - ggml-opencl은 커널 빌드 실패 등에서 `exit(1)`을 부른다. 링커 옵션 `--wrap=exit`와 `__wrap_exit`이 이를 예외로 바꿔 분리 오류로 끝나게 하므로 빼지 않는다. 빼면 앱이 말없이 종료된다.
 - BS-Roformer `MaskEstimator`의 `band_in` 사전 연속화는 `backend_kind_ != kGgufBackendOpenCl` 분기를 유지한다. OpenCL에서 연속화하면 372개 `mlp.0` 행렬곱에 Adreno `adreno_xmem`이 발동해 속도가 느려지고 출력 오차가 생긴다.
-- BS-Roformer `BuildTransformersGraph`의 Flash Attention 입력(`Q/K/V`) 연속화는 `backend_kind_ == kGgufBackendVulkan` 분기를 유지한다. Vulkan에서 0-bit 무손실로 FA 커널을 크게 단축하며(`CanSplitQkvWeight == false` 폴백의 기존 `V` 연속화와 중복하지 않는다), OpenCL·CPU 그래프는 그대로 둔다. 상세 실측은 [이슈 #28 기록](docs/issue-28-bs-roformer-vulkan-fa.md).
+- BS-Roformer `BuildTransformersGraph`의 Flash Attention 입력(`Q/K/V`) 연속화는 `backend_kind_ == kGgufBackendVulkan` 분기를 유지한다. Vulkan에서 0-bit 무손실로 FA 커널을 크게 단축하며(`CanSplitQkvWeight == false` 폴백의 기존 `V` 연속화와 중복하지 않는다), Hexagon에서는 `backend_kind_ == kGgufBackendHexagon` 분기로 `K/V`만 `ggml_cast(..., GGML_TYPE_F16)` 단일 변환(`Q` 직접 뷰 유지; HTP FA는 F32 `K/V` 미지원)을 유지하고 OpenCL·CPU 그래프는 그대로 둔다. 상세 실측은 [이슈 #28 기록](docs/issue-28-bs-roformer-vulkan-fa.md)·[이슈 #32 기록](docs/issue-32-hexagon-npu-poc.md).
 - `app/src/main/cpp/CMakeLists.txt`의 `GGML_LLAMAFILE=ON`을 유지한다. 선택적 ARM ISA 플래그 없이 `arm64-v8a` 기본 NEON `tinyBLAS`(FP32 누산) 경로로 CPU 모드 분리를 크게 단축한다. 상세 실측은 [추론 최적화 기록](docs/issue-22-inference-optimization.md).
 - OpenCL 커널 캐시는 `codeCacheDir/opencl-kernels`에 둔다(`GGML_OPENCL_KERNEL_CACHE_DIR`). 캐시가 없으면 엔진을 열 때마다 커널을 30초가량 다시 컴파일한다.
 - ggml OpenCL은 컨텍스트·커널·사전 할당 버퍼를 프로세스가 끝날 때까지 쥐고 있고 해제하는 API가 없다. OpenCL로 분리한 뒤 엔진을 닫아도 GPU 메모리가 남는다(SM-S931N 약 436MB, Vulkan은 약 26MB). 엔진을 닫는 코드의 결함으로 보고 고치지 않는다.
