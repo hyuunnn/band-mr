@@ -57,6 +57,13 @@ internal class ChordAnalyzer(private val modelFile: File) {
                         val audioChunk = readMonoHalfRateChunk(wav, samples22k, sampleStart)
                         checkCancelled()
                         val logits = runChunk(env, session, audioChunk)
+                        val expectedSize = TIMESTEP * NUM_CLASSES
+                        check(logits.size == expectedSize) {
+                            "코드 모델 출력 크기가 예상과 다릅니다 (${logits.size} != $expectedSize)"
+                        }
+                        check(logits.all { it.isFinite() }) {
+                            "코드 모델 출력에 비유한 값(NaN/Inf)이 포함되었습니다"
+                        }
                         val validEnd = minOf(TIMESTEP, totalFeatureFrames - startFrame)
                         for (t in 0 until validEnd) {
                             val globalFrame = startFrame + t
@@ -65,8 +72,7 @@ internal class ChordAnalyzer(private val modelFile: File) {
                             val srcBase = t * NUM_CLASSES
                             val dstBase = globalFrame * NUM_CLASSES
                             for (c in 0 until NUM_CLASSES) {
-                                val v = logits[srcBase + c]
-                                if (v.isFinite()) logitSum[dstBase + c] += v * w
+                                logitSum[dstBase + c] += logits[srcBase + c] * w
                             }
                         }
                         onProgress(((idx + 1).toFloat() / starts.size).coerceIn(0f, 1f))

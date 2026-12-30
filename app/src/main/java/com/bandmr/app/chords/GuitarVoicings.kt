@@ -257,7 +257,7 @@ object GuitarVoicings {
             v(-1, 0, 1, 2, 1, 2, 0, 0, 1, 3, 2, 4),
         ),
         (9 to ChordQuality.HDIM7) to listOf(
-            v(-1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 2, 0),
+            v(-1, 0, 1, 0, 1, -1, 0, 0, 1, 0, 2, 0),
         ),
         (9 to ChordQuality.AUG) to listOf(
             v(-1, 0, 3, 2, 2, 1, 0, 0, 4, 2, 3, 1),
@@ -323,11 +323,11 @@ object GuitarVoicings {
         ),
         ChordQuality.DIM7 to listOf(
             MovableShape(9, intArrayOf(-1, 0, 1, -1, 1, 2), intArrayOf(0, 1, 2, 0, 3, 4), barreFrom = null),
-            MovableShape(4, intArrayOf(0, -1, -1, 0, -1, 0), intArrayOf(1, 0, 0, 2, 0, 3), barreFrom = null),
+            MovableShape(2, intArrayOf(-1, -1, 0, 1, 0, 1), intArrayOf(0, 0, 1, 3, 2, 4), barreFrom = null),
         ),
         ChordQuality.HDIM7 to listOf(
             MovableShape(9, intArrayOf(-1, 0, 1, 0, 1, -1), intArrayOf(0, 1, 3, 2, 4, 0), barreFrom = null),
-            MovableShape(4, intArrayOf(0, -1, 0, 0, -1, -1), intArrayOf(2, 0, 3, 4, 0, 0), barreFrom = null),
+            MovableShape(4, intArrayOf(0, 1, 0, 0, -1, -1), intArrayOf(2, 3, 1, 4, 0, 0), barreFrom = null),
         ),
         ChordQuality.AUG to listOf(
             MovableShape(4, intArrayOf(0, 3, 2, 1, 1, -1), intArrayOf(1, 4, 3, 2, 2, 0), barreFrom = null),

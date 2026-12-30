@@ -12,18 +12,33 @@ class GuitarVoicingsTest {
     private val openStringPitches = intArrayOf(4, 9, 2, 7, 11, 4)
 
     @Test
-    fun `12키 14종 168개 코드 모두 유효한 기타 운지표를 반환한다`() {
+    fun `12키 14종 168개 코드의 모든 보이싱이 유효하고 구성음만 울린다`() {
         for (id in 0 until ChordSymbol.VALID_CHORD_COUNT) {
             val chord = ChordSymbol.fromBtcId(id)!!
+            val allowedPcs = chord.quality.intervals.mapTo(HashSet()) { PitchNames.normalize(chord.root + it) }
             val voicings = GuitarVoicings.forChord(chord)
             assertTrue("${chord.format(false)}에 운지표가 없음", voicings.isNotEmpty())
             for (v in voicings) {
                 assertTrue("baseFret >= 1", v.baseFret >= 1)
                 assertTrue("최소 3현 이상 울려야 함: ${chord.format(false)}", v.frets.count { it >= 0 } >= 3)
+                val soundedPcs = HashSet<Int>()
                 for (s in 0 until 6) {
-                    assertTrue("fret range", v.frets[s] in -1..15)
+                    val f = v.frets[s]
+                    assertTrue("fret range", f in -1..15)
                     assertTrue("finger range", v.fingers[s] in 0..4)
+                    if (f >= 0) {
+                        val pc = PitchNames.normalize(openStringPitches[s] + f)
+                        assertTrue(
+                            "${chord.format(false)} frets=${v.frets.contentToString()} string ${6 - s} fret $f -> pc $pc not in $allowedPcs",
+                            pc in allowedPcs,
+                        )
+                        soundedPcs += pc
+                    }
                 }
+                assertTrue(
+                    "${chord.format(false)} frets=${v.frets.contentToString()} must sound at least 3 distinct pitch classes (got $soundedPcs)",
+                    soundedPcs.size >= 3,
+                )
             }
         }
     }

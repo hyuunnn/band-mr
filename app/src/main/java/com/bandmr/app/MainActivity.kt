@@ -208,6 +208,7 @@ private fun BandMrNav(
                 val songId = entry.arguments?.getLong("songId") ?: 0L
                 ChordChartScreen(
                     songId = songId,
+                    topBarHidden = hideTopBar,
                     onBack = { nav.navigateUp() },
                     onOpenSettings = { nav.navigate("settings") { launchSingleTop = true } },
                 )

@@ -84,7 +84,10 @@ object ChordSegmentsCodec {
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         if (buf.get() != VERSION) return emptyList()
         val count = buf.int
-        if (count <= 0 || bytes.size != HEADER_BYTES + count * RECORD_BYTES) return emptyList()
+        val payloadBytes = bytes.size - HEADER_BYTES
+        if (count <= 0 || payloadBytes % RECORD_BYTES != 0 || payloadBytes / RECORD_BYTES != count) {
+            return emptyList()
+        }
         return List(count) {
             val start = buf.long
             val end = buf.long

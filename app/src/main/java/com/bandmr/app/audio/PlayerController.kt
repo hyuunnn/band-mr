@@ -572,7 +572,28 @@ class PlayerController(private val context: Context) {
         if (currentSong?.id == songId) audibleFrame() else 0L
 
     internal fun seekToFrame(frame: Long) {
-        seekTo(framesToMs(frame))
+        val safeFrame = frame.coerceAtLeast(0L)
+        val msCeil = (safeFrame * 1000L + PIPELINE_SAMPLE_RATE - 1L) / PIPELINE_SAMPLE_RATE
+        val targetMs = PlaybackLoop.clampSeek(msCeil, lastLoopStartMs, lastLoopEndMs, knownDurationMs())
+        val engine = active
+        if (engine != null) {
+            // 루프/곡 범위 안이면 내림 절삭 없이 정확한 프레임으로 시크해 마디 경계 뒤로 튀지 않게 한다.
+            val targetFrame = if (targetMs == msCeil) {
+                safeFrame.coerceAtMost(engine.durationFrames)
+            } else {
+                msToFrames(targetMs)
+            }
+            engine.seekToFrame(targetFrame)
+        } else {
+            val songId = currentSong?.id ?: return
+            pendingResume(
+                songId,
+                pendingPlayback.value,
+                targetMs,
+                withCountIn = pendingCountInAfterSeek(pendingResumeSongId, songId, pendingCountIn),
+            )
+        }
+        seekEpoch.value += 1
     }
 
     fun positionMs(): Long =

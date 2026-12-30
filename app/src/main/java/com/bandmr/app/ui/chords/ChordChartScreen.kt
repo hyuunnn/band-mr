@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -96,10 +97,14 @@ import com.bandmr.app.ui.components.DesignBackdrop
 import com.bandmr.app.ui.components.StatusBadge
 import com.bandmr.app.ui.components.StudioPanel
 import com.bandmr.app.ui.components.formatTime
+import com.bandmr.app.ui.player.PlayerSongState
+import com.bandmr.app.ui.player.rememberPlayerSongState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.roundToInt
 
 /**
@@ -113,6 +118,7 @@ import kotlin.math.roundToInt
 @Composable
 fun ChordChartScreen(
     songId: Long,
+    topBarHidden: Boolean = false,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -123,7 +129,9 @@ fun ChordChartScreen(
         onDispose { view.keepScreenOn = prev }
     }
 
-    val song by remember(songId) { Locator.songDao.observe(songId) }.collectAsState(initial = null)
+    val songs = remember(songId) { Locator.songDao.observe(songId) }
+    val songState = rememberPlayerSongState(songId, songs)
+    val song = (songState as? PlayerSongState.Ready)?.song
     val savedRhythm by remember(songId) { Locator.database.songRhythmDao().observe(songId) }.collectAsState(initial = null)
     val savedChords by remember(songId) { Locator.songChordsDao.observe(songId) }.collectAsState(initial = null)
     val chordStatus by remember(songId) {
@@ -146,10 +154,21 @@ fun ChordChartScreen(
     val seekEpoch by ctrl.seekEpoch.collectAsState()
     val releaseEpoch by ctrl.releaseEpoch.collectAsState()
 
-    // 알림 종료 등으로 엔진이 해제된 상태에서 코드 악보 화면에 남아 있으면 다시 준비한다.
+    // 화면 진입 중 곡이 삭제되면 컨트롤러도 해제한다.
+    LaunchedEffect(songId, songState == PlayerSongState.Missing) {
+        if (songState == PlayerSongState.Missing && ctrl.currentSongId() == songId) {
+            ctrl.release()
+        }
+    }
+
+    // 알림 종료·백그라운드 분리 완료·AI 모드 전환 시 엔진을 현재 곡으로 다시 준비한다.
+    var lastEngineConfig by remember(songId) { mutableStateOf<List<Any?>?>(null) }
     LaunchedEffect(song?.id, song?.separatedTier, song?.stemsDir, aiOn, releaseEpoch) {
         val current = song ?: return@LaunchedEffect
-        if (ctrl.currentSongId() == current.id) return@LaunchedEffect
+        val configKey = listOf(current.id, current.separatedTier, current.stemsDir, aiOn, releaseEpoch)
+        val alreadyLoadedSame = ctrl.currentSongId() == current.id && lastEngineConfig == null
+        lastEngineConfig = configKey
+        if (alreadyLoadedSame) return@LaunchedEffect
         val stems = Tier.findById(current.separatedTier)?.layout?.displayStems ?: Stem.entries
         val savedMix = ctrl.sessionStemMixFor(current.id)
         val stemMix = StemMixState.restore(
@@ -187,8 +206,13 @@ fun ChordChartScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("곡 정보를 불러오는 중…")
-                OutlinedButton(onClick = onBack) { Text("플레이어로 돌아가기") }
+                if (songState == PlayerSongState.Loading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text("곡 정보를 불러오는 중…")
+                } else {
+                    Text("곡을 찾을 수 없어요")
+                    Button(onClick = onBack) { Text("돌아가기") }
+                }
             }
         }
         return
@@ -230,17 +254,29 @@ fun ChordChartScreen(
         bpmNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    // 모델 다운로드 완료 후 설정에서 돌아오면 이전 미설치 오류 배너를 즉시 정리한다.
+    // 모델 확인·다운로드 중이거나 설치가 끝나면 이전 미설치 오류 배너를 즉시 정리한다.
     LaunchedEffect(songId, modelState, chordStatus) {
-        if (modelState == ModelState.Ready && chordStatus is ChordStatus.ModelUnavailable) {
+        val resolved = modelState == ModelState.Ready ||
+            modelState == ModelState.Checking ||
+            modelState is ModelState.Downloading
+        if (resolved && chordStatus is ChordStatus.ModelUnavailable) {
             Locator.chordAnalysis.clearError(songId)
         }
     }
     LaunchedEffect(songId, beatModelState, rhythmStatus) {
-        if (beatModelState == ModelState.Ready && rhythmStatus is RhythmStatus.ModelUnavailable) {
+        val resolved = beatModelState == ModelState.Ready ||
+            beatModelState == ModelState.Checking ||
+            beatModelState is ModelState.Downloading
+        if (resolved && rhythmStatus is RhythmStatus.ModelUnavailable) {
             Locator.rhythmAnalysis.clearError(songId)
         }
     }
+    val visibleChordMissing = (chordStatus as? ChordStatus.ModelUnavailable)
+        ?.takeUnless {
+            modelState == ModelState.Ready ||
+                modelState == ModelState.Checking ||
+                modelState is ModelState.Downloading
+        }
 
     // BPM 분석 여부 (자동 분석 또는 수동 BPM 설정). 미분석 시 BeatAnalyzer를 자동 실행하지 않는다.
     val rhythmKey = remember(savedRhythm?.beatPositions, savedRhythm?.downbeatPositions) {
@@ -275,24 +311,46 @@ fun ChordChartScreen(
         ChordAlignment.buildMeasures(segments, totalFrames, beatGrid)
     }
 
-    // 배속·A-B 반복·카포는 빠른 연타 중 이전 Room 값이 되돌리지 않게 로컬 즉시 반영 + 비동기 DB 저장.
+    // 배속·A-B 반복·카포는 빠른 연타 중 이전 Room 방출이 되돌리지 않도록 진행 중 쓰기 수와 직렬화 락으로 보호한다.
+    val speedMutex = remember(songId) { Mutex() }
+    var pendingSpeedWrites by remember(songId) { mutableIntStateOf(0) }
     var localSpeed by remember(songId) { mutableStateOf(PlaybackSpeed.snap(s.speed)) }
-    LaunchedEffect(s.speed) { localSpeed = PlaybackSpeed.snap(s.speed) }
+    LaunchedEffect(s.speed, pendingSpeedWrites) {
+        if (pendingSpeedWrites == 0) localSpeed = PlaybackSpeed.snap(s.speed)
+    }
+
+    val loopMutex = remember(songId) { Mutex() }
+    var pendingLoopWrites by remember(songId) { mutableIntStateOf(0) }
     var localLoopStartMs by remember(songId) { mutableStateOf(s.loopStartMs) }
     var localLoopEndMs by remember(songId) { mutableStateOf(s.loopEndMs) }
-    LaunchedEffect(s.loopStartMs, s.loopEndMs) {
-        localLoopStartMs = s.loopStartMs
-        localLoopEndMs = s.loopEndMs
+    LaunchedEffect(s.loopStartMs, s.loopEndMs, pendingLoopWrites) {
+        if (pendingLoopWrites == 0) {
+            localLoopStartMs = s.loopStartMs
+            localLoopEndMs = s.loopEndMs
+        }
     }
+
+    val capoMutex = remember(songId) { Mutex() }
+    var pendingCapoWrites by remember(songId) { mutableIntStateOf(0) }
     var localCapo by remember(songId) { mutableIntStateOf(savedChords?.capo ?: 0) }
-    LaunchedEffect(savedChords?.capo) {
-        savedChords?.capo?.let { localCapo = it.coerceIn(0, 11) }
+    LaunchedEffect(savedChords?.capo, pendingCapoWrites) {
+        if (pendingCapoWrites == 0) {
+            savedChords?.capo?.let { localCapo = it.coerceIn(0, 11) }
+        }
     }
     fun updateCapo(next: Int) {
         val clamped = next.coerceIn(0, 11)
+        if (clamped == localCapo) return
         localCapo = clamped
         if (savedChords != null) {
-            Locator.appScope.launch { Locator.chordAnalysis.saveCapo(songId, clamped) }
+            pendingCapoWrites++
+            Locator.appScope.launch {
+                try {
+                    capoMutex.withLock { Locator.chordAnalysis.saveCapo(songId, clamped) }
+                } finally {
+                    pendingCapoWrites = (pendingCapoWrites - 1).coerceAtLeast(0)
+                }
+            }
         }
     }
 
@@ -312,19 +370,33 @@ fun ChordChartScreen(
     val preferFlatsSounding = soundingKey?.preferFlats ?: false
 
     // 60fps 실시간 들리는 프레임 동기화 (QueuedBeatClock.displayAt 경유)
-    var audibleFrame by remember(songId) { mutableLongStateOf(ctrl.audibleFrame(songId)) }
+    val audibleFrameState = remember(songId) { mutableLongStateOf(ctrl.audibleFrame(songId)) }
     LaunchedEffect(songId, playing, loadEpoch, seekEpoch, releaseEpoch) {
-        audibleFrame = ctrl.audibleFrame(songId)
+        audibleFrameState.longValue = ctrl.audibleFrame(songId)
         if (!playing) return@LaunchedEffect
         while (isActive) {
             withFrameNanos {
-                audibleFrame = ctrl.audibleFrame(songId)
+                audibleFrameState.longValue = ctrl.audibleFrame(songId)
             }
         }
     }
 
-    val liveSnapshot = remember(measures, audibleFrame) {
-        ChordAlignment.snapshotAt(measures, audibleFrame)
+    // 박·코드가 실제로 바뀔 때만 갱신되는 이산 상태(60fps 진행률과 분리해 지판·마디 그리드 과다 리컴포지션 방지)
+    val liveBeatState by remember(measures) {
+        derivedStateOf {
+            ChordAlignment.snapshotAt(measures, audibleFrameState.longValue)?.let {
+                DiscreteChordState(
+                    measureIndex = it.measureIndex,
+                    slotIndex = it.slotIndex,
+                    currentChordId = it.currentChordId,
+                    nextChordId = it.nextChordId,
+                    beatsUntilNext = it.beatsUntilNext,
+                )
+            }
+        }
+    }
+    val readSlotProgress: () -> Float = remember(measures) {
+        { ChordAlignment.snapshotAt(measures, audibleFrameState.longValue)?.slotProgress ?: 0f }
     }
 
     // 코드별 선택 보이싱 인덱스 기억 (탭하여 대체 보이싱 전환)
@@ -374,9 +446,9 @@ fun ChordChartScreen(
                                 progress = analyzeProgress,
                                 onCancel = { SeparationService.cancel(Locator.context) },
                             )
-                        } else if (chordStatus is ChordStatus.ModelUnavailable) {
+                        } else if (visibleChordMissing != null) {
                             ModelMissingCard(
-                                model = (chordStatus as ChordStatus.ModelUnavailable).model,
+                                model = visibleChordMissing.model,
                                 onOpenSettings = onOpenSettings,
                             )
                         } else if (chordStatus is ChordStatus.Failed) {
@@ -387,7 +459,8 @@ fun ChordChartScreen(
                         }
                         LiveChordHeroSection(
                             measures = measures,
-                            snapshot = liveSnapshot,
+                            beatState = liveBeatState,
+                            slotProgress = readSlotProgress,
                             semitones = s.semitones,
                             capo = localCapo,
                             preferFlatsShape = preferFlatsShape,
@@ -402,14 +475,15 @@ fun ChordChartScreen(
 
                     MeasureGridSection(
                         measures = measures,
-                        snapshot = liveSnapshot,
+                        activeMeasureIndex = liveBeatState?.measureIndex ?: -1,
+                        activeSlotIndex = liveBeatState?.slotIndex ?: -1,
                         semitones = s.semitones,
                         capo = localCapo,
                         preferFlats = preferFlatsShape,
                         playing = playing,
                         onSeekToMeasure = { measure ->
                             ctrl.seekToFrame(measure.startFrame)
-                            audibleFrame = measure.startFrame
+                            audibleFrameState.longValue = measure.startFrame
                         },
                         contentPadding = PaddingValues(vertical = 2.dp),
                         modifier = Modifier
@@ -465,9 +539,9 @@ fun ChordChartScreen(
                             progress = analyzeProgress,
                             onCancel = { SeparationService.cancel(Locator.context) },
                         )
-                    } else if (chordStatus is ChordStatus.ModelUnavailable) {
+                    } else if (visibleChordMissing != null) {
                         ModelMissingCard(
-                            model = (chordStatus as ChordStatus.ModelUnavailable).model,
+                            model = visibleChordMissing.model,
                             onOpenSettings = onOpenSettings,
                         )
                     } else if (chordStatus is ChordStatus.Failed) {
@@ -494,7 +568,8 @@ fun ChordChartScreen(
                     } else {
                         LiveChordHeroSection(
                             measures = measures,
-                            snapshot = liveSnapshot,
+                            beatState = liveBeatState,
+                            slotProgress = readSlotProgress,
                             semitones = s.semitones,
                             capo = localCapo,
                             preferFlatsShape = preferFlatsShape,
@@ -512,14 +587,15 @@ fun ChordChartScreen(
                     // 중앙: 마디별 코드 악보 그리드 (현재 마디 하이라이트 + 자동 스크롤 + 탭 시크)
                     MeasureGridSection(
                         measures = measures,
-                        snapshot = liveSnapshot,
+                        activeMeasureIndex = liveBeatState?.measureIndex ?: -1,
+                        activeSlotIndex = liveBeatState?.slotIndex ?: -1,
                         semitones = s.semitones,
                         capo = localCapo,
                         preferFlats = preferFlatsShape,
                         playing = playing,
                         onSeekToMeasure = { measure ->
                             ctrl.seekToFrame(measure.startFrame)
-                            audibleFrame = measure.startFrame
+                            audibleFrameState.longValue = measure.startFrame
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -538,21 +614,35 @@ fun ChordChartScreen(
                 playing = playing,
                 capo = localCapo,
                 hasChords = savedChords != null,
-                onBack = if (landscapeSplit) onBack else null,
+                onBack = if (topBarHidden) onBack else null,
                 onPlayPause = { ctrl.playPause() },
                 onStepSpeed = { deltaSteps ->
                     val next = PlaybackSpeed.step(localSpeed, deltaSteps)
                     if (next != localSpeed) {
                         localSpeed = next
                         ctrl.setSpeed(next)
-                        Locator.appScope.launch { Locator.songDao.updateSpeed(songId, next) }
+                        pendingSpeedWrites++
+                        Locator.appScope.launch {
+                            try {
+                                speedMutex.withLock { Locator.songDao.updateSpeed(songId, next) }
+                            } finally {
+                                pendingSpeedWrites = (pendingSpeedWrites - 1).coerceAtLeast(0)
+                            }
+                        }
                     }
                 },
                 onResetSpeed = {
                     if (localSpeed != PlaybackSpeed.DEFAULT) {
                         localSpeed = PlaybackSpeed.DEFAULT
                         ctrl.setSpeed(PlaybackSpeed.DEFAULT)
-                        Locator.appScope.launch { Locator.songDao.updateSpeed(songId, PlaybackSpeed.DEFAULT) }
+                        pendingSpeedWrites++
+                        Locator.appScope.launch {
+                            try {
+                                speedMutex.withLock { Locator.songDao.updateSpeed(songId, PlaybackSpeed.DEFAULT) }
+                            } finally {
+                                pendingSpeedWrites = (pendingSpeedWrites - 1).coerceAtLeast(0)
+                            }
+                        }
                     }
                 },
                 onSetLoopPoint = { isStart ->
@@ -562,13 +652,27 @@ fun ChordChartScreen(
                     localLoopStartMs = start
                     localLoopEndMs = end
                     ctrl.setLoop(start, end)
-                    Locator.appScope.launch { Locator.songDao.updateLoop(songId, start, end) }
+                    pendingLoopWrites++
+                    Locator.appScope.launch {
+                        try {
+                            loopMutex.withLock { Locator.songDao.updateLoop(songId, start, end) }
+                        } finally {
+                            pendingLoopWrites = (pendingLoopWrites - 1).coerceAtLeast(0)
+                        }
+                    }
                 },
                 onClearLoop = {
                     localLoopStartMs = null
                     localLoopEndMs = null
                     ctrl.setLoop(null, null)
-                    Locator.appScope.launch { Locator.songDao.updateLoop(songId, null, null) }
+                    pendingLoopWrites++
+                    Locator.appScope.launch {
+                        try {
+                            loopMutex.withLock { Locator.songDao.updateLoop(songId, null, null) }
+                        } finally {
+                            pendingLoopWrites = (pendingLoopWrites - 1).coerceAtLeast(0)
+                        }
+                    }
                 },
                 onStepCapo = { delta -> updateCapo(localCapo + delta) },
             )
@@ -629,11 +733,13 @@ private fun BpmRequiredNotice(
     onCancelMeasure: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val missingModel = beatModelState != ModelState.Ready && (
-        rhythmStatus is RhythmStatus.ModelUnavailable ||
-            beatModelState == ModelState.NotDownloaded ||
-            beatModelState is ModelState.Failed
-        )
+    val missingModel = beatModelState != ModelState.Ready &&
+        beatModelState != ModelState.Checking &&
+        beatModelState !is ModelState.Downloading && (
+            rhythmStatus is RhythmStatus.ModelUnavailable ||
+                beatModelState == ModelState.NotDownloaded ||
+                beatModelState is ModelState.Failed
+            )
     val failedMessage = (rhythmStatus as? RhythmStatus.Failed)?.message
 
     Surface(
@@ -816,7 +922,8 @@ private fun EmptyChordsPanel(
 @Composable
 private fun LiveChordHeroSection(
     measures: List<ChordMeasure>,
-    snapshot: LiveChordSnapshot?,
+    beatState: DiscreteChordState?,
+    slotProgress: () -> Float,
     semitones: Int,
     capo: Int,
     preferFlatsShape: Boolean,
@@ -828,10 +935,10 @@ private fun LiveChordHeroSection(
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val soundingCurrent = snapshot?.currentChordId
+    val soundingCurrent = beatState?.currentChordId
         ?.let { ChordSymbol.fromBtcId(it)?.transpose(semitones) }
     val shapeCurrent = soundingCurrent?.capoShape(capo)
-    val soundingNext = snapshot?.nextChordId
+    val soundingNext = beatState?.nextChordId
         ?.let { ChordSymbol.fromBtcId(it)?.transpose(semitones) }
     val shapeNext = soundingNext?.capoShape(capo)
 
@@ -845,8 +952,8 @@ private fun LiveChordHeroSection(
     val activeVoicing = voicings.getOrNull(selectedIdx)
 
     val displayCurrentName = shapeCurrent?.format(preferFlatsShape) ?: "N.C."
-    val displayNextName = shapeNext?.format(preferFlatsShape) ?: if (snapshot?.nextChordId != null) "N.C." else null
-    val activeMeasure = snapshot?.measureIndex?.let { measures.getOrNull(it) }
+    val displayNextName = shapeNext?.format(preferFlatsShape) ?: if (beatState?.nextChordId != null) "N.C." else null
+    val activeMeasure = beatState?.measureIndex?.let { measures.getOrNull(it) }
     val beatsInBar = activeMeasure?.slots?.size ?: 4
     val showCapoRec = capoRecommendation.capo != capo &&
         capoRecommendation.openRatio > capoRecommendation.openRatioAtZero + 0.12f
@@ -855,10 +962,10 @@ private fun LiveChordHeroSection(
         chordName = displayCurrentName,
         soundingChordName = soundingCurrent?.format(preferFlatsSounding),
         nextChordName = displayNextName,
-        beatsUntilNext = snapshot?.beatsUntilNext,
-        beatInBar = snapshot?.slotIndex ?: 0,
+        beatsUntilNext = beatState?.beatsUntilNext,
+        beatInBar = beatState?.slotIndex ?: 0,
         beatsInBar = beatsInBar,
-        slotProgress = snapshot?.slotProgress ?: 0f,
+        slotProgress = slotProgress,
         capo = capo,
         voicing = activeVoicing,
         voicingIndex = selectedIdx,
@@ -897,7 +1004,8 @@ private fun LiveChordHeroSection(
 @Composable
 private fun MeasureGridSection(
     measures: List<ChordMeasure>,
-    snapshot: LiveChordSnapshot?,
+    activeMeasureIndex: Int,
+    activeSlotIndex: Int,
     semitones: Int,
     capo: Int,
     preferFlats: Boolean,
@@ -907,19 +1015,18 @@ private fun MeasureGridSection(
     modifier: Modifier = Modifier,
 ) {
     val gridState = rememberLazyGridState()
-    val activeMeasureIdx = snapshot?.measureIndex ?: -1
 
     // 재생 중 현재 마디가 바뀌면 자연스럽게 자동 스크롤 (사용자가 직접 드래그 중일 때는 방해하지 않음)
-    LaunchedEffect(activeMeasureIdx, playing) {
-        if (activeMeasureIdx < 0 || !playing) return@LaunchedEffect
+    LaunchedEffect(activeMeasureIndex, playing) {
+        if (activeMeasureIndex < 0 || !playing) return@LaunchedEffect
         if (gridState.isScrollInProgress) return@LaunchedEffect
         val visible = gridState.layoutInfo.visibleItemsInfo
         val isComfortablyVisible = visible.any {
-            it.index == activeMeasureIdx && it.offset.y >= 0 &&
+            it.index == activeMeasureIndex && it.offset.y >= 0 &&
                 it.offset.y + it.size.height <= gridState.layoutInfo.viewportEndOffset - 24
         }
         if (!isComfortablyVisible) {
-            val target = (activeMeasureIdx - 2).coerceAtLeast(0)
+            val target = (activeMeasureIndex - 2).coerceAtLeast(0)
             gridState.animateScrollToItem(target)
         }
     }
@@ -933,8 +1040,8 @@ private fun MeasureGridSection(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(measures, key = { it.index }) { measure ->
-            val isActiveMeasure = measure.index == activeMeasureIdx
-            val activeSlotIdx = if (isActiveMeasure) snapshot?.slotIndex ?: -1 else -1
+            val isActiveMeasure = measure.index == activeMeasureIndex
+            val activeSlotIdx = if (isActiveMeasure) activeSlotIndex else -1
             MeasureCell(
                 measure = measure,
                 active = isActiveMeasure,
@@ -1125,7 +1232,7 @@ private fun ChordMiniControlBar(
                 )
             }
 
-            if (loopExpanded || hasAnyLoopPoint) {
+            if (loopExpanded) {
                 // A-B 구간 반복 컴팩트 바
                 Row(
                     modifier = Modifier
@@ -1222,6 +1329,14 @@ private fun MiniStepperPill(
         }
     }
 }
+
+private data class DiscreteChordState(
+    val measureIndex: Int,
+    val slotIndex: Int,
+    val currentChordId: Int,
+    val nextChordId: Int?,
+    val beatsUntilNext: Int?,
+)
 
 private class ChordBytesKey(val first: ByteArray?, val second: ByteArray?) {
     override fun equals(other: Any?): Boolean = other is ChordBytesKey &&

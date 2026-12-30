@@ -58,7 +58,7 @@ internal fun HorizontalFretboardCard(
     beatsUntilNext: Int?,
     beatInBar: Int,
     beatsInBar: Int,
-    slotProgress: Float,
+    slotProgress: () -> Float,
     capo: Int,
     voicing: GuitarVoicing?,
     voicingIndex: Int,
@@ -75,7 +75,7 @@ internal fun HorizontalFretboardCard(
     val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
     val lineColor = MaterialTheme.colorScheme.outlineVariant
     val boardBg = MaterialTheme.colorScheme.surfaceContainerLow
-    val textMeasurer = rememberTextMeasurer()
+    val textMeasurer = rememberTextMeasurer(cacheSize = 32)
 
     StudioPanel(
         modifier = modifier
@@ -421,7 +421,7 @@ internal fun HorizontalFretboardCard(
         }
 
         LinearProgressIndicator(
-            progress = { slotProgress },
+            progress = slotProgress,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(3.dp)
