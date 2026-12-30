@@ -58,13 +58,22 @@ class PlayerController(private val context: Context) {
     private var currentSong: Song? = null
     private var rhythmSongId: Long? = null
     private var lastMetronome: MetronomeSettings? = null
+    private var lastMetronomeEpoch: Long = -1L
 
-    internal fun hasMetronomeFor(songId: Long): Boolean =
-        rhythmSongId == songId && lastMetronome != null
+    internal fun metronomeFor(songId: Long): MetronomeSettings? =
+        lastMetronome.takeIf { rhythmSongId == songId }
 
-    internal fun setMetronome(songId: Long, settings: MetronomeSettings) {
+    internal fun metronomeEpochFor(songId: Long): Long =
+        if (rhythmSongId == songId && lastMetronome != null) lastMetronomeEpoch else -1L
+
+    internal fun setMetronome(
+        songId: Long,
+        settings: MetronomeSettings,
+        completedEpoch: Long = lastMetronomeEpoch.takeIf { rhythmSongId == songId } ?: 0L,
+    ) {
         rhythmSongId = songId
         lastMetronome = settings
+        lastMetronomeEpoch = completedEpoch
         if (currentSong?.id == songId) eachEngine { it.metronome = settings }
     }
 

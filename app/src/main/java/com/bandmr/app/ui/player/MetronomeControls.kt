@@ -234,7 +234,11 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
 
     LaunchedEffect(songId, rhythmLoaded, grid, enabled, count, volume, subdivision) {
         if (!rhythmLoaded) return@LaunchedEffect
-        player.setMetronome(songId, MetronomeSettings(grid, enabled, count, volume, subdivision))
+        player.setMetronome(
+            songId,
+            MetronomeSettings(grid, enabled, count, volume, subdivision),
+            completedEpoch = completedEpoch,
+        )
     }
 
     if (editingTempo) {

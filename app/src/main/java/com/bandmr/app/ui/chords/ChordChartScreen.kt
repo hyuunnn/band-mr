@@ -218,10 +218,6 @@ fun ChordChartScreen(
     val rhythmCompletedEpoch by remember(songId) {
         Locator.rhythmAnalysis.completedEpoch.map { it[songId] ?: 0L }.distinctUntilChanged()
     }.collectAsState(initial = Locator.rhythmAnalysis.completedEpoch.value[songId] ?: 0L)
-    var initialRhythmEpoch by rememberSaveable(songId) { mutableLongStateOf(rhythmCompletedEpoch) }
-    LaunchedEffect(songId, rhythmCompletedEpoch) {
-        if (rhythmCompletedEpoch < initialRhythmEpoch) initialRhythmEpoch = rhythmCompletedEpoch
-    }
 
     val playbackNotifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -348,26 +344,49 @@ fun ChordChartScreen(
         }
     }
 
-    // 이 화면에서 BPM 측정이 완료됐거나 엔진에 아직 메트로놈이 없을 때만 격자를 반영한다.
+    // 엔진에 아직 이 곡의 메트로놈이 없거나(프로세스 복원 등) 반영된 이후 BPM 측정이 새로 완료됐을 때만 동기화한다.
     // 진입 직후 무조건 호출하면 PlayerScreen에서 방금 바꾼 메트로놈·카운트인(비동기 DB 커밋 전)을 구값으로 덮어쓸 수 있다.
     LaunchedEffect(songId, savedRhythm, beatGrid, rhythmCompletedEpoch) {
-        if (rhythmCompletedEpoch <= initialRhythmEpoch && ctrl.hasMetronomeFor(songId)) return@LaunchedEffect
-        val rhythm = savedRhythm ?: return@LaunchedEffect
-        val grid = beatGrid ?: if (rhythm.clickEnabled || rhythm.countInBeats > 0) {
-            BeatGrid.manual(BeatGrid.DEFAULT_BPM, rhythm.anchorFrame ?: 0L)
+        val existing = ctrl.metronomeFor(songId)
+        val syncedEpoch = ctrl.metronomeEpochFor(songId)
+        val analysisUpdated = rhythmCompletedEpoch > 0L && rhythmCompletedEpoch > syncedEpoch
+        if (existing != null && !analysisUpdated) return@LaunchedEffect
+
+        val (rhythm, grid) = if (analysisUpdated) {
+            // completedEpoch 증가는 Room Flow 방출보다 먼저 도착하므로 커밋된 행을 직접 읽어 최신 격자를 확보한다.
+            val committed = withContext(Dispatchers.IO) {
+                Locator.database.songRhythmDao().get(songId)
+            } ?: return@LaunchedEffect
+            val freshDetected = committed.beatPositions?.let {
+                BeatGrid.fromPositions(it, committed.downbeatPositions)
+            }
+            val freshGrid = committed.manualBpm?.let {
+                BeatGrid.manual(it, committed.anchorFrame ?: freshDetected?.anchorFrame ?: 0L)
+            } ?: freshDetected ?: return@LaunchedEffect
+            committed to freshGrid
         } else {
-            return@LaunchedEffect
+            val saved = savedRhythm ?: return@LaunchedEffect
+            val fallbackGrid = beatGrid ?: if (saved.clickEnabled || saved.countInBeats > 0) {
+                BeatGrid.manual(BeatGrid.DEFAULT_BPM, saved.anchorFrame ?: 0L)
+            } else {
+                return@LaunchedEffect
+            }
+            saved to fallbackGrid
         }
-        ctrl.setMetronome(
-            songId,
+
+        val live = ctrl.metronomeFor(songId)
+        val settings = if (live != null && analysisUpdated) {
+            live.copy(grid = grid)
+        } else {
             MetronomeSettings(
                 grid = grid,
                 clickEnabled = rhythm.clickEnabled,
                 countInBeats = rhythm.countInBeats.coerceIn(0, MetronomeSettings.MAX_COUNT_IN_BEATS),
                 volume = rhythm.clickVolume,
                 subdivision = BeatGrid.normalizeSubdivision(rhythm.subdivision),
-            ),
-        )
+            )
+        }
+        ctrl.setMetronome(songId, settings, completedEpoch = rhythmCompletedEpoch)
     }
 
     val segmentsKey = ChordBytesKey(savedChords?.segmentsBlob, null)
@@ -470,9 +489,9 @@ fun ChordChartScreen(
 
     // 코드별 선택 보이싱 인덱스 기억 (탭하여 대체 보이싱 전환)
     val voicingSelections = remember(songId) { mutableStateMapOf<Int, Int>() }
-    // 세로↔가로 회전 시에도 마디 그리드 스크롤 위치를 유지하도록 분기 바깥에서 상태를 보유한다.
+    // 세로↔가로 회전 및 설정 왕복·복원 시에도 마디 그리드 스크롤 위치를 유지한다.
     val gridState = rememberLazyGridState()
-    var lastAlignedMeasure by remember(songId) { mutableIntStateOf(-1) }
+    var lastAlignedMeasure by rememberSaveable(songId) { mutableIntStateOf(-1) }
     var wasPlayingForScroll by remember(songId) { mutableStateOf(playing) }
     val activeMeasureIndex = liveBeatState?.measureIndex ?: -1
     val bottomMarginPx = with(LocalDensity.current) { 16.dp.roundToPx() }
@@ -792,15 +811,17 @@ private fun BpmRequiredNotice(
     onCancelMeasure: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val downloadingModel = beatModelState is ModelState.Downloading
+    val checkingModel = beatModelState == ModelState.Checking
     val missingModel = beatModelState != ModelState.Ready &&
-        beatModelState != ModelState.Checking &&
-        beatModelState !is ModelState.Downloading && (
+        !checkingModel &&
+        !downloadingModel && (
             rhythmStatus is RhythmStatus.ModelUnavailable ||
                 beatModelState == ModelState.NotDownloaded ||
                 beatModelState is ModelState.Failed
             )
     val failedMessage = (rhythmStatus as? RhythmStatus.Failed)?.message
-    val showFailure = !measuring && !missingModel && failedMessage != null
+    val showFailure = !measuring && !missingModel && !downloadingModel && !checkingModel && failedMessage != null
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -822,9 +843,10 @@ private fun BpmRequiredNotice(
                     text = when {
                         measuring -> "${selectedBeatModel.label}로 BPM과 박자를 측정하고 있어요…"
                         missingModel -> "BPM 모델(${selectedBeatModel.label})을 다운로드하면 여기서 바로 BPM을 측정해 마디에 맞출 수 있어요."
-                        showFailure -> failedMessage
                         beatModelState is ModelState.Downloading ->
                             "BPM 모델 다운로드 중… ${(beatModelState.progress * 100).roundToInt()}%"
+                        checkingModel -> "BPM 모델을 확인하고 있어요…"
+                        showFailure -> failedMessage
                         else -> "BPM 분석이 안 된 곡이에요. BPM을 측정하면 마디·박에 맞춰 정확히 표시돼요."
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -835,12 +857,17 @@ private fun BpmRequiredNotice(
                     missingModel -> TextButton(onClick = onOpenSettings) { Text("설정") }
                     else -> TextButton(
                         onClick = onMeasureBpm,
-                        enabled = !busy && beatModelState != ModelState.Checking && beatModelState !is ModelState.Downloading,
+                        enabled = !busy && !checkingModel && !downloadingModel,
                     ) { Text("BPM 측정") }
                 }
             }
             if (measuring) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            } else if (beatModelState is ModelState.Downloading) {
+                LinearProgressIndicator(
+                    progress = { beatModelState.progress },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

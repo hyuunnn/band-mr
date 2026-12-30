@@ -146,7 +146,13 @@ internal fun HorizontalFretboardCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = voicingCount > 1, role = Role.Button, onClick = onCycleVoicing)
+                    .then(
+                        if (voicingCount > 1) {
+                            Modifier.clickable(role = Role.Button, onClick = onCycleVoicing)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clearAndSetSemantics { contentDescription = fretboardDescription },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
