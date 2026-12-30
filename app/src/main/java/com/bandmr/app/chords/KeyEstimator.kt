@@ -199,6 +199,11 @@ object KeyEstimator {
             this != ChordQuality.HDIM7 &&
             this != ChordQuality.AUG
 
+    private val ChordQuality.isDiminishedLike: Boolean
+        get() = this == ChordQuality.DIM ||
+            this == ChordQuality.DIM7 ||
+            this == ChordQuality.HDIM7
+
     private fun diatonicFitScore(
         segments: List<ChordSegment>,
         totalDuration: Double,
@@ -210,28 +215,30 @@ object KeyEstimator {
             val chord = seg.symbol ?: continue
             val rel = PitchNames.normalize(chord.root - tonic)
             val minor = chord.quality.isMinorLike
-            val stableTonic = chord.quality.isStableTonic
+            val regular = chord.quality.isStableTonic
+            val diminished = chord.quality.isDiminishedLike
             val weight = if (!isMinor) {
                 when {
-                    rel == 0 && !minor && stableTonic -> 1.35 // I
-                    rel == 5 && !minor -> 1.05 // IV
-                    rel == 7 && !minor -> 1.15 // V
-                    rel == 9 && minor -> 1.00 // vi
-                    rel == 2 && minor -> 0.85 // ii
-                    rel == 4 && minor -> 0.80 // iii
-                    rel == 11 && (chord.quality == ChordQuality.DIM || chord.quality == ChordQuality.HDIM7) -> 0.60 // vii°
+                    rel == 0 && !minor && regular -> 1.35 // I
+                    rel == 5 && !minor && regular -> 1.05 // IV
+                    rel == 7 && !minor && regular -> 1.15 // V
+                    rel == 9 && minor && regular -> 1.00 // vi
+                    rel == 2 && minor && regular -> 0.85 // ii
+                    rel == 4 && minor && regular -> 0.80 // iii
+                    rel == 11 && diminished -> 0.60 // vii° / viiø7 / vii°7
                     else -> -0.25
                 }
             } else {
                 when {
-                    rel == 0 && minor && stableTonic -> 1.35 // i
-                    rel == 5 && minor -> 1.05 // iv
-                    rel == 7 && !minor -> 1.15 // V / V7
-                    rel == 7 && minor -> 0.90 // v
-                    rel == 8 && !minor -> 1.00 // bVI
-                    rel == 10 && !minor -> 1.00 // bVII
-                    rel == 3 && !minor -> 0.95 // bIII
-                    rel == 2 && (chord.quality == ChordQuality.DIM || chord.quality == ChordQuality.HDIM7) -> 0.65 // ii°
+                    rel == 0 && minor && regular -> 1.35 // i
+                    rel == 5 && minor && regular -> 1.05 // iv
+                    rel == 7 && !minor && regular -> 1.15 // V / V7
+                    rel == 7 && minor && regular -> 0.90 // v
+                    rel == 8 && !minor && regular -> 1.00 // bVI
+                    rel == 10 && !minor && regular -> 1.00 // bVII
+                    rel == 3 && !minor && regular -> 0.95 // bIII
+                    rel == 2 && diminished -> 0.65 // ii° / iiø7
+                    rel == 11 && diminished -> 0.60 // vii° / vii°7 (화성단음계 이끔음)
                     else -> -0.25
                 }
             }

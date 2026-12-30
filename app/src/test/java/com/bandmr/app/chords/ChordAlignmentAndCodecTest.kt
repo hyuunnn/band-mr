@@ -378,4 +378,31 @@ class ChordAlignmentAndCodecTest {
         assertEquals(4, measures[1].slots.size)
         assertEquals(3, measures[2].slots.size)
     }
+
+    @Test
+    fun `3박 픽업 앞 40ms 초반 유령 조각은 beatInBar가 0이어도 흡수한다`() {
+        val beat = PIPELINE_SAMPLE_RATE / 2L // 0.5s (120 BPM)
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        val priming = PIPELINE_SAMPLE_RATE * 40L / 1000L
+        val ticks = LongArray(8) { i -> priming + i * beat }
+        // 3박 픽업(ticks[0..2]의 beatInBar = 1, 2, 3; 첫 다운비트 = ticks[3]) -> 초반 40ms 유령 슬롯의 beatInBar는 0
+        val downbeats = longArrayOf(ticks[3], ticks[7])
+        val grid = BeatGrid.fromPositions(
+            BeatGrid.encodePositions(ticks),
+            BeatGrid.encodePositions(downbeats),
+        )!!
+        val total = ticks.last() + beat
+        val measures = ChordAlignment.buildMeasures(
+            segments = listOf(ChordSegment(0L, total, cId)),
+            totalFrames = total,
+            grid = grid,
+        )
+        assertEquals(3, measures.size)
+        assertEquals(3, measures[0].slots.size)
+        assertEquals(0L, measures[0].slots[0].startFrame)
+        assertEquals(ticks[1], measures[0].slots[0].endFrame)
+        assertFalse(measures[0].slots[0].continuation)
+        assertEquals(4, measures[1].slots.size)
+        assertEquals(ticks[3], measures[1].startFrame)
+    }
 }

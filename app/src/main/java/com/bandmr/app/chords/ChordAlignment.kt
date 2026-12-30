@@ -210,9 +210,7 @@ object ChordAlignment {
         val slots = ArrayList(raw)
         val firstDur = slots[0].endFrame - slots[0].startFrame
         val secondDur = slots[1].endFrame - slots[1].startFrame
-        if (slots[0].beatInBar != 0 &&
-            firstDur < minOf(MAX_GHOST_EDGE_FRAMES, secondDur / 4)
-        ) {
+        if (firstDur < minOf(MAX_GHOST_EDGE_FRAMES, secondDur / 4)) {
             slots[1] = slots[1].copy(startFrame = slots[0].startFrame)
             slots.removeAt(0)
         }

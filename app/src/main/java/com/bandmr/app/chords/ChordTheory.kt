@@ -110,8 +110,6 @@ data class ChordSymbol(
     fun format(preferFlats: Boolean): String =
         PitchNames.name(root, preferFlats) + quality.displaySuffix
 
-    fun format(key: MusicalKey?): String = format(key?.preferFlats ?: false)
-
     companion object {
         const val QUALITY_COUNT = 14
         const val VALID_CHORD_COUNT = 12 * QUALITY_COUNT // 168
@@ -125,9 +123,6 @@ data class ChordSymbol(
             val quality = ChordQuality.fromBtcIndex(id % QUALITY_COUNT) ?: return null
             return ChordSymbol(root, quality)
         }
-
-        fun formatId(id: Int, preferFlats: Boolean, noChordLabel: String = "N.C."): String =
-            fromBtcId(id)?.format(preferFlats) ?: noChordLabel
     }
 }
 

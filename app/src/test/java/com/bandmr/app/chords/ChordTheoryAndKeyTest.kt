@@ -20,7 +20,6 @@ class ChordTheoryAndKeyTest {
         assertNull(ChordSymbol.fromBtcId(ChordSymbol.NO_CHORD_ID))
         assertNull(ChordSymbol.fromBtcId(-1))
         assertNull(ChordSymbol.fromBtcId(170))
-        assertEquals("N.C.", ChordSymbol.formatId(ChordSymbol.NO_CHORD_ID, preferFlats = false))
     }
 
     @Test
@@ -35,7 +34,7 @@ class ChordTheoryAndKeyTest {
         val fMajor = MusicalKey(5, isMinor = false)
         assertTrue(fMajor.preferFlats)
         val bb = ChordSymbol(10, ChordQuality.MAJ)
-        assertEquals("B♭", bb.format(fMajor))
+        assertEquals("B♭", bb.format(fMajor.preferFlats))
 
         // G Major -> -2 반음 -> F Major (-2)
         val gMajor = MusicalKey(7, isMinor = false)
@@ -116,6 +115,24 @@ class ChordTheoryAndKeyTest {
             seg(3, 11, ChordQuality.HDIM7),
         )
         assertEquals(MusicalKey(9, isMinor = true), KeyEstimator.estimateKey(aMinorHalfDim))
+
+        // 화성단음계 이끔음 감7화음(Am - Dm - G#dim7 - Am)도 A minor로 정확히 판정한다
+        val aMinorLeadingDim7 = listOf(
+            seg(0, 9, ChordQuality.MIN),
+            seg(1, 2, ChordQuality.MIN),
+            seg(2, 8, ChordQuality.DIM7),
+            seg(3, 9, ChordQuality.MIN),
+        )
+        assertEquals(MusicalKey(9, isMinor = true), KeyEstimator.estimateKey(aMinorLeadingDim7))
+
+        // 장조 이끔음 감7화음(C - F - Bdim7 - C)도 C Major로 정확히 판정한다
+        val cMajorLeadingDim7 = listOf(
+            seg(0, 0, ChordQuality.MAJ),
+            seg(1, 5, ChordQuality.MAJ),
+            seg(2, 11, ChordQuality.DIM7),
+            seg(3, 0, ChordQuality.MAJ),
+        )
+        assertEquals(MusicalKey(0, isMinor = false), KeyEstimator.estimateKey(cMajorLeadingDim7))
 
         // D6 - Dm6 - Csus2 는 모두 오픈 코드로 인식되어 카포 0이 100% 오픈 비중을 유지한다
         val openExtras = listOf(

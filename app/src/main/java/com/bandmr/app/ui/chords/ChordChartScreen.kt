@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -203,13 +204,24 @@ fun ChordChartScreen(
         )
     }
 
+    val rhythmCompletedEpoch by remember(songId) {
+        Locator.rhythmAnalysis.completedEpoch.map { it[songId] ?: 0L }.distinctUntilChanged()
+    }.collectAsState(initial = Locator.rhythmAnalysis.completedEpoch.value[songId] ?: 0L)
+    var initialRhythmEpoch by rememberSaveable(songId) { mutableLongStateOf(rhythmCompletedEpoch) }
+    LaunchedEffect(songId, rhythmCompletedEpoch) {
+        if (rhythmCompletedEpoch < initialRhythmEpoch) initialRhythmEpoch = rhythmCompletedEpoch
+    }
+
     val playbackNotifPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted && ctrl.isPlaying.value) PlaybackService.start(Locator.context)
     }
+    var wasPlaying by remember(songId) { mutableStateOf(playing) }
     LaunchedEffect(playing) {
-        if (!playing) return@LaunchedEffect
+        val startedPlaying = playing && !wasPlaying
+        wasPlaying = playing
+        if (!startedPlaying) return@LaunchedEffect
         val granted = androidx.core.content.ContextCompat.checkSelfPermission(
             Locator.context, Manifest.permission.POST_NOTIFICATIONS,
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -327,10 +339,6 @@ fun ChordChartScreen(
 
     // 이 화면에서 BPM 측정이 완료됐거나 엔진에 아직 메트로놈이 없을 때만 격자를 반영한다.
     // 진입 직후 무조건 호출하면 PlayerScreen에서 방금 바꾼 메트로놈·카운트인(비동기 DB 커밋 전)을 구값으로 덮어쓸 수 있다.
-    val rhythmCompletedEpoch by remember(songId) {
-        Locator.rhythmAnalysis.completedEpoch.map { it[songId] ?: 0L }.distinctUntilChanged()
-    }.collectAsState(initial = Locator.rhythmAnalysis.completedEpoch.value[songId] ?: 0L)
-    val initialRhythmEpoch = remember(songId) { rhythmCompletedEpoch }
     LaunchedEffect(songId, savedRhythm, beatGrid, rhythmCompletedEpoch) {
         if (rhythmCompletedEpoch <= initialRhythmEpoch && ctrl.hasMetronomeFor(songId)) return@LaunchedEffect
         val rhythm = savedRhythm ?: return@LaunchedEffect
