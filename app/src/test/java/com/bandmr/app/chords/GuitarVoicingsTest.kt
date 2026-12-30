@@ -168,7 +168,22 @@ class GuitarVoicingsTest {
     @Test
     fun `가로 지판 시작 프렛 계산은 오픈·카포·하이 포지션 모두 7프렛 창 안에 유지한다`() {
         val openC = GuitarVoicings.forChord(ChordSymbol(0, ChordQuality.MAJ)).first()
+        val openEm = GuitarVoicings.forChord(ChordSymbol(4, ChordQuality.MIN)).first()
+        val barreBm = GuitarVoicings.forChord(ChordSymbol(11, ChordQuality.MIN)).first()
         assertEquals(0, computeStartFret(openC, capo = 0))
+        // 카포 1: 너트 직후 1프렛부터(startFret=0) 표시
+        assertEquals(0, computeStartFret(openC, capo = 1))
+        // 카포 4: 오픈 코드(Em, C)와 로우 바레(Bm) 모두 1~3프렛을 보이지 않고 4프렛(startFret=3)부터 일정하게 고정
+        assertEquals(3, computeStartFret(openEm, capo = 4))
+        assertEquals(3, computeStartFret(openC, capo = 4))
+        assertEquals(3, computeStartFret(barreBm, capo = 4))
+        // 카포 4 + 5~7프렛 바레(절대 9~11프렛) -> 4~10프렛 창을 넘으므로 운지가 잘리지 않게 8(표시 9..15프렛) 시작
+        val midBarre = GuitarVoicing(
+            frets = intArrayOf(5, 7, 7, 6, 5, 5),
+            fingers = intArrayOf(1, 3, 4, 2, 1, 1),
+            barreFret = 5,
+        )
+        assertEquals(8, computeStartFret(midBarre, capo = 4))
         // 카포 6 + 오픈 C(프렛 7,8,9) -> 시작 프렛 5(표시 6..12프렛, 카포 6과 운지 모두 포함)
         assertEquals(5, computeStartFret(openC, capo = 6))
 

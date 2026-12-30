@@ -446,10 +446,10 @@ fun ChordChartScreen(
         val landscapeSplit = maxWidth > maxHeight && maxWidth >= 520.dp
         val compactHeight = maxHeight < 600.dp
         val fretboardHeight = when {
-            landscapeSplit -> 148.dp
-            maxHeight < 520.dp -> 112.dp
-            compactHeight -> 124.dp
-            else -> 144.dp
+            landscapeSplit -> 128.dp
+            maxHeight < 520.dp -> 96.dp
+            compactHeight -> 106.dp
+            else -> 116.dp
         }
         val seekToMeasure: (ChordMeasure) -> Unit = { measure ->
             if (ctrl.currentSongId() == songId) {
@@ -923,7 +923,7 @@ private fun LiveChordHeroSection(
     capoRecommendation: CapoRecommendation,
     voicingSelections: MutableMap<Int, Int>,
     onCapoChange: (Int) -> Unit,
-    fretboardHeight: Dp = 144.dp,
+    fretboardHeight: Dp = 116.dp,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -971,17 +971,21 @@ private fun LiveChordHeroSection(
         },
         recommendedCapoChip = if (showCapoRec) {
             {
-                val pct = (capoRecommendation.openRatio * 100).roundToInt()
                 Surface(
-                    onClick = { onCapoChange(capoRecommendation.capo) },
+                    modifier = Modifier
+                        .clip(MaterialTheme.shapes.extraSmall)
+                        .clickable(role = Role.Button) { onCapoChange(capoRecommendation.capo) },
                     shape = MaterialTheme.shapes.extraSmall,
                     color = MaterialTheme.colorScheme.secondaryContainer,
                 ) {
                     Text(
-                        text = "추천 카포 ${capoRecommendation.capo} (오픈코드 ${pct}%)",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "추천 카포 ${capoRecommendation.capo}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
