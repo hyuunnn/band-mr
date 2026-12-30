@@ -74,7 +74,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,7 +102,6 @@ import kotlin.math.roundToInt
 @Composable
 fun TunerScreen() {
     val context = LocalContext.current
-    val view = LocalView.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
@@ -149,13 +147,6 @@ fun TunerScreen() {
             permissionRequestedOnce = true
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
-    }
-
-    // 튜너 화면이 열려 있는 동안 화면 꺼짐 방지
-    DisposableEffect(view) {
-        val prev = view.keepScreenOn
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = prev }
     }
 
     // 설정 변경을 엔진에 즉시 반영

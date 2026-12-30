@@ -209,51 +209,58 @@ internal class ChordAnalyzer(private val modelFile: File) {
             }
 
             // 연속 구간 RLE
-            data class Run(val startIdx: Int, var endIdx: Int, var chordId: Int)
-            val runs = ArrayList<Run>()
+            data class Run(val startIdx: Int, val endIdx: Int, val chordId: Int) {
+                val length: Int get() = endIdx - startIdx
+            }
+            var runs = ArrayList<Run>()
             for (i in rawIds.indices) {
                 val id = rawIds[i]
                 val last = runs.lastOrNull()
                 if (last != null && last.chordId == id) {
-                    last.endIdx = i + 1
+                    runs[runs.lastIndex] = last.copy(endIdx = i + 1)
                 } else {
                     runs.add(Run(i, i + 1, id))
                 }
             }
 
-            // 짧은 튐(MIN_SEGMENT_FRAMES 미만)을 인접한 더 긴 구간으로 흡수
-            if (runs.size >= 3) {
-                for (i in 1 until runs.lastIndex) {
+            // 짧은 튐(MIN_SEGMENT_FRAMES 미만)을 충분한 길이의 인접 구간으로 흡수하고,
+            // 같은 코드가 맞닿은 런을 압축하는 패스를 수렴할 때까지 반복한다.
+            // (연속 1~2프레임 잡음이 곡 양 끝이나 전환 구간에 남는 경우까지 정리해 키 추정 종지 왜곡을 막는다.)
+            while (runs.size >= 2) {
+                val nextIds = IntArray(runs.size) { runs[it].chordId }
+                var changed = false
+                for (i in runs.indices) {
                     val cur = runs[i]
-                    if (cur.endIdx - cur.startIdx < MIN_SEGMENT_FRAMES) {
-                        val left = runs[i - 1]
-                        val right = runs[i + 1]
-                        cur.chordId = if (left.chordId == right.chordId) {
-                            left.chordId
-                        } else if ((left.endIdx - left.startIdx) >= (right.endIdx - right.startIdx)) {
-                            left.chordId
-                        } else {
-                            right.chordId
-                        }
+                    if (cur.length >= MIN_SEGMENT_FRAMES) continue
+                    val left = runs.getOrNull(i - 1)
+                    val right = runs.getOrNull(i + 1)
+                    val leftLong = left != null && left.length >= MIN_SEGMENT_FRAMES
+                    val rightLong = right != null && right.length >= MIN_SEGMENT_FRAMES
+                    if (!leftLong && !rightLong) continue
+                    val targetId = when {
+                        left != null && right != null && left.chordId == right.chordId -> left.chordId
+                        leftLong && rightLong -> if (left.length >= right.length) left.chordId else right.chordId
+                        leftLong -> left.chordId
+                        else -> right!!.chordId
+                    }
+                    if (targetId != cur.chordId) {
+                        nextIds[i] = targetId
+                        changed = true
                     }
                 }
-            }
-            // 곡 맨 앞·뒤의 1~2프레임 잡음도 이웃 구간이 충분히 길면 흡수해 키 추정 종지 보너스 왜곡을 막는다.
-            if (runs.size >= 2) {
-                val first = runs.first()
-                val second = runs[1]
-                if (first.endIdx - first.startIdx < MIN_SEGMENT_FRAMES &&
-                    second.endIdx - second.startIdx >= MIN_SEGMENT_FRAMES
-                ) {
-                    first.chordId = second.chordId
+                if (!changed) break
+                val merged = ArrayList<Run>(runs.size)
+                for (i in runs.indices) {
+                    val run = runs[i]
+                    val id = nextIds[i]
+                    val last = merged.lastOrNull()
+                    if (last != null && last.chordId == id) {
+                        merged[merged.lastIndex] = last.copy(endIdx = run.endIdx)
+                    } else {
+                        merged.add(Run(run.startIdx, run.endIdx, id))
+                    }
                 }
-                val last = runs.last()
-                val prev = runs[runs.lastIndex - 1]
-                if (last.endIdx - last.startIdx < MIN_SEGMENT_FRAMES &&
-                    prev.endIdx - prev.startIdx >= MIN_SEGMENT_FRAMES
-                ) {
-                    last.chordId = prev.chordId
-                }
+                runs = merged
             }
 
             // 흡수 후 다시 같은 인접 코드 병합 + 44.1 kHz 프레임 좌표 변환

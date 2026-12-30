@@ -41,7 +41,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -55,9 +54,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -117,13 +117,6 @@ fun ChordChartScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val view = LocalView.current
-    DisposableEffect(view) {
-        val prev = view.keepScreenOn
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = prev }
-    }
-
     val songs = remember(songId) { Locator.songDao.observe(songId) }
     val songState = rememberPlayerSongState(songId, songs)
     val song = (songState as? PlayerSongState.Ready)?.song
@@ -319,8 +312,14 @@ fun ChordChartScreen(
         }
     }
 
-    // 이 화면에서 BPM 측정이 완료됐을 때 클릭·카운트인 엔진 격자도 함께 갱신한다(로딩 중 기본값 덮어쓰기 금지).
-    LaunchedEffect(songId, savedRhythm, beatGrid) {
+    // 이 화면에서 BPM 측정이 완료됐거나 엔진에 아직 메트로놈이 없을 때만 격자를 반영한다.
+    // 진입 직후 무조건 호출하면 PlayerScreen에서 방금 바꾼 메트로놈·카운트인(비동기 DB 커밋 전)을 구값으로 덮어쓸 수 있다.
+    val rhythmCompletedEpoch by remember(songId) {
+        Locator.rhythmAnalysis.completedEpoch.map { it[songId] ?: 0L }.distinctUntilChanged()
+    }.collectAsState(initial = Locator.rhythmAnalysis.completedEpoch.value[songId] ?: 0L)
+    val initialRhythmEpoch = remember(songId) { rhythmCompletedEpoch }
+    LaunchedEffect(songId, savedRhythm, beatGrid, rhythmCompletedEpoch) {
+        if (rhythmCompletedEpoch <= initialRhythmEpoch && ctrl.hasMetronomeFor(songId)) return@LaunchedEffect
         val rhythm = savedRhythm ?: return@LaunchedEffect
         val grid = beatGrid ?: return@LaunchedEffect
         ctrl.setMetronome(
@@ -598,7 +597,11 @@ fun ChordChartScreen(
                 capo = localCapo,
                 hasChords = hasChords,
                 analyzing = analyzingThisSong,
-                reanalyzeEnabled = hasChords && !otherTaskRunning && !measuringBpmThisSong,
+                reanalyzeEnabled = hasChords &&
+                    !otherTaskRunning &&
+                    !measuringBpmThisSong &&
+                    modelState != ModelState.Checking &&
+                    modelState !is ModelState.Downloading,
                 onBack = if (topBarHidden) onBack else null,
                 onPlayPause = {
                     if (ctrl.currentSongId() == songId) ctrl.playPause()
@@ -1216,9 +1219,9 @@ private fun ChordMiniControlBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (onBack != null) {
                     IconButton(
@@ -1245,9 +1248,20 @@ private fun ChordMiniControlBar(
                 }
 
                 // 배속 조절
+                val speedLabel = PlaybackSpeed.formatMultiplier(speed)
                 MiniStepperPill(
-                    label = PlaybackSpeed.formatMultiplier(speed),
+                    label = speedLabel,
                     enabled = true,
+                    minusEnabled = PlaybackSpeed.step(speed, -1) != speed,
+                    plusEnabled = PlaybackSpeed.step(speed, 1) != speed,
+                    centerEnabled = !PlaybackSpeed.isDefault(speed),
+                    minusDescription = "배속 느리게",
+                    centerDescription = if (PlaybackSpeed.isDefault(speed)) {
+                        "배속 $speedLabel"
+                    } else {
+                        "배속 $speedLabel, 원곡 속도로 초기화"
+                    },
+                    plusDescription = "배속 빠르게",
                     onMinus = { onStepSpeed(-1) },
                     onCenterClick = onResetSpeed,
                     onPlus = { onStepSpeed(1) },
@@ -1258,6 +1272,12 @@ private fun ChordMiniControlBar(
                 MiniStepperPill(
                     label = "카포 $capo",
                     enabled = hasChords,
+                    minusEnabled = hasChords && capo > 0,
+                    plusEnabled = hasChords && capo < 11,
+                    centerEnabled = hasChords && capo > 0,
+                    minusDescription = "카포 한 프렛 내리기",
+                    centerDescription = if (capo > 0) "카포 $capo, 0으로 초기화" else "카포 $capo",
+                    plusDescription = "카포 한 프렛 올리기",
                     onMinus = { onStepCapo(-1) },
                     onCenterClick = { onStepCapo(-capo) },
                     onPlus = { onStepCapo(1) },
@@ -1283,13 +1303,14 @@ private fun ChordMiniControlBar(
                     },
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 12.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = if (analyzing) "취소" else "다시 분석",
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -1302,16 +1323,24 @@ private fun ChordMiniControlBar(
 private fun MiniStepperPill(
     label: String,
     enabled: Boolean,
+    minusEnabled: Boolean = enabled,
+    plusEnabled: Boolean = enabled,
+    centerEnabled: Boolean = enabled,
+    minusDescription: String,
+    centerDescription: String,
+    plusDescription: String,
     onMinus: () -> Unit,
     onCenterClick: () -> Unit,
     onPlus: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val activeColor = MaterialTheme.colorScheme.onSurface
+    val disabledColor = activeColor.copy(alpha = 0.38f)
     Surface(
         modifier = modifier.height(40.dp),
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
+        contentColor = if (enabled) activeColor else disabledColor,
     ) {
         Row(
             modifier = Modifier.fillMaxSize(),
@@ -1319,35 +1348,48 @@ private fun MiniStepperPill(
         ) {
             Box(
                 modifier = Modifier
-                    .width(34.dp)
+                    .width(28.dp)
                     .fillMaxSize()
-                    .clickable(enabled = enabled, role = Role.Button, onClick = onMinus),
+                    .semantics { contentDescription = minusDescription }
+                    .clickable(enabled = minusEnabled, role = Role.Button, onClick = onMinus),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("−", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "−",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (minusEnabled) activeColor else disabledColor,
+                )
             }
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxSize()
-                    .clickable(enabled = enabled, role = Role.Button, onClick = onCenterClick),
+                    .semantics { contentDescription = centerDescription }
+                    .clickable(enabled = centerEnabled, role = Role.Button, onClick = onCenterClick),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     label,
                     style = MaterialTheme.typography.labelMedium,
+                    color = if (enabled) activeColor else disabledColor,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             Box(
                 modifier = Modifier
-                    .width(34.dp)
+                    .width(28.dp)
                     .fillMaxSize()
-                    .clickable(enabled = enabled, role = Role.Button, onClick = onPlus),
+                    .semantics { contentDescription = plusDescription }
+                    .clickable(enabled = plusEnabled, role = Role.Button, onClick = onPlus),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("+", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "+",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (plusEnabled) activeColor else disabledColor,
+                )
             }
         }
     }

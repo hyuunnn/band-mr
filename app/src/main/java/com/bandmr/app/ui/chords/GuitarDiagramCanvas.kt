@@ -232,19 +232,21 @@ internal fun HorizontalFretboardCard(
 
                         val markerR = 4.dp.toPx()
                         val markerGap = 4.dp.toPx()
-                        val capoOverhang = 3.dp.toPx()
-                        val fretLabelGap = 9.dp.toPx()
+                        val capoOverhang = 4.dp.toPx()
+                        val capoLabelTop = 0f
+                        val capoLabelBottom = capoLabel?.let { capoLabelTop + it.size.height } ?: 0f
+                        val fretLabelGap = 10.5.dp.toPx()
                         val leftPad = maxOf(
                             29.dp.toPx(),
                             3.dp.toPx() + maxStringLabelW + markerGap + (markerR + 1.5.dp.toPx()) * 2f + 4.dp.toPx(),
                         )
                         val rightPad = 6.dp.toPx()
                         val topPad = if (capoLabel != null) {
-                            maxOf(18.dp.toPx(), capoLabel.size.height + capoOverhang + 3.dp.toPx())
+                            maxOf(22.dp.toPx(), capoLabelBottom + 10.dp.toPx())
                         } else {
                             maxOf(10.dp.toPx(), maxStringLabelH / 2f + 1.dp.toPx())
                         }
-                        val bottomPad = maxOf(21.dp.toPx(), fretSampleH + fretLabelGap + 1.dp.toPx())
+                        val bottomPad = maxOf(22.dp.toPx(), fretSampleH + fretLabelGap + 1.dp.toPx())
 
                         val neckW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
                         val neckH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
@@ -324,7 +326,7 @@ internal fun HorizontalFretboardCard(
                                         leftPad,
                                         (size.width - capoLabel.size.width).coerceAtLeast(leftPad),
                                     ),
-                                    y = (topPad - capoOverhang - capoLabel.size.height - 2.dp.toPx()).coerceAtLeast(0f),
+                                    y = capoLabelTop,
                                 ),
                             )
                         }
@@ -349,8 +351,19 @@ internal fun HorizontalFretboardCard(
                             )
                         }
 
-                        // 인접 현·상단 경계·하단 프렛 번호와 겹치지 않도록 점 반지름을 동적으로 제한한다.
-                        val maxDotR = minOf(fretStep * 0.34f, stringStep * 0.44f, topPad - 0.5.dp.toPx(), 8.5.dp.toPx())
+                        // 인접 현·카포 라벨·상단 경계·하단 프렛 번호와 겹치지 않도록 점 반지름을 동적으로 제한한다.
+                        val topDotLimit = if (capoLabel != null) {
+                            topPad - capoLabelBottom - 1.5.dp.toPx()
+                        } else {
+                            topPad - 0.5.dp.toPx()
+                        }
+                        val maxDotR = minOf(
+                            fretStep * 0.34f,
+                            stringStep * 0.44f,
+                            topDotLimit,
+                            fretLabelGap - 1.5.dp.toPx(),
+                            8.5.dp.toPx(),
+                        )
                         val dotRadius = maxDotR.coerceAtLeast(4.5.dp.toPx())
 
                         // 바레 바 (세로 pill — 가로 지판이므로 프렛에 맞춰 세로로 연결)
@@ -429,7 +442,7 @@ internal fun HorizontalFretboardCard(
                                                 finger.toString(),
                                                 style = TextStyle(
                                                     color = onPrimaryColor,
-                                                    fontSize = 10.sp,
+                                                    fontSize = minOf(10.sp.toPx(), dotRadius * 1.35f).toSp(),
                                                     fontWeight = FontWeight.Bold,
                                                 ),
                                             )

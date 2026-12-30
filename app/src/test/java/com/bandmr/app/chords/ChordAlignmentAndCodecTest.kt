@@ -236,4 +236,75 @@ class ChordAlignmentAndCodecTest {
         assertEquals(0L, segs[0].startFrame)
         assertEquals(totalAudio, segs[0].endFrame)
     }
+
+    @Test
+    fun `로짓 디코더가 연속된 짧은 튐도 끝단과 전환 구간에서 모두 수렴 흡수한다`() {
+        val numClasses = ChordAnalyzer.NUM_CLASSES
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        val dId = ChordSymbol(2, ChordQuality.MAJ).btcId
+        val eId = ChordSymbol(4, ChordQuality.MIN).btcId
+        val fId = ChordSymbol(5, ChordQuality.MAJ).btcId
+        val gId = ChordSymbol(7, ChordQuality.MAJ).btcId
+        val aId = ChordSymbol(9, ChordQuality.MIN).btcId
+
+        fun logitsFor(ids: IntArray): FloatArray {
+            val out = FloatArray(ids.size * numClasses) { -5f }
+            for (f in ids.indices) out[f * numClasses + ids[f]] = 20f
+            return out
+        }
+
+        // 앞단 연속 짧은 튐: [A(1), G(1), C(10)] -> [C(12)]
+        val leadingIds = IntArray(12) { f ->
+            when (f) {
+                0 -> aId
+                1 -> gId
+                else -> cId
+            }
+        }
+        val leadingSegs = ChordAnalyzer.decodeSegmentsFromLogits(
+            logitsFor(leadingIds),
+            leadingIds.size,
+            leadingIds.size * ChordAnalyzer.HOP_44K,
+        )
+        assertEquals(1, leadingSegs.size)
+        assertEquals(cId, leadingSegs[0].chordId)
+
+        // 끝단 연속 짧은 튐: [C(10), G(1), A(1)] -> [C(12)]
+        val trailingIds = IntArray(12) { f ->
+            when (f) {
+                10 -> gId
+                11 -> aId
+                else -> cId
+            }
+        }
+        val trailingSegs = ChordAnalyzer.decodeSegmentsFromLogits(
+            logitsFor(trailingIds),
+            trailingIds.size,
+            trailingIds.size * ChordAnalyzer.HOP_44K,
+        )
+        assertEquals(1, trailingSegs.size)
+        assertEquals(cId, trailingSegs[0].chordId)
+
+        // 중간 연속 짧은 튐: [C(6), D(1), E(2), F(2), G(6)] -> [C(7), G(10)]
+        val middleIds = IntArray(17) { f ->
+            when (f) {
+                in 0..5 -> cId
+                6 -> dId
+                in 7..8 -> eId
+                in 9..10 -> fId
+                else -> gId
+            }
+        }
+        val middleSegs = ChordAnalyzer.decodeSegmentsFromLogits(
+            logitsFor(middleIds),
+            middleIds.size,
+            middleIds.size * ChordAnalyzer.HOP_44K,
+        )
+        assertEquals(2, middleSegs.size)
+        assertEquals(cId, middleSegs[0].chordId)
+        assertEquals(7L * ChordAnalyzer.HOP_44K, middleSegs[0].endFrame)
+        assertEquals(gId, middleSegs[1].chordId)
+        assertEquals(7L * ChordAnalyzer.HOP_44K, middleSegs[1].startFrame)
+        assertEquals(17L * ChordAnalyzer.HOP_44K, middleSegs[1].endFrame)
+    }
 }

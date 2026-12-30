@@ -59,6 +59,9 @@ class PlayerController(private val context: Context) {
     private var rhythmSongId: Long? = null
     private var lastMetronome: MetronomeSettings? = null
 
+    internal fun hasMetronomeFor(songId: Long): Boolean =
+        rhythmSongId == songId && lastMetronome != null
+
     internal fun setMetronome(songId: Long, settings: MetronomeSettings) {
         rhythmSongId = songId
         lastMetronome = settings
