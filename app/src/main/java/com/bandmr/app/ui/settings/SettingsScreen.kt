@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.bandmr.app.Locator
 import com.bandmr.app.R
 import com.bandmr.app.audio.MixCache
+import com.bandmr.app.chords.ChordModel
 import com.bandmr.app.data.GpuMethod
 import com.bandmr.app.io.CacheStorage
 import com.bandmr.app.rhythm.BeatModel
@@ -75,10 +76,13 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     val currentBeatModel by Locator.settings.beatModel.collectAsState(initial = BeatModel.SMALL)
     val modelStates by Locator.modelManager.states.collectAsState()
     val beatStates by Locator.beatModels.states.collectAsState()
+    val chordStates by Locator.chordModels.states.collectAsState()
     var busyTier by remember { mutableStateOf<String?>(null) }
     var busyBeatModel by remember { mutableStateOf<BeatModel?>(null) }
+    var busyChordModel by remember { mutableStateOf<ChordModel?>(null) }
     var pendingDelete by remember { mutableStateOf<Tier?>(null) }
     var pendingDeleteBeat by remember { mutableStateOf<BeatModel?>(null) }
+    var pendingDeleteChord by remember { mutableStateOf<ChordModel?>(null) }
 
     Box(Modifier.fillMaxSize()) {
         DesignBackdrop()
@@ -91,7 +95,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
         ) {
         Text("나에게 맞는 사운드", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "분리·BPM 모델을 선택하고 저장공간을 관리하세요.",
+            "분리·BPM·코드 모델을 선택하고 저장공간을 관리하세요.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -190,9 +194,38 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
             }
         }
 
+        SectionHeading(
+            "코드 분석 모델",
+            "한 번 받으면 오프라인에서도 곡의 코드 진행과 원곡 키를 분석해 실시간 악보로 볼 수 있어요.",
+            Modifier.padding(top = 8.dp),
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.selectableGroup()) {
+            ChordModel.entries.forEach { model ->
+                ModelOptionCard(
+                    label = model.label,
+                    sizeLabel = "약 ${model.approxSizeMb} MB",
+                    description = model.description,
+                    state = chordStates[model],
+                    selected = true,
+                    busy = busyChordModel != null || chordStates.values.any { it is ModelState.Downloading },
+                    onSelect = {},
+                    onDownload = {
+                        busyChordModel = model
+                        Locator.appScope.launch {
+                            runCatching { Locator.chordModels.download(model) }
+                            busyChordModel = null
+                        }
+                    },
+                    onCancelDownload = { Locator.chordModels.cancelDownload(model) },
+                    onDelete = { pendingDeleteChord = model },
+                )
+            }
+        }
+
         StorageSection()
 
-        SectionHeading("오픈소스 라이선스", "앱과 분리·BPM 모델에 쓰인 오픈소스와 이용 조건을 확인하세요.", Modifier.padding(top = 20.dp))
+        SectionHeading("오픈소스 라이선스", "앱과 분리·BPM·코드 모델에 쓰인 오픈소스와 이용 조건을 확인하세요.", Modifier.padding(top = 20.dp))
         OutlinedButton(
             onClick = onOpenLicenses,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -235,6 +268,19 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
             onConfirm = {
                 pendingDeleteBeat = null
                 Locator.appScope.launch { Locator.beatModels.delete(model) }
+            },
+        )
+    }
+
+    pendingDeleteChord?.let { model ->
+        ConfirmModelDeleteDialog(
+            label = model.label,
+            keptNotice = "이 모델로 다시 코드를 분석하려면 약 ${model.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
+                "이미 분석해 저장한 곡별 코드 악보는 유지됩니다.",
+            onDismiss = { pendingDeleteChord = null },
+            onConfirm = {
+                pendingDeleteChord = null
+                Locator.appScope.launch { Locator.chordModels.delete(model) }
             },
         )
     }

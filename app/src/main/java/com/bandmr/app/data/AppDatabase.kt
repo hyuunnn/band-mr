@@ -65,10 +65,11 @@ interface SongDao {
     suspend fun clearAllSeparation()
 }
 
-@Database(entities = [Song::class, SongRhythm::class], version = 8, exportSchema = false)
+@Database(entities = [Song::class, SongRhythm::class, SongChords::class], version = 9, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
     abstract fun songRhythmDao(): SongRhythmDao
+    abstract fun songChordsDao(): SongChordsDao
 
     companion object {
         private val migration4To5 = object : Migration(4, 5) {
@@ -112,9 +113,27 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val migration8To9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE song_chords (
+                        songId INTEGER NOT NULL PRIMARY KEY,
+                        segmentsBlob BLOB NOT NULL,
+                        keyTonic INTEGER,
+                        keyIsMinor INTEGER NOT NULL,
+                        analyzedModel TEXT NOT NULL,
+                        capo INTEGER NOT NULL DEFAULT 0,
+                        FOREIGN KEY(songId) REFERENCES songs(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "bandmr.db")
-                .addMigrations(migration4To5, migration5To6, migration6To7, migration7To8)
+                .addMigrations(migration4To5, migration5To6, migration6To7, migration7To8, migration8To9)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
     }

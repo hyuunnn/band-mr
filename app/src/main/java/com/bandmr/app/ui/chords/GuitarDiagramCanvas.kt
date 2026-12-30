@@ -1,0 +1,447 @@
+package com.bandmr.app.ui.chords
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.bandmr.app.chords.GuitarVoicing
+import com.bandmr.app.ui.components.StudioPanel
+
+private const val NUM_STRINGS = 6
+private const val VISIBLE_FRETS = 7
+private val STRING_LABELS = arrayOf("e", "B", "G", "D", "A", "E") // 상단 1현(고음 e) → 하단 6현(저음 E)
+private val SINGLE_INLAY_FRETS = setOf(3, 5, 7, 9, 15)
+
+/**
+ * 가로 기타 지판(Fretboard) 스튜디오 패널.
+ *
+ * 실제 기타 넥(가로 7프렛 창) 위에 손가락 운지, 바레, 개방/뮤트 현과 카포 클램프를 직접 시각화한다.
+ * 패널을 탭하면 대체 보이싱으로 순환 전환한다.
+ */
+@Composable
+internal fun HorizontalFretboardCard(
+    chordName: String,
+    soundingChordName: String?,
+    nextChordName: String?,
+    beatsUntilNext: Int?,
+    beatInBar: Int,
+    beatsInBar: Int,
+    slotProgress: Float,
+    capo: Int,
+    voicing: GuitarVoicing?,
+    voicingIndex: Int,
+    voicingCount: Int,
+    onCycleVoicing: () -> Unit,
+    recommendedCapoChip: (@Composable () -> Unit)? = null,
+    fretboardHeight: Dp = 144.dp,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
+    val lineColor = MaterialTheme.colorScheme.outlineVariant
+    val boardBg = MaterialTheme.colorScheme.surfaceContainerLow
+    val textMeasurer = rememberTextMeasurer()
+
+    StudioPanel(
+        modifier = modifier
+            .semantics {
+                contentDescription = if (voicing != null) {
+                    "$chordName 가로 기타 지판, 보이싱 ${voicingIndex + 1} / $voicingCount, 탭하여 대체 보이싱 전환"
+                } else {
+                    "코드 없음"
+                }
+            }
+            .clickable(enabled = voicingCount > 1, role = Role.Button, onClick = onCycleVoicing),
+    ) {
+        // 상단: 현재 코드(대형) + 실음/튜닝 라벨 + 다음 코드 예고 칩
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = chordName,
+                    style = MaterialTheme.typography.headlineLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = if (compact) 24.sp else 32.sp,
+                    ),
+                    color = textColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = when {
+                        capo > 0 && soundingChordName != null -> "카포 $capo · 실음 $soundingChordName"
+                        capo > 0 -> "카포 $capo"
+                        else -> "스탠다드 E-A-D-G-B-e"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (capo > 0) primaryColor else mutedColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 5.dp),
+                )
+            }
+
+            if (nextChordName != null) {
+                val urgent = beatsUntilNext != null && beatsUntilNext <= 2
+                Surface(
+                    shape = MaterialTheme.shapes.extraSmall,
+                    color = if (urgent) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Text(
+                        text = if (beatsUntilNext != null) "다음 $nextChordName · ${beatsUntilNext}박"
+                        else "다음 $nextChordName",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (urgent) MaterialTheme.colorScheme.onPrimaryContainer else mutedColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        // 중앙: 가로 6현 기타 지판 Canvas
+        if (voicing == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(fretboardHeight)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(boardBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "코드 없음 (N.C.)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = mutedColor,
+                )
+            }
+        } else {
+            val startFret = computeStartFret(voicing, capo)
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(fretboardHeight),
+            ) {
+                val leftPad = 28.dp.toPx()
+                val rightPad = 8.dp.toPx()
+                val topPad = if (capo > 0) 18.dp.toPx() else 10.dp.toPx()
+                val bottomPad = 20.dp.toPx()
+
+                val neckW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
+                val neckH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
+                val fretStep = neckW / VISIBLE_FRETS
+                val stringStep = neckH / (NUM_STRINGS - 1)
+
+                // 지판 바탕
+                drawRoundRect(
+                    color = boardBg,
+                    topLeft = Offset(leftPad, topPad),
+                    size = Size(neckW, neckH),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                )
+
+                // 포지션 인레이 도트 (3, 5, 7, 9, 12, 15프렛)
+                for (i in 1..VISIBLE_FRETS) {
+                    val absFret = startFret + i
+                    val cx = leftPad + (i - 0.5f) * fretStep
+                    if (absFret == 12) {
+                        drawCircle(
+                            color = lineColor.copy(alpha = 0.6f),
+                            radius = 3.8.dp.toPx(),
+                            center = Offset(cx, topPad + neckH * 0.30f),
+                        )
+                        drawCircle(
+                            color = lineColor.copy(alpha = 0.6f),
+                            radius = 3.8.dp.toPx(),
+                            center = Offset(cx, topPad + neckH * 0.70f),
+                        )
+                    } else if (absFret in SINGLE_INLAY_FRETS) {
+                        drawCircle(
+                            color = lineColor.copy(alpha = 0.55f),
+                            radius = 4.dp.toPx(),
+                            center = Offset(cx, topPad + neckH * 0.5f),
+                        )
+                    }
+                }
+
+                // 세로 프렛 선 및 하단 프렛 번호
+                for (i in 0..VISIBLE_FRETS) {
+                    val x = leftPad + i * fretStep
+                    val absFret = startFret + i
+                    val isNut = absFret == 0
+                    drawLine(
+                        color = if (isNut) textColor else lineColor,
+                        start = Offset(x, topPad),
+                        end = Offset(x, topPad + neckH),
+                        strokeWidth = if (isNut) 3.4.dp.toPx() else 1.1.dp.toPx(),
+                    )
+                    if (i > 0) {
+                        val label = textMeasurer.measure(
+                            absFret.toString(),
+                            style = TextStyle(
+                                color = mutedColor,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        )
+                        drawText(
+                            textLayoutResult = label,
+                            topLeft = Offset(
+                                x = x - fretStep * 0.5f - label.size.width / 2f,
+                                y = topPad + neckH + 5.dp.toPx(),
+                            ),
+                        )
+                    }
+                }
+
+                // 카포 클램프 바 (카포 프렛이 현재 창에 보일 때)
+                if (capo > 0) {
+                    val relCapo = capo - startFret
+                    if (relCapo in 1..VISIBLE_FRETS) {
+                        val cx = leftPad + (relCapo - 0.5f) * fretStep
+                        val barW = 9.dp.toPx()
+                        drawRoundRect(
+                            color = primaryColor.copy(alpha = 0.28f),
+                            topLeft = Offset(cx - barW / 2f, topPad - 4.dp.toPx()),
+                            size = Size(barW, neckH + 8.dp.toPx()),
+                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                        )
+                        val capoLabel = textMeasurer.measure(
+                            "CAPO $capo",
+                            style = TextStyle(
+                                color = primaryColor,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        )
+                        drawText(
+                            textLayoutResult = capoLabel,
+                            topLeft = Offset(
+                                x = (cx - capoLabel.size.width / 2f).coerceIn(leftPad, size.width - capoLabel.size.width),
+                                y = (topPad - capoLabel.size.height - 4.dp.toPx()).coerceAtLeast(0f),
+                            ),
+                        )
+                    }
+                }
+
+                // 가로 6현 및 왼쪽 줄 이름 (상단 1현 e → 하단 6현 E)
+                for (vis in 0 until NUM_STRINGS) {
+                    val y = topPad + vis * stringStep
+                    val thickness = (0.9f + vis * 0.24f).dp.toPx()
+                    drawLine(
+                        color = mutedColor.copy(alpha = 0.65f),
+                        start = Offset(leftPad, y),
+                        end = Offset(leftPad + neckW, y),
+                        strokeWidth = thickness,
+                    )
+                    val sLabel = textMeasurer.measure(
+                        STRING_LABELS[vis],
+                        style = TextStyle(
+                            color = mutedColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                    drawText(
+                        textLayoutResult = sLabel,
+                        topLeft = Offset(
+                            x = 3.dp.toPx(),
+                            y = y - sLabel.size.height / 2f,
+                        ),
+                    )
+                }
+
+                val dotRadius = (minOf(fretStep * 0.34f, stringStep * 0.44f)).coerceIn(6.5.dp.toPx(), 9.dp.toPx())
+
+                // 바레 바 (세로 pill — 가로 지판이므로 프렛에 맞춰 세로로 연결)
+                val barreAbs = voicing.barreFret?.let { it + capo }
+                if (barreAbs != null) {
+                    val rel = barreAbs - startFret
+                    if (rel in 1..VISIBLE_FRETS) {
+                        val cx = leftPad + (rel - 0.5f) * fretStep
+                        val topVis = 5 - voicing.barreToString.coerceIn(0, 5)
+                        val botVis = 5 - voicing.barreFromString.coerceIn(0, 5)
+                        val y0 = topPad + minOf(topVis, botVis) * stringStep
+                        val y1 = topPad + maxOf(topVis, botVis) * stringStep
+                        drawRoundRect(
+                            color = primaryColor,
+                            topLeft = Offset(cx - dotRadius * 0.85f, y0 - dotRadius),
+                            size = Size(dotRadius * 1.7f, (y1 - y0) + dotRadius * 2f),
+                            cornerRadius = CornerRadius(dotRadius, dotRadius),
+                        )
+                    }
+                }
+
+                // 각 현의 X(뮤트) / O(개방·카포 개방) / 손가락 점(1..4)
+                val markerX = leftPad - 8.dp.toPx()
+                val markerR = 3.6.dp.toPx()
+                for (sIdx in 0 until NUM_STRINGS) {
+                    val vis = 5 - sIdx // sIdx 0(6현 E) -> 하단 vis 5, sIdx 5(1현 e) -> 상단 vis 0
+                    val y = topPad + vis * stringStep
+                    val fret = voicing.frets[sIdx]
+                    when {
+                        fret < 0 -> {
+                            drawLine(
+                                color = mutedColor,
+                                start = Offset(markerX - markerR, y - markerR),
+                                end = Offset(markerX + markerR, y + markerR),
+                                strokeWidth = 1.4.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                            drawLine(
+                                color = mutedColor,
+                                start = Offset(markerX + markerR, y - markerR),
+                                end = Offset(markerX - markerR, y + markerR),
+                                strokeWidth = 1.4.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                        fret == 0 -> {
+                            val ox = if (capo > 0 && (capo - startFret) in 1..VISIBLE_FRETS) {
+                                leftPad + (capo - startFret - 0.5f) * fretStep
+                            } else {
+                                markerX
+                            }
+                            drawCircle(
+                                color = if (capo > 0) primaryColor else textColor,
+                                radius = markerR + 0.6.dp.toPx(),
+                                center = Offset(ox, y),
+                                style = Stroke(width = 1.6.dp.toPx()),
+                            )
+                        }
+                        else -> {
+                            val absFret = fret + capo
+                            val rel = absFret - startFret
+                            if (rel in 1..VISIBLE_FRETS) {
+                                val cx = leftPad + (rel - 0.5f) * fretStep
+                                val coveredByBarre = barreAbs != null &&
+                                    absFret == barreAbs &&
+                                    sIdx in voicing.barreFromString..voicing.barreToString
+                                if (!coveredByBarre) {
+                                    drawCircle(
+                                        color = primaryColor,
+                                        radius = dotRadius,
+                                        center = Offset(cx, y),
+                                    )
+                                }
+                                val finger = voicing.fingers[sIdx]
+                                if (finger in 1..4 && (!coveredByBarre || sIdx == voicing.barreFromString)) {
+                                    val fText = textMeasurer.measure(
+                                        finger.toString(),
+                                        style = TextStyle(
+                                            color = onPrimaryColor,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                    )
+                                    drawText(
+                                        textLayoutResult = fText,
+                                        topLeft = Offset(
+                                            x = cx - fText.size.width / 2f,
+                                            y = y - fText.size.height / 2f,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 하단: 보이싱 전환 힌트 + 마디 박자 LED + 현재 박 진행바
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = if (voicingCount > 1) "지판 탭 · 보이싱 ${voicingIndex + 1}/$voicingCount" else "기타 운지",
+                style = MaterialTheme.typography.labelSmall,
+                color = mutedColor,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                val count = beatsInBar.coerceIn(2, 8)
+                for (b in 0 until count) {
+                    val active = b == beatInBar
+                    Box(
+                        modifier = Modifier
+                            .size(if (active) 8.dp else 6.dp)
+                            .clip(CircleShape)
+                            .background(if (active) primaryColor else lineColor),
+                    )
+                }
+            }
+        }
+
+        LinearProgressIndicator(
+            progress = { slotProgress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(CircleShape),
+        )
+
+        recommendedCapoChip?.invoke()
+    }
+}
+
+/**
+ * 카포와 현재 운지의 모든 프렛이 [VISIBLE_FRETS] 창 안에 자연스럽게 들어오도록 시작 프렛(0=너트 포함)을 결정한다.
+ * 하이 포지션 보이싱이 카포와 7프렛 이상 떨어져 있으면 카포보다 실제 손가락 운지가 잘리지 않도록 우선 배치한다.
+ */
+internal fun computeStartFret(voicing: GuitarVoicing, capo: Int): Int {
+    val absFrets = voicing.frets.filter { it > 0 }.map { it + capo }
+    val minPos = absFrets.minOrNull() ?: (capo + 1)
+    val maxPos = absFrets.maxOrNull() ?: (capo + 1)
+    if (maxPos <= VISIBLE_FRETS) return 0
+    val includeCapo = capo > 0 && (maxPos - capo) < VISIBLE_FRETS
+    val anchor = if (includeCapo) minOf(minPos, capo) else minPos
+    return (anchor - 1).coerceAtLeast(0)
+}

@@ -1,0 +1,208 @@
+package com.bandmr.app.chords
+
+import com.bandmr.app.audio.BeatGrid
+import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
+import kotlin.math.roundToLong
+
+/** 마디 안의 한 박(또는 시간 칸) 슬롯. */
+data class ChordBeatSlot(
+    val beatInBar: Int,
+    val startFrame: Long,
+    val endFrame: Long,
+    val chordId: Int,
+    /** 직전 슬롯과 같은 코드가 이어지는지 (악보에서 `.`으로 축약 표시). */
+    val continuation: Boolean,
+)
+
+/** 악보 그리드의 한 마디. */
+data class ChordMeasure(
+    val index: Int,
+    val startFrame: Long,
+    val endFrame: Long,
+    val slots: List<ChordBeatSlot>,
+)
+
+/** 현재 들리는 위치([audibleFrame]) 기준 실시간 코드 표시 스냅샷. */
+data class LiveChordSnapshot(
+    val measureIndex: Int,
+    val slotIndex: Int,
+    val currentChordId: Int,
+    val nextChordId: Int?,
+    /** 다음 코드 전환까지 남은 박 수(또는 슬롯 수). 전환 예정이 없으면 null. */
+    val beatsUntilNext: Int?,
+    /** 현재 슬롯 내 진행률(0f..1f). */
+    val slotProgress: Float,
+)
+
+/**
+ * 분석된 [ChordSegment] 목록을 [BeatGrid](또는 시간 기반 폴백 격자)에 정렬해
+ * 마디별 코드 악보와 실시간 하이라이트 스냅샷을 계산한다.
+ */
+object ChordAlignment {
+
+    /**
+     * [grid]가 있으면 분석/수동 박·마디 경계에 맞춰 정렬하고,
+     * [grid]가 null이면(BPM 미분석) 120 BPM 기준 4박(2초 마디, 0.5초 슬롯) 시간 격자로 나눈다.
+     */
+    internal fun buildMeasures(
+        segments: List<ChordSegment>,
+        totalFrames: Long,
+        grid: BeatGrid?,
+    ): List<ChordMeasure> {
+        val effectiveTotal = maxOf(
+            totalFrames,
+            segments.maxOfOrNull { it.endFrame } ?: 0L,
+        )
+        if (effectiveTotal <= 0L || segments.isEmpty()) return emptyList()
+
+        val beatBounds = grid?.beatTimeline(effectiveTotal) ?: fallbackTimeline(effectiveTotal)
+        if (beatBounds.isEmpty()) return emptyList()
+
+        val measures = ArrayList<ChordMeasure>()
+        var currentMeasureSlots = ArrayList<ChordBeatSlot>()
+        var measureIndex = 0
+        var prevChordId = -1
+
+        for (slot in beatBounds) {
+            if (slot.beatInBar == 0 && currentMeasureSlots.isNotEmpty()) {
+                measures.add(
+                    ChordMeasure(
+                        index = measureIndex++,
+                        startFrame = currentMeasureSlots.first().startFrame,
+                        endFrame = currentMeasureSlots.last().endFrame,
+                        slots = currentMeasureSlots,
+                    ),
+                )
+                currentMeasureSlots = ArrayList()
+            }
+            val chordId = dominantChord(segments, slot.startFrame, slot.endFrame)
+            // 마디 첫 박에서는 이전 마디와 같은 코드여도 코드 이름을 다시 표시해 가독성을 높인다.
+            val continuation = slot.beatInBar > 0 && chordId == prevChordId
+            currentMeasureSlots.add(
+                ChordBeatSlot(
+                    beatInBar = slot.beatInBar,
+                    startFrame = slot.startFrame,
+                    endFrame = slot.endFrame,
+                    chordId = chordId,
+                    continuation = continuation,
+                ),
+            )
+            prevChordId = chordId
+        }
+        if (currentMeasureSlots.isNotEmpty()) {
+            measures.add(
+                ChordMeasure(
+                    index = measureIndex,
+                    startFrame = currentMeasureSlots.first().startFrame,
+                    endFrame = currentMeasureSlots.last().endFrame,
+                    slots = currentMeasureSlots,
+                ),
+            )
+        }
+        return measures
+    }
+
+    /**
+     * 현재 들리는 프레임([frame])에 해당하는 마디·박·현재 코드·다음 코드 전환 예고를 구한다.
+     */
+    fun snapshotAt(measures: List<ChordMeasure>, frame: Long): LiveChordSnapshot? {
+        if (measures.isEmpty()) return null
+        val mIdx = findMeasureIndex(measures, frame)
+        val measure = measures[mIdx]
+        val slots = measure.slots
+        if (slots.isEmpty()) return null
+        val sIdx = findSlotIndex(slots, frame)
+        val slot = slots[sIdx]
+        val span = (slot.endFrame - slot.startFrame).coerceAtLeast(1L)
+        val progress = ((frame - slot.startFrame).toDouble() / span).toFloat().coerceIn(0f, 1f)
+
+        // 앞으로 다른 코드가 처음 등장하는 슬롯을 찾아 다음 코드와 남은 박 수를 계산한다.
+        var nextChordId: Int? = null
+        var beatsUntil = 0
+        var found = false
+        outer@ for (mi in mIdx until measures.size) {
+            val mSlots = measures[mi].slots
+            val startSi = if (mi == mIdx) sIdx + 1 else 0
+            for (si in startSi until mSlots.size) {
+                beatsUntil++
+                val cid = mSlots[si].chordId
+                if (cid != slot.chordId) {
+                    nextChordId = cid
+                    found = true
+                    break@outer
+                }
+                if (beatsUntil >= 32) break@outer
+            }
+        }
+        return LiveChordSnapshot(
+            measureIndex = mIdx,
+            slotIndex = sIdx,
+            currentChordId = slot.chordId,
+            nextChordId = if (found) nextChordId else null,
+            beatsUntilNext = if (found) beatsUntil else null,
+            slotProgress = progress,
+        )
+    }
+
+    /** 구간 `[start, end)`에서 가장 긴 시간 비중을 차지하는 코드 ID를 고른다. */
+    internal fun dominantChord(segments: List<ChordSegment>, start: Long, end: Long): Int {
+        if (segments.isEmpty() || end <= start) return ChordSymbol.NO_CHORD_ID
+        // start 이전 마지막 세그먼트 근처로 이진 탐색
+        var lo = 0
+        var hi = segments.lastIndex
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (segments[mid].endFrame <= start) lo = mid + 1 else hi = mid
+        }
+        val durations = HashMap<Int, Long>(4)
+        var i = lo
+        while (i < segments.size && segments[i].startFrame < end) {
+            val seg = segments[i]
+            val overlapStart = maxOf(start, seg.startFrame)
+            val overlapEnd = minOf(end, seg.endFrame)
+            if (overlapEnd > overlapStart) {
+                durations[seg.chordId] = (durations[seg.chordId] ?: 0L) + (overlapEnd - overlapStart)
+            }
+            i++
+        }
+        return durations.maxByOrNull { it.value }?.key ?: ChordSymbol.NO_CHORD_ID
+    }
+
+    private fun findMeasureIndex(measures: List<ChordMeasure>, frame: Long): Int {
+        if (frame <= measures.first().startFrame) return 0
+        if (frame >= measures.last().endFrame) return measures.lastIndex
+        var lo = 0
+        var hi = measures.lastIndex
+        while (lo < hi) {
+            val mid = (lo + hi + 1) ushr 1
+            if (measures[mid].startFrame <= frame) lo = mid else hi = mid - 1
+        }
+        return lo
+    }
+
+    private fun findSlotIndex(slots: List<ChordBeatSlot>, frame: Long): Int {
+        if (frame <= slots.first().startFrame) return 0
+        if (frame >= slots.last().endFrame) return slots.lastIndex
+        var lo = 0
+        var hi = slots.lastIndex
+        while (lo < hi) {
+            val mid = (lo + hi + 1) ushr 1
+            if (slots[mid].startFrame <= frame) lo = mid else hi = mid - 1
+        }
+        return lo
+    }
+
+    private fun fallbackTimeline(totalFrames: Long): List<BeatGrid.BeatSlot> {
+        val beatFrames = (0.5 * PIPELINE_SAMPLE_RATE).roundToLong() // 120 BPM (0.5s/beat, 2.0s/bar)
+        val out = ArrayList<BeatGrid.BeatSlot>()
+        var idx = 0
+        var pos = 0L
+        while (pos < totalFrames) {
+            val end = minOf(pos + beatFrames, totalFrames)
+            out.add(BeatGrid.BeatSlot(beatInBar = idx % 4, startFrame = pos, endFrame = end))
+            pos = end
+            idx++
+        }
+        return out
+    }
+}

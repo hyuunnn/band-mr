@@ -565,8 +565,15 @@ class PlayerController(private val context: Context) {
         if (currentSong?.id == songId) nowPlayingTitle.value = title
     }
 
-    /** 지금 들리는 곡 위치(프레임). 귀로 맞춘 박을 기록할 때는 [positionMs] 대신 이 값을 쓴다. */
+    /** 지금 들리는 곡 위치(프레임). 귀로 맞춘 박을 기록하거나 코드 악보 동기화에 쓴다. */
     internal fun audibleFrame(): Long = active?.audibleFrame() ?: msToFrames(positionMs())
+
+    internal fun audibleFrame(songId: Long): Long =
+        if (currentSong?.id == songId) audibleFrame() else 0L
+
+    internal fun seekToFrame(frame: Long) {
+        seekTo(framesToMs(frame))
+    }
 
     fun positionMs(): Long =
         active?.let { framesToMs(it.positionFrames()) }

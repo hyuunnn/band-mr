@@ -3,7 +3,7 @@ package com.bandmr.app.separation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
-enum class SepTask { SEPARATION, TEMPO }
+enum class SepTask { SEPARATION, TEMPO, CHORDS }
 
 sealed interface SepState {
     data object Idle : SepState

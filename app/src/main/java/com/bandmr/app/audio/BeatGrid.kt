@@ -126,6 +126,75 @@ internal class BeatGrid private constructor(
         }
     }
 
+    data class BeatSlot(val beatInBar: Int, val startFrame: Long, val endFrame: Long)
+
+    /**
+     * 곡 전체(`[0, totalFrames)`)를 박·마디 경계 슬롯 목록으로 펼친다(코드 악보 정렬용).
+     * 분석 박 앞/뒤 구간도 [phase]와 같은 간격([leadInPeriod], [period])으로 이어 나간다.
+     */
+    fun beatTimeline(totalFrames: Long): List<BeatSlot> {
+        if (totalFrames <= 0L) return emptyList()
+        val ticks = detected
+        if (ticks == null) {
+            val step = period.coerceAtLeast(1L)
+            val firstBeatIdx = Math.floorDiv(-anchorFrame, step)
+            val out = ArrayList<BeatSlot>()
+            var beatIdx = firstBeatIdx
+            while (true) {
+                val start = (anchorFrame + beatIdx * step).coerceAtLeast(0L)
+                val end = minOf(anchorFrame + (beatIdx + 1) * step, totalFrames)
+                if (start >= totalFrames) break
+                if (end > start) {
+                    val inBar = Math.floorMod(beatIdx, barBeats.toLong()).toInt()
+                    out.add(BeatSlot(inBar, start, end))
+                }
+                beatIdx++
+            }
+            return out
+        }
+
+        val out = ArrayList<BeatSlot>(ticks.size + 8)
+        // 첫 분석 박 앞의 인트로 구간
+        val firstTick = ticks.first()
+        if (firstTick > 0L) {
+            val step = leadInPeriod.coerceAtLeast(1L)
+            val firstInBar = barPosition(0)
+            val leadCount = ((firstTick + step - 1) / step).toInt()
+            for (k in leadCount downTo 1) {
+                val start = (firstTick - k * step).coerceAtLeast(0L)
+                val end = minOf(firstTick - (k - 1) * step, totalFrames)
+                if (end > start) {
+                    val inBar = Math.floorMod(firstInBar - k, barBeats)
+                    out.add(BeatSlot(inBar, start, end))
+                }
+            }
+        }
+        // 분석된 박 구간
+        for (i in ticks.indices) {
+            val start = ticks[i]
+            if (start >= totalFrames) break
+            val next = if (i + 1 < ticks.size) ticks[i + 1] else minOf(start + period, totalFrames)
+            val end = minOf(next, totalFrames)
+            if (end > start) {
+                out.add(BeatSlot(barPosition(i), start, end))
+            }
+        }
+        // 마지막 분석 박 뒤의 아웃트로 구간
+        var tailStart = ticks.last() + period
+        var tailOffset = 1L
+        val lastInBar = barPosition(ticks.lastIndex)
+        while (tailStart < totalFrames) {
+            val end = minOf(tailStart + period, totalFrames)
+            if (end > tailStart) {
+                val inBar = Math.floorMod(lastInBar + tailOffset, barBeats.toLong()).toInt()
+                out.add(BeatSlot(inBar, tailStart, end))
+            }
+            tailStart = end
+            tailOffset++
+        }
+        return out
+    }
+
     fun phase(frame: Long): BeatPhase {
         val ticks = detected ?: return steadyPhase(frame, anchorFrame, 0)
         val match = ticks.binarySearch(frame)

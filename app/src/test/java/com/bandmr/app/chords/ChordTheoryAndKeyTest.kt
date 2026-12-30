@@ -1,0 +1,104 @@
+package com.bandmr.app.chords
+
+import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChordTheoryAndKeyTest {
+
+    @Test
+    fun `170종 BTC 클래스 ID 왕복 변환 및 특수 코드 처리`() {
+        for (id in 0 until ChordSymbol.VALID_CHORD_COUNT) {
+            val chord = ChordSymbol.fromBtcId(id)
+            assertNotNull("id=$id should parse", chord)
+            assertEquals(id, chord!!.btcId)
+        }
+        assertNull(ChordSymbol.fromBtcId(ChordSymbol.UNKNOWN_CHORD_ID))
+        assertNull(ChordSymbol.fromBtcId(ChordSymbol.NO_CHORD_ID))
+        assertNull(ChordSymbol.fromBtcId(-1))
+        assertNull(ChordSymbol.fromBtcId(170))
+        assertEquals("N.C.", ChordSymbol.formatId(ChordSymbol.NO_CHORD_ID, preferFlats = false))
+    }
+
+    @Test
+    fun `이조와 카포 모양 변환 및 조성별 이명동음 표기`() {
+        // Eb (root=3, MAJ) + Capo 1 -> D 모양
+        val eb = ChordSymbol(3, ChordQuality.MAJ)
+        val dShape = eb.capoShape(1)
+        assertEquals(ChordSymbol(2, ChordQuality.MAJ), dShape)
+        assertEquals("D", dShape.format(preferFlats = false))
+
+        // F Major에서는 A#이 Bb으로 표기되어야 한다
+        val fMajor = MusicalKey(5, isMinor = false)
+        assertTrue(fMajor.preferFlats)
+        val bb = ChordSymbol(10, ChordQuality.MAJ)
+        assertEquals("B♭", bb.format(fMajor))
+
+        // G Major -> -2 반음 -> F Major (-2)
+        val gMajor = MusicalKey(7, isMinor = false)
+        assertEquals("G Major", gMajor.displayWithTranspose(0))
+        assertEquals("G Major → F Major (-2)", gMajor.displayWithTranspose(-2))
+        assertEquals("G Major → A Major (+2)", gMajor.displayWithTranspose(2))
+    }
+
+    @Test
+    fun `대표 진행으로 원곡 키를 정확히 추정한다`() {
+        val bar = 2L * PIPELINE_SAMPLE_RATE
+        fun seg(i: Int, root: Int, q: ChordQuality) =
+            ChordSegment(i * bar, (i + 1) * bar, ChordSymbol(root, q).btcId)
+
+        // G - Em - C - D - G (G Major)
+        val gMajorProg = listOf(
+            seg(0, 7, ChordQuality.MAJ),
+            seg(1, 4, ChordQuality.MIN),
+            seg(2, 0, ChordQuality.MAJ),
+            seg(3, 2, ChordQuality.MAJ),
+            seg(4, 7, ChordQuality.MAJ),
+        )
+        assertEquals(MusicalKey(7, isMinor = false), KeyEstimator.estimateKey(gMajorProg))
+
+        // Am - Dm - E7 - Am (A minor)
+        val aMinorProg = listOf(
+            seg(0, 9, ChordQuality.MIN),
+            seg(1, 2, ChordQuality.MIN),
+            seg(2, 4, ChordQuality.DOM7),
+            seg(3, 9, ChordQuality.MIN),
+        )
+        assertEquals(MusicalKey(9, isMinor = true), KeyEstimator.estimateKey(aMinorProg))
+
+        // 코드가 없으면 null
+        assertNull(KeyEstimator.estimateKey(listOf(ChordSegment(0, bar, ChordSymbol.NO_CHORD_ID))))
+    }
+
+    @Test
+    fun `바레 위주 키에는 오픈코드 비중이 높은 카포를 추천하고 오픈 키는 카포 0을 유지한다`() {
+        val bar = 2L * PIPELINE_SAMPLE_RATE
+        fun seg(i: Int, root: Int, q: ChordQuality) =
+            ChordSegment(i * bar, (i + 1) * bar, ChordSymbol(root, q).btcId)
+
+        // Eb - Cm - Ab - Bb (카포 1 -> D - Bm - G - A, 카포 3 -> C - Am - F - G)
+        val ebProg = listOf(
+            seg(0, 3, ChordQuality.MAJ),
+            seg(1, 0, ChordQuality.MIN),
+            seg(2, 8, ChordQuality.MAJ),
+            seg(3, 10, ChordQuality.MAJ),
+        )
+        val ebRec = KeyEstimator.recommendCapo(ebProg)
+        assertTrue("Eb 진행은 카포 1 또는 3을 추천해야 함: $ebRec", ebRec.capo in setOf(1, 3))
+        assertTrue(ebRec.openRatio > ebRec.openRatioAtZero)
+
+        // G - Em - C - D (이미 100% 오픈코드 -> 카포 0 유지)
+        val gProg = listOf(
+            seg(0, 7, ChordQuality.MAJ),
+            seg(1, 4, ChordQuality.MIN),
+            seg(2, 0, ChordQuality.MAJ),
+            seg(3, 2, ChordQuality.MAJ),
+        )
+        val gRec = KeyEstimator.recommendCapo(gProg)
+        assertEquals(0, gRec.capo)
+        assertEquals(1.0f, gRec.openRatio, 0.001f)
+    }
+}

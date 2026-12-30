@@ -1,6 +1,7 @@
 package com.bandmr.app
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -32,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
@@ -42,6 +44,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.bandmr.app.data.AppDesign
+import com.bandmr.app.ui.chords.ChordChartScreen
 import com.bandmr.app.ui.components.BrandMark
 import com.bandmr.app.ui.components.DesignPicker
 import com.bandmr.app.ui.library.LibraryScreen
@@ -128,43 +131,51 @@ private fun BandMrNav(
 
     val title = when {
         route.startsWith("player/") -> "연습 스튜디오"
+        route.startsWith("chords/") -> "코드 악보"
         route == "tuner" -> "튜너"
         route == "settings" -> "설정"
         route == "licenses" -> "오픈소스 라이선스"
         else -> "밴드 MR"
     }
 
+    val config = LocalConfiguration.current
+    val hideTopBar = route.startsWith("chords/") &&
+        config.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+        config.screenWidthDp >= 520
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (route == "library") BrandMark()
-                        Text(title, style = MaterialTheme.typography.titleMedium)
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                navigationIcon = {
-                    if (route != "library") {
-                        IconButton(onClick = { nav.navigateUp() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
+            if (!hideTopBar) {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (route == "library") BrandMark()
+                            Text(title, style = MaterialTheme.typography.titleMedium)
                         }
-                    }
-                },
-                actions = {
-                    if (route != "tuner") {
-                        TextButton(onClick = { nav.navigate("tuner") { launchSingleTop = true } }) {
-                            Text("튜너")
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                    navigationIcon = {
+                        if (route != "library") {
+                            IconButton(onClick = { nav.navigateUp() }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
+                            }
                         }
-                    }
-                    TextButton(onClick = { showDesigns = true }) { Text("테마") }
-                    if (route != "settings" && route != "licenses") {
-                        IconButton(onClick = { nav.navigate("settings") { launchSingleTop = true } }) {
-                            Icon(Icons.Default.Settings, contentDescription = "설정")
+                    },
+                    actions = {
+                        if (route != "tuner") {
+                            TextButton(onClick = { nav.navigate("tuner") { launchSingleTop = true } }) {
+                                Text("튜너")
+                            }
                         }
-                    }
-                },
-            )
+                        TextButton(onClick = { showDesigns = true }) { Text("테마") }
+                        if (route != "settings" && route != "licenses") {
+                            IconButton(onClick = { nav.navigate("settings") { launchSingleTop = true } }) {
+                                Icon(Icons.Default.Settings, contentDescription = "설정")
+                            }
+                        }
+                    },
+                )
+            }
         },
     ) { padding ->
         NavHost(
@@ -184,7 +195,22 @@ private fun BandMrNav(
                 arguments = listOf(navArgument("songId") { type = NavType.LongType }),
             ) { entry ->
                 val songId = entry.arguments?.getLong("songId") ?: 0L
-                PlayerScreen(songId = songId, onLibrary = { nav.popBackStack("library", inclusive = false) })
+                PlayerScreen(
+                    songId = songId,
+                    onLibrary = { nav.popBackStack("library", inclusive = false) },
+                    onOpenChords = { nav.navigate("chords/$songId") { launchSingleTop = true } },
+                )
+            }
+            composable(
+                "chords/{songId}",
+                arguments = listOf(navArgument("songId") { type = NavType.LongType }),
+            ) { entry ->
+                val songId = entry.arguments?.getLong("songId") ?: 0L
+                ChordChartScreen(
+                    songId = songId,
+                    onBack = { nav.navigateUp() },
+                    onOpenSettings = { nav.navigate("settings") { launchSingleTop = true } },
+                )
             }
             composable("tuner") {
                 TunerScreen()

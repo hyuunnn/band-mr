@@ -188,6 +188,42 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## ChordMini / BTC-ISMIR19 (코드 분석 모델)
+
+코드 분석 모델(`releases/tag/model-v4`의 `chordmini_btc_170.onnx`, SHA-256 `a52b533301b5b8532e9528b88f463e3fa742b4b238e394195f55bf3a3f4b1f69`)은
+[ptnghia-j/ChordMini](https://github.com/ptnghia-j/ChordMini)(*Enhancing Automatic Chord Recognition via Pseudo-Labeling and Knowledge Distillation*, arXiv:2602.19778)의
+170종 BTC 연속학습 가중치(`checkpoints/btc_model_best.pth`, 아키텍처·교사 모델 기반:
+[jayg996/BTC-ISMIR19](https://github.com/jayg996/BTC-ISMIR19), ISMIR 2019)와 다중 옥타브 CQT 전처리를
+`tools/export_btc_onnx.py`로 ONNX 변환한 파일입니다.
+두 저장소의 소스 코드는 모두 MIT 라이선스입니다. 학습에는 공개 음원 데이터셋(FMA, DALI, MAESTRO)과
+학술 코드 어노테이션(Isophonics, Robbie Williams, UsPop2002 및 연구용 라벨)이 사용되었으며,
+앱에는 학습 음원을 포함하지 않습니다. 가중치와 분석 결과는 비상업적 용도로만 사용하세요.
+
+```text
+MIT License
+
+Copyright (c) 2026 ChordMini contributors
+Copyright (c) 2019 Jonggwon Park
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Android Jetpack (Compose, Room, DataStore 등)
 
 Apache License 2.0 — Copyright The Android Open Source Project.

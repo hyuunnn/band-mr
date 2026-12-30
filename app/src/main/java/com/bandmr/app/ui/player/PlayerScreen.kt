@@ -119,8 +119,13 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
+fun PlayerScreen(
+    songId: Long,
+    onLibrary: () -> Unit,
+    onOpenChords: () -> Unit = {},
+) {
     val songs = remember(songId) { Locator.songDao.observe(songId) }
+    val savedChords by remember(songId) { Locator.songChordsDao.observe(songId) }.collectAsState(initial = null)
     val songState = rememberPlayerSongState(songId, songs)
     val song = (songState as? PlayerSongState.Ready)?.song
     val ctrl = remember { Locator.playerController }
@@ -307,6 +312,7 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
     val busyLabel = when {
         runningSep == null || running -> null
         runningSep.task == SepTask.TEMPO -> "BPM 측정 중…"
+        runningSep.task == SepTask.CHORDS -> "코드 분석 중…"
         else -> "다른 곡 분리 중…"
     }
     val sepProgress = runningSep.takeIf { running }
@@ -559,6 +565,13 @@ fun PlayerScreen(songId: Long, onLibrary: () -> Unit) {
             semitones = semitones,
             vocalStrength = vocalStrength,
             status = exportStatus,
+        )
+
+        ChordChartEntryButton(
+            keyLabel = savedChords?.musicalKey()?.displayWithTranspose(semitones),
+            analyzed = savedChords != null,
+            analyzing = runningSep?.task == SepTask.CHORDS && runningSep.songId == songId,
+            onClick = onOpenChords,
         )
         }
     }
@@ -1343,5 +1356,57 @@ private fun ExportCard(
             Text("화면을 나가도 저장을 계속해요.", style = MaterialTheme.typography.bodySmall)
         }
         status?.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+@Composable
+private fun ChordChartEntryButton(
+    keyLabel: String?,
+    analyzed: Boolean,
+    analyzing: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        shape = MaterialTheme.shapes.small,
+        color = if (analyzed) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            1.dp,
+            if (analyzed) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "코드 악보",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = when {
+                        analyzing -> "코드를 분석하고 있어요…"
+                        analyzed && keyLabel != null -> "키 $keyLabel · 재생에 맞춰 실시간 코드·운지표 보기"
+                        analyzed -> "재생에 맞춰 실시간 코드·기타 운지표 보기"
+                        else -> "곡의 코드를 1회 분석해 두고 박자에 맞춰 따라 치기"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = if (analyzed) "열기" else "분석",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
