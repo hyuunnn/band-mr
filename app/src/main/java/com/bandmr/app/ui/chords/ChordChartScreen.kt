@@ -311,45 +311,26 @@ fun ChordChartScreen(
         ChordAlignment.buildMeasures(segments, totalFrames, beatGrid)
     }
 
-    // 배속·A-B 반복·카포는 빠른 연타 중 이전 Room 방출이 되돌리지 않도록 진행 중 쓰기 수와 직렬화 락으로 보호한다.
+    // 이 화면만 배속·A-B 반복·카포를 바꾸므로 한 번 조작한 뒤에는 화면의 값을 우선 사용한다(늦은 Room 방출의 되돌림 방지).
     val speedMutex = remember(songId) { Mutex() }
-    var pendingSpeedWrites by remember(songId) { mutableIntStateOf(0) }
-    var localSpeed by remember(songId) { mutableStateOf(PlaybackSpeed.snap(s.speed)) }
-    LaunchedEffect(s.speed, pendingSpeedWrites) {
-        if (pendingSpeedWrites == 0) localSpeed = PlaybackSpeed.snap(s.speed)
-    }
+    var editedSpeed by remember(songId) { mutableStateOf<Float?>(null) }
+    val localSpeed = editedSpeed ?: PlaybackSpeed.snap(s.speed)
 
     val loopMutex = remember(songId) { Mutex() }
-    var pendingLoopWrites by remember(songId) { mutableIntStateOf(0) }
-    var localLoopStartMs by remember(songId) { mutableStateOf(s.loopStartMs) }
-    var localLoopEndMs by remember(songId) { mutableStateOf(s.loopEndMs) }
-    LaunchedEffect(s.loopStartMs, s.loopEndMs, pendingLoopWrites) {
-        if (pendingLoopWrites == 0) {
-            localLoopStartMs = s.loopStartMs
-            localLoopEndMs = s.loopEndMs
-        }
-    }
+    var editedLoop by remember(songId) { mutableStateOf<Pair<Long?, Long?>?>(null) }
+    val localLoopStartMs = if (editedLoop != null) editedLoop!!.first else s.loopStartMs
+    val localLoopEndMs = if (editedLoop != null) editedLoop!!.second else s.loopEndMs
 
     val capoMutex = remember(songId) { Mutex() }
-    var pendingCapoWrites by remember(songId) { mutableIntStateOf(0) }
-    var localCapo by remember(songId) { mutableIntStateOf(savedChords?.capo ?: 0) }
-    LaunchedEffect(savedChords?.capo, pendingCapoWrites) {
-        if (pendingCapoWrites == 0) {
-            savedChords?.capo?.let { localCapo = it.coerceIn(0, 11) }
-        }
-    }
+    var editedCapo by remember(songId) { mutableStateOf<Int?>(null) }
+    val localCapo = editedCapo ?: (savedChords?.capo ?: 0).coerceIn(0, 11)
     fun updateCapo(next: Int) {
         val clamped = next.coerceIn(0, 11)
         if (clamped == localCapo) return
-        localCapo = clamped
+        editedCapo = clamped
         if (savedChords != null) {
-            pendingCapoWrites++
             Locator.appScope.launch {
-                try {
-                    capoMutex.withLock { Locator.chordAnalysis.saveCapo(songId, clamped) }
-                } finally {
-                    pendingCapoWrites = (pendingCapoWrites - 1).coerceAtLeast(0)
-                }
+                capoMutex.withLock { Locator.chordAnalysis.saveCapo(songId, clamped) }
             }
         }
     }
@@ -619,29 +600,19 @@ fun ChordChartScreen(
                 onStepSpeed = { deltaSteps ->
                     val next = PlaybackSpeed.step(localSpeed, deltaSteps)
                     if (next != localSpeed) {
-                        localSpeed = next
+                        editedSpeed = next
                         ctrl.setSpeed(next)
-                        pendingSpeedWrites++
                         Locator.appScope.launch {
-                            try {
-                                speedMutex.withLock { Locator.songDao.updateSpeed(songId, next) }
-                            } finally {
-                                pendingSpeedWrites = (pendingSpeedWrites - 1).coerceAtLeast(0)
-                            }
+                            speedMutex.withLock { Locator.songDao.updateSpeed(songId, next) }
                         }
                     }
                 },
                 onResetSpeed = {
                     if (localSpeed != PlaybackSpeed.DEFAULT) {
-                        localSpeed = PlaybackSpeed.DEFAULT
+                        editedSpeed = PlaybackSpeed.DEFAULT
                         ctrl.setSpeed(PlaybackSpeed.DEFAULT)
-                        pendingSpeedWrites++
                         Locator.appScope.launch {
-                            try {
-                                speedMutex.withLock { Locator.songDao.updateSpeed(songId, PlaybackSpeed.DEFAULT) }
-                            } finally {
-                                pendingSpeedWrites = (pendingSpeedWrites - 1).coerceAtLeast(0)
-                            }
+                            speedMutex.withLock { Locator.songDao.updateSpeed(songId, PlaybackSpeed.DEFAULT) }
                         }
                     }
                 },
@@ -649,29 +620,17 @@ fun ChordChartScreen(
                     val mark = ctrl.positionMs()
                     val clamped = PlaybackSkip.clamp(mark, durationMs)
                     val (start, end) = PlaybackLoop.applyPoint(localLoopStartMs, localLoopEndMs, clamped, isStart)
-                    localLoopStartMs = start
-                    localLoopEndMs = end
+                    editedLoop = start to end
                     ctrl.setLoop(start, end)
-                    pendingLoopWrites++
                     Locator.appScope.launch {
-                        try {
-                            loopMutex.withLock { Locator.songDao.updateLoop(songId, start, end) }
-                        } finally {
-                            pendingLoopWrites = (pendingLoopWrites - 1).coerceAtLeast(0)
-                        }
+                        loopMutex.withLock { Locator.songDao.updateLoop(songId, start, end) }
                     }
                 },
                 onClearLoop = {
-                    localLoopStartMs = null
-                    localLoopEndMs = null
+                    editedLoop = null to null
                     ctrl.setLoop(null, null)
-                    pendingLoopWrites++
                     Locator.appScope.launch {
-                        try {
-                            loopMutex.withLock { Locator.songDao.updateLoop(songId, null, null) }
-                        } finally {
-                            pendingLoopWrites = (pendingLoopWrites - 1).coerceAtLeast(0)
-                        }
+                        loopMutex.withLock { Locator.songDao.updateLoop(songId, null, null) }
                     }
                 },
                 onStepCapo = { delta -> updateCapo(localCapo + delta) },
