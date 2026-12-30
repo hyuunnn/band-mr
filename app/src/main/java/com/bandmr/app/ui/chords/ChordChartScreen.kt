@@ -446,10 +446,10 @@ fun ChordChartScreen(
         val landscapeSplit = maxWidth > maxHeight && maxWidth >= 520.dp
         val compactHeight = maxHeight < 600.dp
         val fretboardHeight = when {
-            landscapeSplit -> 128.dp
-            maxHeight < 520.dp -> 96.dp
-            compactHeight -> 106.dp
-            else -> 116.dp
+            landscapeSplit -> 152.dp
+            maxHeight < 520.dp -> 112.dp
+            compactHeight -> 128.dp
+            else -> 160.dp
         }
         val seekToMeasure: (ChordMeasure) -> Unit = { measure ->
             if (ctrl.currentSongId() == songId) {
@@ -923,7 +923,7 @@ private fun LiveChordHeroSection(
     capoRecommendation: CapoRecommendation,
     voicingSelections: MutableMap<Int, Int>,
     onCapoChange: (Int) -> Unit,
-    fretboardHeight: Dp = 116.dp,
+    fretboardHeight: Dp = 160.dp,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
