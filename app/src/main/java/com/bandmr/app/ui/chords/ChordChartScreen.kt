@@ -67,8 +67,6 @@ import com.bandmr.app.R
 import com.bandmr.app.audio.BeatGrid
 import com.bandmr.app.audio.MetronomeSettings
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
-import com.bandmr.app.audio.PlaybackLoop
-import com.bandmr.app.audio.PlaybackSkip
 import com.bandmr.app.audio.PlaybackSpeed
 import com.bandmr.app.chords.CapoRecommendation
 import com.bandmr.app.chords.ChordAlignment
@@ -80,7 +78,6 @@ import com.bandmr.app.chords.GuitarVoicings
 import com.bandmr.app.chords.KeyEstimator
 import com.bandmr.app.chords.LiveChordSnapshot
 import com.bandmr.app.chords.MusicalKey
-import com.bandmr.app.data.Song
 import com.bandmr.app.data.Stem
 import com.bandmr.app.data.StemMixState
 import com.bandmr.app.playback.PlaybackService
@@ -95,7 +92,6 @@ import com.bandmr.app.separation.Tier
 import com.bandmr.app.ui.components.DesignBackdrop
 import com.bandmr.app.ui.components.StatusBadge
 import com.bandmr.app.ui.components.StudioPanel
-import com.bandmr.app.ui.components.formatTime
 import com.bandmr.app.ui.player.PlayerSongState
 import com.bandmr.app.ui.player.rememberPlayerSongState
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -174,8 +170,6 @@ fun ChordChartScreen(
     val initialLive = remember(songId) { ctrl.liveParamsFor(songId) }
     val speedMutex = remember(songId) { Mutex() }
     var editedSpeed by remember(songId) { mutableStateOf(initialLive?.speed) }
-    val loopMutex = remember(songId) { Mutex() }
-    var editedLoop by remember(songId) { mutableStateOf(initialLive?.let { it.loopStartMs to it.loopEndMs }) }
 
     // 알림 종료·백그라운드 분리 완료·AI 모드 전환·이탈 복귀 시 현재 편집값을 유지하며 엔진을 동기화한다.
     // 이미 같은 곡·모드·스템으로 활성/준비 중이면 라이브 엔진의 파라미터를 구 DB 값으로 덮어쓰지 않는다.
@@ -189,8 +183,8 @@ fun ChordChartScreen(
             rememberedLevelsPacked = savedMix?.rememberedLevelsPacked ?: StemMixState.initialRemembered(current.stemGainsPacked),
             soloMask = savedMix?.soloMask ?: 0,
         ).pruneSolo(stems)
-        val activeLoopStart = if (editedLoop != null) editedLoop!!.first else current.loopStartMs
-        val activeLoopEnd = if (editedLoop != null) editedLoop!!.second else current.loopEndMs
+        val activeLoopStart = if (initialLive != null) initialLive.loopStartMs else current.loopStartMs
+        val activeLoopEnd = if (initialLive != null) initialLive.loopEndMs else current.loopEndMs
         val activeSpeed = editedSpeed ?: PlaybackSpeed.snap(current.speed)
         val activeSemitones = initialLive?.semitones ?: current.semitones
         ctrl.setLoop(activeLoopStart, activeLoopEnd, apply = false)
@@ -356,8 +350,6 @@ fun ChordChartScreen(
     }
 
     val localSpeed = editedSpeed ?: PlaybackSpeed.snap(s.speed)
-    val localLoopStartMs = if (editedLoop != null) editedLoop!!.first else s.loopStartMs
-    val localLoopEndMs = if (editedLoop != null) editedLoop!!.second else s.loopEndMs
 
     var editedCapo by remember(songId) { mutableStateOf<Int?>(null) }
     val localCapo = editedCapo ?: (savedChords?.capo ?: 0).coerceIn(0, 11)
@@ -485,11 +477,13 @@ fun ChordChartScreen(
                 onOpenSettings = onOpenSettings,
             )
         }
+        val keyLabel = originalKey?.displayWithTranspose(activeSemitones)
         val heroSection: @Composable (Boolean) -> Unit = { compact ->
             LiveChordHeroSection(
                 measures = measures,
                 beatState = liveBeatState,
                 slotProgress = readSlotProgress,
+                keyLabel = keyLabel,
                 semitones = activeSemitones,
                 capo = localCapo,
                 preferFlatsShape = preferFlatsShape,
@@ -520,7 +514,7 @@ fun ChordChartScreen(
         DesignBackdrop(seed = s.id)
         Column(Modifier.fillMaxSize()) {
             if (landscapeSplit && hasChords) {
-                // 가로 회전(와이드) 연주 레이아웃: 제목·다시 분석을 생략해 지판과 마디 그리드 공간을 최대 확보한다.
+                // 가로 회전(와이드) 연주 레이아웃: 좌(가로 6현 지판)·우(마디 그리드) 2단 분할
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -547,9 +541,9 @@ fun ChordChartScreen(
                     )
                 }
             } else {
-                // 세로 또는 미분석 레이아웃: 배너·루프바가 열려도 하단 마디 그리드 최소 높이를 확보한다.
-                val portraitTopMaxHeight = (this@BoxWithConstraints.maxHeight - 220.dp)
-                    .coerceAtLeast(this@BoxWithConstraints.maxHeight * 0.50f)
+                // 세로 또는 미분석 레이아웃: 배너가 열려도 하단 마디 그리드 최소 높이를 확보한다.
+                val portraitTopMaxHeight = (this@BoxWithConstraints.maxHeight - 200.dp)
+                    .coerceAtLeast(this@BoxWithConstraints.maxHeight * 0.52f)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -564,17 +558,6 @@ fun ChordChartScreen(
                         .padding(horizontal = 16.dp, vertical = if (compactHeight) 6.dp else 10.dp),
                     verticalArrangement = Arrangement.spacedBy(if (compactHeight) 6.dp else 10.dp),
                 ) {
-                    ChordHeaderBar(
-                        song = s,
-                        semitones = activeSemitones,
-                        originalKey = originalKey,
-                        analyzing = analyzingThisSong,
-                        hasChords = hasChords,
-                        otherBusy = otherTaskRunning || measuringBpmThisSong,
-                        onReanalyze = ::startAnalysis,
-                        onCancelAnalyze = { SeparationService.cancel(Locator.context) },
-                    )
-
                     statusBanners()
 
                     if (!hasChords) {
@@ -608,16 +591,14 @@ fun ChordChartScreen(
                 }
             }
 
-            // 하단: 연주용 미니 컨트롤 (재생/일시정지, 배속, A-B 구간 반복, 카포)
+            // 하단: 연주용 미니 컨트롤 (재생/일시정지, 배속, 카포, 다시 분석)
             ChordMiniControlBar(
-                songId = s.id,
                 speed = localSpeed,
-                loopStartMs = localLoopStartMs,
-                loopEndMs = localLoopEndMs,
-                durationMs = durationMs,
                 playing = playing,
                 capo = localCapo,
                 hasChords = hasChords,
+                analyzing = analyzingThisSong,
+                reanalyzeEnabled = hasChords && !otherTaskRunning && !measuringBpmThisSong,
                 onBack = if (topBarHidden) onBack else null,
                 onPlayPause = {
                     if (ctrl.currentSongId() == songId) ctrl.playPause()
@@ -641,69 +622,10 @@ fun ChordChartScreen(
                         }
                     }
                 },
-                onSetLoopPoint = { isStart ->
-                    if (loadedSongId != songId || ctrl.currentSongId() != songId) return@ChordMiniControlBar
-                    val mark = ctrl.positionMs()
-                    val clamped = PlaybackSkip.clamp(mark, durationMs)
-                    val (start, end) = PlaybackLoop.applyPoint(localLoopStartMs, localLoopEndMs, clamped, isStart)
-                    editedLoop = start to end
-                    ctrl.setLoop(start, end)
-                    Locator.appScope.launch {
-                        loopMutex.withLock { Locator.songDao.updateLoop(songId, start, end) }
-                    }
-                },
-                onClearLoop = {
-                    editedLoop = null to null
-                    if (ctrl.currentSongId() == songId) ctrl.setLoop(null, null)
-                    Locator.appScope.launch {
-                        loopMutex.withLock { Locator.songDao.updateLoop(songId, null, null) }
-                    }
-                },
                 onStepCapo = { delta -> updateCapo(localCapo + delta) },
+                onReanalyze = ::startAnalysis,
+                onCancelAnalyze = { SeparationService.cancel(Locator.context) },
             )
-        }
-    }
-}
-
-@Composable
-private fun ChordHeaderBar(
-    song: Song,
-    semitones: Int,
-    originalKey: MusicalKey?,
-    analyzing: Boolean,
-    hasChords: Boolean,
-    otherBusy: Boolean,
-    onReanalyze: () -> Unit,
-    onCancelAnalyze: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = song.title,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (originalKey != null) {
-                Text(
-                    text = "키 ${originalKey.displayWithTranspose(semitones)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (hasChords) {
-            if (analyzing) {
-                TextButton(onClick = onCancelAnalyze) { Text("취소") }
-            } else {
-                TextButton(onClick = onReanalyze, enabled = !otherBusy) { Text("다시 분석") }
-            }
         }
     }
 }
@@ -993,6 +915,7 @@ private fun LiveChordHeroSection(
     measures: List<ChordMeasure>,
     beatState: LiveChordSnapshot?,
     slotProgress: () -> Float,
+    keyLabel: String?,
     semitones: Int,
     capo: Int,
     preferFlatsShape: Boolean,
@@ -1029,6 +952,7 @@ private fun LiveChordHeroSection(
 
     HorizontalFretboardCard(
         chordName = displayCurrentName,
+        keyLabel = keyLabel,
         soundingChordName = soundingCurrent?.format(preferFlatsSounding),
         nextChordName = displayNextName,
         beatsUntilNext = beatState?.beatsUntilNext,
@@ -1264,27 +1188,20 @@ private fun MeasureCell(
 
 @Composable
 private fun ChordMiniControlBar(
-    songId: Long,
     speed: Float,
-    loopStartMs: Long?,
-    loopEndMs: Long?,
-    durationMs: Long,
     playing: Boolean,
     capo: Int,
     hasChords: Boolean,
+    analyzing: Boolean,
+    reanalyzeEnabled: Boolean,
     onBack: (() -> Unit)? = null,
     onPlayPause: () -> Unit,
     onStepSpeed: (Int) -> Unit,
     onResetSpeed: () -> Unit,
-    onSetLoopPoint: (Boolean) -> Unit,
-    onClearLoop: () -> Unit,
     onStepCapo: (Int) -> Unit,
+    onReanalyze: () -> Unit,
+    onCancelAnalyze: () -> Unit,
 ) {
-    val loopArmed = PlaybackLoop.isArmed(loopStartMs, loopEndMs) &&
-        (durationMs <= 0L || PlaybackLoop.startsInside(loopStartMs ?: 0L, durationMs))
-    val hasAnyLoopPoint = loopStartMs != null || loopEndMs != null
-    var loopExpanded by remember(songId) { mutableStateOf(hasAnyLoopPoint) }
-
     Surface(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1343,51 +1260,33 @@ private fun ChordMiniControlBar(
                     modifier = Modifier.weight(1f),
                 )
 
-                // A-B 구간 반복 토글 버튼
-                CompactLoopChip(
-                    label = if (loopArmed) "A-B ON" else "A-B",
-                    active = loopArmed || loopExpanded,
-                    onClick = { loopExpanded = !loopExpanded },
-                )
-            }
-
-            if (loopExpanded) {
-                // A-B 구간 반복 컴팩트 바
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                // 다시 분석 / 취소 버튼
+                val actionEnabled = analyzing || reanalyzeEnabled
+                Surface(
+                    onClick = if (analyzing) onCancelAnalyze else onReanalyze,
+                    enabled = actionEnabled,
+                    modifier = Modifier.height(40.dp),
+                    shape = MaterialTheme.shapes.small,
+                    color = if (analyzing) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    contentColor = if (analyzing) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = if (actionEnabled) 1f else 0.38f)
+                    },
                 ) {
-                    CompactLoopChip(
-                        label = loopStartMs?.let { "A ${formatTime(it)}" } ?: "A 시작",
-                        active = loopStartMs != null,
-                        onClick = { onSetLoopPoint(true) },
-                    )
-                    CompactLoopChip(
-                        label = loopEndMs?.let { "B ${formatTime(it)}" } ?: "B 끝",
-                        active = loopEndMs != null,
-                        onClick = { onSetLoopPoint(false) },
-                    )
-                    if (loopArmed) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
-                            "반복 중",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            text = if (analyzing) "취소" else "다시 분석",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
                         )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (hasAnyLoopPoint) {
-                        TextButton(
-                            onClick = {
-                                onClearLoop()
-                                loopExpanded = false
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        ) {
-                            Text("반복 해제", style = MaterialTheme.typography.labelSmall)
-                        }
                     }
                 }
             }
@@ -1461,20 +1360,4 @@ private class ChordBytesKey(val first: ByteArray?, val second: ByteArray?) {
 
     override fun hashCode(): Int =
         31 * (first?.contentHashCode() ?: 0) + (second?.contentHashCode() ?: 0)
-}
-
-@Composable
-private fun CompactLoopChip(label: String, active: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.extraSmall,
-        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-        )
-    }
 }

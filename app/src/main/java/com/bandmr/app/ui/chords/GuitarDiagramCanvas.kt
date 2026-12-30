@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -54,6 +55,7 @@ private val DOUBLE_INLAY_FRETS = setOf(12, 24)
 @Composable
 internal fun HorizontalFretboardCard(
     chordName: String,
+    keyLabel: String?,
     soundingChordName: String?,
     nextChordName: String?,
     beatsUntilNext: Int?,
@@ -92,40 +94,59 @@ internal fun HorizontalFretboardCard(
                 .clickable(enabled = voicingCount > 1, role = Role.Button, onClick = onCycleVoicing),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-        // 상단: 현재 코드(대형) + 실음/튜닝 라벨 + 다음 코드 예고 칩
+        // 상단 메타: 곡 키 + 카포 실음 표시
+        val capoLabel = when {
+            capo > 0 && soundingChordName != null -> "카포 $capo · 실음 $soundingChordName"
+            capo > 0 -> "카포 $capo"
+            else -> null
+        }
+        if (keyLabel != null || capoLabel != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (keyLabel != null) {
+                    Text(
+                        text = "키 $keyLabel",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = primaryColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (capoLabel != null) {
+                    Text(
+                        text = capoLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = mutedColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        // 현재 코드(대형) + 다음 코드 예고 칩
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
+            Text(
+                text = chordName,
+                style = MaterialTheme.typography.headlineLarge.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = if (compact) 24.sp else 32.sp,
+                ),
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = chordName,
-                    style = MaterialTheme.typography.headlineLarge.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = if (compact) 24.sp else 32.sp,
-                    ),
-                    color = textColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = when {
-                        capo > 0 && soundingChordName != null -> "카포 $capo · 실음 $soundingChordName"
-                        capo > 0 -> "카포 $capo"
-                        else -> "스탠다드 E-A-D-G-B-e"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (capo > 0) primaryColor else mutedColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(bottom = 5.dp),
-                )
-            }
+            )
 
             if (nextChordName != null) {
                 val urgent = beatsUntilNext != null && beatsUntilNext <= 2

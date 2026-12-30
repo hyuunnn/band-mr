@@ -186,7 +186,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - `ModelConfig.stemOrder`는 `Tier.stemOrder`와 일치시킨다. 모델 규격·경로는 ModelCatalog/Tier를 기준으로 한다.
 - 모델 재업로드 시 `ModelCatalog.kt`·`BeatModels.kt`·`ChordModels.kt`의 SHA-256 핀을 갱신한다. [라이선스 고지](THIRD_PARTY_NOTICES.md)는 유지한다.
 - BPM 모델(`small0`, `final0`, 공용 `logmel.onnx`)과 코드 분석 모델(`chordmini_btc_170.onnx`)도 APK에 번들하지 않고 `model-v4`에서 SHA-256 검증으로 내려받는다. 공용 `logmel.onnx`는 첫 BPM 모델 다운로드 시 함께 받아 공유하고, 마지막 BPM 모델 삭제 시 함께 지운다.
-- 코드 분석은 재생 중 실시간 추론하지 않고 `SeparationService.analyzeChords`(`SepTask.CHORDS`)로 1회 사전 분석해 `song_chords`에 캐싱한다. 전용 코드 악보 화면(`chords/{songId}`)은 재생을 유지한 채 `keepScreenOn`과 `PlayerController.audibleFrame`(`QueuedBeatClock.displayAt`)으로 60fps 동기화한다. BPM 미분석 곡에서는 자발적으로 `BeatAnalyzer`를 실행하지 않고 안내 배너에서 사용자가 직접 눌렀을 때만 측정한다. 가로 회전(`width > height && width >= 520dp`) 시에는 상단 앱바·제목·다시 분석을 숨기고 좌(가로 6현 지판)·우(마디 그리드) 2단 연주 화면으로 전환하며, 하단 미니 컨트롤 왼쪽에 뒤로가기 버튼을 둔다.
+- 코드 분석은 재생 중 실시간 추론하지 않고 `SeparationService.analyzeChords`(`SepTask.CHORDS`)로 1회 사전 분석해 `song_chords`에 캐싱한다. 전용 코드 악보 화면(`chords/{songId}`)은 재생을 유지한 채 `keepScreenOn`과 `PlayerController.audibleFrame`(`QueuedBeatClock.displayAt`)으로 60fps 동기화한다. BPM 미분석 곡에서는 자발적으로 `BeatAnalyzer`를 실행하지 않고 안내 배너에서 사용자가 직접 눌렀을 때만 측정한다. 곡 제목은 생략하고 조성(키)은 지판 카드 상단에 표시하며, 하단 미니 컨트롤에 재생·배속·카포·다시 분석 버튼을 둔다. 가로 회전(`width > height && width >= 520dp`) 시에는 상단 앱바를 숨기고 좌(가로 6현 지판)·우(마디 그리드) 2단 연주 화면으로 전환하며, 하단 미니 컨트롤 왼쪽에 뒤로가기 버튼을 둔다.
 - 모델을 추가하면 고지에 가중치 출처·라이선스와 학습 데이터 조건을 적는다. 코드가 MIT여도 가중치는 따로 확인한다(Demucs 가중치는 연구용, MoisesDB는 비상업).
 - 기존 모델의 핀 검증은 IO에서 수행하고, 검증 전에는 분리에 공개하지 않는다. 다운로드 완료는 그동안의 수동 모델 선택을 덮지 않는다.
 - 다른 모델의 다운로드 버튼 잠금은 `ModelState.Downloading`도 확인해 설정 화면 재진입 후에도 유지한다.
