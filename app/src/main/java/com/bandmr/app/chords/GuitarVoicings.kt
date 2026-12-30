@@ -179,6 +179,9 @@ object GuitarVoicings {
         (4 to ChordQuality.MIN6) to listOf(
             v(0, 2, 2, 0, 2, 0, 0, 1, 2, 0, 3, 0),
         ),
+        (4 to ChordQuality.SUS2) to listOf(
+            v(0, 2, 4, 4, 0, 0, 0, 1, 3, 4, 0, 0),
+        ),
         (4 to ChordQuality.SUS4) to listOf(
             v(0, 2, 2, 2, 0, 0, 0, 1, 2, 3, 0, 0),
         ),
@@ -275,7 +278,7 @@ object GuitarVoicings {
         ),
     )
 
-    /** 품질별 이동식 바레/포지션 템플릿 (E-폼 6현 루트 + A-폼 5현 루트). */
+    /** 품질별 이동식 바레·포지션 템플릿 (E·A·D-폼 및 4현 쉘). */
     private val MOVABLE_SHAPES: Map<ChordQuality, List<MovableShape>> = mapOf(
         ChordQuality.MAJ to listOf(
             MovableShape(4, intArrayOf(0, 2, 2, 1, 0, 0), intArrayOf(1, 3, 4, 2, 1, 1), barreFrom = 0),
@@ -302,16 +305,16 @@ object GuitarVoicings {
             MovableShape(9, intArrayOf(-1, 0, 2, 1, 1, 0), intArrayOf(0, 1, 4, 2, 3, 1), barreFrom = 1),
         ),
         ChordQuality.MAJ6 to listOf(
-            MovableShape(4, intArrayOf(0, -1, -1, 1, 2, 0), intArrayOf(1, 0, 0, 2, 3, 1), barreFrom = null),
-            MovableShape(9, intArrayOf(-1, 0, 2, 2, 2, 2), intArrayOf(0, 1, 3, 3, 3, 3), barreFrom = 1),
+            MovableShape(5, intArrayOf(1, -1, 0, 2, 1, -1), intArrayOf(2, 0, 1, 4, 3, 0), barreFrom = null),
+            MovableShape(2, intArrayOf(-1, -1, 0, 2, 0, 2), intArrayOf(0, 0, 1, 3, 1, 4), barreFrom = 2, barreTo = 5),
         ),
         ChordQuality.MIN6 to listOf(
-            MovableShape(4, intArrayOf(0, -1, -1, 0, 2, 0), intArrayOf(1, 0, 0, 1, 3, 1), barreFrom = null),
-            MovableShape(9, intArrayOf(-1, 0, 2, 2, 1, 2), intArrayOf(0, 1, 3, 3, 2, 4), barreFrom = null),
+            MovableShape(5, intArrayOf(1, -1, 0, 1, 1, -1), intArrayOf(2, 0, 1, 3, 4, 0), barreFrom = null),
+            MovableShape(2, intArrayOf(-1, -1, 0, 2, 0, 1), intArrayOf(0, 0, 1, 3, 1, 2), barreFrom = 2, barreTo = 5),
         ),
         ChordQuality.SUS2 to listOf(
             MovableShape(9, intArrayOf(-1, 0, 2, 2, 0, 0), intArrayOf(0, 1, 3, 4, 1, 1), barreFrom = 1),
-            MovableShape(4, intArrayOf(0, 2, 4, -1, 0, 0), intArrayOf(1, 2, 4, 0, 1, 1), barreFrom = 0),
+            MovableShape(2, intArrayOf(-1, -1, 0, 2, 3, 0), intArrayOf(0, 0, 1, 3, 4, 1), barreFrom = 2, barreTo = 5),
         ),
         ChordQuality.SUS4 to listOf(
             MovableShape(4, intArrayOf(0, 2, 2, 2, 0, 0), intArrayOf(1, 2, 3, 4, 1, 1), barreFrom = 0),
@@ -319,7 +322,7 @@ object GuitarVoicings {
         ),
         ChordQuality.DIM to listOf(
             MovableShape(9, intArrayOf(-1, 0, 1, 2, 1, -1), intArrayOf(0, 1, 2, 4, 3, 0), barreFrom = null),
-            MovableShape(4, intArrayOf(0, 1, 2, 0, -1, -1), intArrayOf(1, 2, 4, 1, 0, 0), barreFrom = null),
+            MovableShape(4, intArrayOf(0, 1, 2, 0, -1, -1), intArrayOf(1, 2, 3, 1, 0, 0), barreFrom = 0, barreTo = 3),
         ),
         ChordQuality.DIM7 to listOf(
             MovableShape(9, intArrayOf(-1, 0, 1, -1, 1, 2), intArrayOf(0, 1, 2, 0, 3, 4), barreFrom = null),
@@ -327,11 +330,11 @@ object GuitarVoicings {
         ),
         ChordQuality.HDIM7 to listOf(
             MovableShape(9, intArrayOf(-1, 0, 1, 0, 1, -1), intArrayOf(0, 1, 3, 2, 4, 0), barreFrom = null),
-            MovableShape(4, intArrayOf(0, 1, 0, 0, -1, -1), intArrayOf(2, 3, 1, 4, 0, 0), barreFrom = null),
+            MovableShape(5, intArrayOf(1, -1, 1, 1, 0, -1), intArrayOf(2, 0, 3, 4, 1, 0), barreFrom = null),
         ),
         ChordQuality.AUG to listOf(
-            MovableShape(4, intArrayOf(0, 3, 2, 1, 1, -1), intArrayOf(1, 4, 3, 2, 2, 0), barreFrom = null),
-            MovableShape(9, intArrayOf(-1, 0, 3, 2, 2, 1), intArrayOf(0, 1, 4, 2, 3, 1), barreFrom = null),
+            MovableShape(11, intArrayOf(-1, 2, 1, 0, 0, -1), intArrayOf(0, 3, 2, 1, 1, 0), barreFrom = 3, barreTo = 4),
+            MovableShape(4, intArrayOf(-1, -1, 2, 1, 1, 0), intArrayOf(0, 0, 4, 2, 3, 1), barreFrom = null),
         ),
     )
 

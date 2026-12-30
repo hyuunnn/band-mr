@@ -97,27 +97,84 @@ class ChordAlignmentAndCodecTest {
     }
 
     @Test
-    fun `로짓 디코더가 짧은 튐과 X 클래스를 정리한다`() {
-        val frames = 12
+    fun `로짓 디코더가 짧은 튐을 흡수하고 3프레임 이상 구간과 X-N 정규화를 정확히 처리한다`() {
+        val frames = 20
         val numClasses = ChordAnalyzer.NUM_CLASSES
         val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
         val gId = ChordSymbol(7, ChordQuality.MAJ).btcId
+        val amId = ChordSymbol(9, ChordQuality.MIN).btcId
         val logits = FloatArray(frames * numClasses) { -5f }
 
-        // 0..4: C, 5: 단일 프레임 G 튐(흡수되어야 함), 6..11: C
+        // 0..4: C
+        // 5..6: 2프레임 G 튐(이동평균을 통과해 runs.size >= 3 RLE 분기에 진입한 뒤 MIN_SEGMENT_FRAMES=3 미만으로 흡수되어야 함)
+        // 7..11: C
+        // 12..15: 4프레임 Am(>= MIN_SEGMENT_FRAMES → 유지되어야 함)
+        // 16..19: 4프레임 UNKNOWN_CHORD_ID(168) → NO_CHORD_ID(169)로 정규화되어야 함
         for (f in 0 until frames) {
-            val id = if (f == 5) gId else cId
-            logits[f * numClasses + id] = 10f
+            val id = when (f) {
+                in 5..6 -> gId
+                in 12..15 -> amId
+                in 16..19 -> ChordSymbol.UNKNOWN_CHORD_ID
+                else -> cId
+            }
+            logits[f * numClasses + id] = 20f
         }
         val totalAudio = frames * ChordAnalyzer.HOP_44K
         val segs = ChordAnalyzer.decodeSegmentsFromLogits(logits, frames, totalAudio)
-        assertEquals(1, segs.size)
+        assertEquals(3, segs.size)
         assertEquals(cId, segs[0].chordId)
         assertEquals(0L, segs[0].startFrame)
-        assertEquals(totalAudio, segs[0].endFrame)
+        assertEquals(12L * ChordAnalyzer.HOP_44K, segs[0].endFrame)
+        assertEquals(amId, segs[1].chordId)
+        assertEquals(12L * ChordAnalyzer.HOP_44K, segs[1].startFrame)
+        assertEquals(16L * ChordAnalyzer.HOP_44K, segs[1].endFrame)
+        assertEquals(ChordSymbol.NO_CHORD_ID, segs[2].chordId)
+        assertEquals(16L * ChordAnalyzer.HOP_44K, segs[2].startFrame)
+        assertEquals(totalAudio, segs[2].endFrame)
 
         // 청크 시작 인덱스 생성 확인
         assertEquals(listOf(0), ChordAnalyzer.buildChunkStartFrames(80))
         assertEquals(listOf(0, 54, 108, 142), ChordAnalyzer.buildChunkStartFrames(250))
+    }
+
+    @Test
+    fun `BeatGrid beatTimeline이 인트로·다운비트·아웃트로와 비영 앵커를 연속 구간으로 펼친다`() {
+        val beat = PIPELINE_SAMPLE_RATE / 2L // 0.5s (120 BPM)
+        // 3/4박자 분석 박: 첫 박이 1.25초(인트로 2.5박), 다운비트는 0, 3, 6번째 박, 곡 끝은 마지막 박 + 2.5박
+        val firstTick = beat * 2L + beat / 2L
+        val ticks = LongArray(7) { i -> firstTick + i * beat }
+        val downbeats = longArrayOf(ticks[0], ticks[3], ticks[6])
+        val grid = BeatGrid.fromPositions(
+            BeatGrid.encodePositions(ticks),
+            BeatGrid.encodePositions(downbeats),
+        )!!
+        val totalFrames = ticks.last() + beat * 2L + beat / 2L
+        val slots = grid.beatTimeline(totalFrames)
+
+        assertTrue(slots.isNotEmpty())
+        assertEquals(0L, slots.first().startFrame)
+        assertEquals(totalFrames, slots.last().endFrame)
+        for (i in 1 until slots.size) {
+            assertEquals("슬롯 경계가 끊김 없이 이어져야 함", slots[i - 1].endFrame, slots[i].startFrame)
+            assertTrue(slots[i].endFrame > slots[i].startFrame)
+        }
+        // 첫 분석 박 위치의 슬롯은 다운비트(beatInBar == 0)여야 함
+        val firstDetectedSlot = slots.first { it.startFrame == firstTick }
+        assertEquals(0, firstDetectedSlot.beatInBar)
+        // 3/4박자이므로 다음 다운비트는 3박 뒤
+        val idxFirst = slots.indexOf(firstDetectedSlot)
+        assertEquals(1, slots[idxFirst + 1].beatInBar)
+        assertEquals(2, slots[idxFirst + 2].beatInBar)
+        assertEquals(0, slots[idxFirst + 3].beatInBar)
+
+        // 수동 BPM 비영 앵커: [0, anchor) 픽업 슬롯 포함해 전체 연속 커버
+        val anchor = beat / 2L
+        val manualTotal = beat * 4L + anchor
+        val manualSlots = BeatGrid.manual(120.0, anchor).beatTimeline(manualTotal)
+        assertEquals(0L, manualSlots.first().startFrame)
+        assertEquals(anchor, manualSlots.first().endFrame)
+        assertEquals(3, manualSlots.first().beatInBar)
+        assertEquals(0, manualSlots[1].beatInBar)
+        assertEquals(manualTotal, manualSlots.last().endFrame)
     }
 }

@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,7 +36,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,7 +45,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,10 +61,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.bandmr.app.Locator
 import com.bandmr.app.R
 import com.bandmr.app.audio.BeatGrid
+import com.bandmr.app.audio.MetronomeSettings
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import com.bandmr.app.audio.PlaybackLoop
 import com.bandmr.app.audio.PlaybackSkip
@@ -80,7 +77,6 @@ import com.bandmr.app.chords.ChordStatus
 import com.bandmr.app.chords.ChordSymbol
 import com.bandmr.app.chords.GuitarVoicings
 import com.bandmr.app.chords.KeyEstimator
-import com.bandmr.app.chords.LiveChordSnapshot
 import com.bandmr.app.chords.MusicalKey
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.Stem
@@ -161,14 +157,16 @@ fun ChordChartScreen(
         }
     }
 
-    // 알림 종료·백그라운드 분리 완료·AI 모드 전환 시 엔진을 현재 곡으로 다시 준비한다.
-    var lastEngineConfig by remember(songId) { mutableStateOf<List<Any?>?>(null) }
+    // 이 화면에서 조작한 배속·A-B 반복은 엔진 재준비와 늦은 Room 방출에서도 우선 유지한다.
+    val speedMutex = remember(songId) { Mutex() }
+    var editedSpeed by remember(songId) { mutableStateOf<Float?>(null) }
+    val loopMutex = remember(songId) { Mutex() }
+    var editedLoop by remember(songId) { mutableStateOf<Pair<Long?, Long?>?>(null) }
+
+    // 알림 종료·백그라운드 분리 완료·AI 모드 전환·이탈 복귀 시 현재 편집값을 유지하며 엔진을 동기화한다.
+    // PlayerController.ensureLoaded 자체가 동일 구성이면 엔진을 재로드하지 않는다.
     LaunchedEffect(song?.id, song?.separatedTier, song?.stemsDir, aiOn, releaseEpoch) {
         val current = song ?: return@LaunchedEffect
-        val configKey = listOf(current.id, current.separatedTier, current.stemsDir, aiOn, releaseEpoch)
-        val alreadyLoadedSame = ctrl.currentSongId() == current.id && lastEngineConfig == null
-        lastEngineConfig = configKey
-        if (alreadyLoadedSame) return@LaunchedEffect
         val stems = Tier.findById(current.separatedTier)?.layout?.displayStems ?: Stem.entries
         val savedMix = ctrl.sessionStemMixFor(current.id)
         val stemMix = StemMixState.restore(
@@ -176,13 +174,16 @@ fun ChordChartScreen(
             rememberedLevelsPacked = savedMix?.rememberedLevelsPacked ?: StemMixState.initialRemembered(current.stemGainsPacked),
             soloMask = savedMix?.soloMask ?: 0,
         ).pruneSolo(stems)
-        ctrl.setLoop(current.loopStartMs, current.loopEndMs, apply = false)
+        val activeLoopStart = if (editedLoop != null) editedLoop!!.first else current.loopStartMs
+        val activeLoopEnd = if (editedLoop != null) editedLoop!!.second else current.loopEndMs
+        val activeSpeed = editedSpeed ?: PlaybackSpeed.snap(current.speed)
+        ctrl.setLoop(activeLoopStart, activeLoopEnd, apply = false)
         ctrl.ensureLoaded(
             current,
             aiOn,
             stemMix.effectiveLevelsPacked(stems, aiSeparated = aiOn && current.isSeparated),
             current.semitones,
-            current.speed,
+            activeSpeed,
         )
     }
 
@@ -279,9 +280,7 @@ fun ChordChartScreen(
         }
 
     // BPM 분석 여부 (자동 분석 또는 수동 BPM 설정). 미분석 시 BeatAnalyzer를 자동 실행하지 않는다.
-    val rhythmKey = remember(savedRhythm?.beatPositions, savedRhythm?.downbeatPositions) {
-        ChordBytesKey(savedRhythm?.beatPositions, savedRhythm?.downbeatPositions)
-    }
+    val rhythmKey = ChordBytesKey(savedRhythm?.beatPositions, savedRhythm?.downbeatPositions)
     val detectedGrid = remember(rhythmKey) {
         rhythmKey.first?.let { BeatGrid.fromPositions(it, rhythmKey.second) }
     }
@@ -295,9 +294,23 @@ fun ChordChartScreen(
         }
     }
 
-    val segmentsKey = remember(savedChords?.segmentsBlob) {
-        ChordBytesKey(savedChords?.segmentsBlob, null)
+    // 이 화면에서 BPM 측정이 완료됐을 때 클릭·카운트인 엔진 격자도 함께 갱신한다(로딩 중 기본값 덮어쓰기 금지).
+    LaunchedEffect(songId, savedRhythm, beatGrid) {
+        val rhythm = savedRhythm ?: return@LaunchedEffect
+        val grid = beatGrid ?: return@LaunchedEffect
+        ctrl.setMetronome(
+            songId,
+            MetronomeSettings(
+                grid = grid,
+                clickEnabled = rhythm.clickEnabled,
+                countInBeats = rhythm.countInBeats.coerceIn(0, MetronomeSettings.MAX_COUNT_IN_BEATS),
+                volume = rhythm.clickVolume,
+                subdivision = BeatGrid.normalizeSubdivision(rhythm.subdivision),
+            ),
+        )
     }
+
+    val segmentsKey = ChordBytesKey(savedChords?.segmentsBlob, null)
     val segments = remember(segmentsKey) {
         segmentsKey.first?.let { savedChords?.decodedSegments() }.orEmpty()
     }
@@ -311,13 +324,7 @@ fun ChordChartScreen(
         ChordAlignment.buildMeasures(segments, totalFrames, beatGrid)
     }
 
-    // 이 화면만 배속·A-B 반복·카포를 바꾸므로 한 번 조작한 뒤에는 화면의 값을 우선 사용한다(늦은 Room 방출의 되돌림 방지).
-    val speedMutex = remember(songId) { Mutex() }
-    var editedSpeed by remember(songId) { mutableStateOf<Float?>(null) }
     val localSpeed = editedSpeed ?: PlaybackSpeed.snap(s.speed)
-
-    val loopMutex = remember(songId) { Mutex() }
-    var editedLoop by remember(songId) { mutableStateOf<Pair<Long?, Long?>?>(null) }
     val localLoopStartMs = if (editedLoop != null) editedLoop!!.first else s.loopStartMs
     val localLoopEndMs = if (editedLoop != null) editedLoop!!.second else s.loopEndMs
 
@@ -350,9 +357,11 @@ fun ChordChartScreen(
     val preferFlatsShape = shapeKey?.preferFlats ?: (soundingKey?.preferFlats ?: false)
     val preferFlatsSounding = soundingKey?.preferFlats ?: false
 
-    // 60fps 실시간 들리는 프레임 동기화 (QueuedBeatClock.displayAt 경유)
+    // 60fps 실시간 들리는 프레임 동기화 (악보가 있을 때만 엔진 락을 잡고 폴링한다)
+    val hasMeasures = measures.isNotEmpty()
     val audibleFrameState = remember(songId) { mutableLongStateOf(ctrl.audibleFrame(songId)) }
-    LaunchedEffect(songId, playing, loadEpoch, seekEpoch, releaseEpoch) {
+    LaunchedEffect(songId, playing, hasMeasures, loadEpoch, seekEpoch, releaseEpoch) {
+        if (!hasMeasures) return@LaunchedEffect
         audibleFrameState.longValue = ctrl.audibleFrame(songId)
         if (!playing) return@LaunchedEffect
         while (isActive) {
@@ -362,10 +371,21 @@ fun ChordChartScreen(
         }
     }
 
-    // 박·코드가 실제로 바뀔 때만 갱신되는 이산 상태(60fps 진행률과 분리해 지판·마디 그리드 과다 리컴포지션 방지)
-    val liveBeatState by remember(measures) {
+    // 60fps에서는 힙 할당 없는 슬롯 인덱스만 추적하고, 다음 코드 예고(lookahead)는 박이 바뀔 때만 계산한다.
+    val activeSlotPacked by remember(measures) {
         derivedStateOf {
-            ChordAlignment.snapshotAt(measures, audibleFrameState.longValue)?.let {
+            ChordAlignment.locateSlotPacked(measures, audibleFrameState.longValue)
+        }
+    }
+    val liveBeatState = remember(measures, activeSlotPacked) {
+        if (activeSlotPacked < 0L) {
+            null
+        } else {
+            ChordAlignment.snapshotForSlot(
+                measures = measures,
+                measureIndex = (activeSlotPacked ushr 32).toInt(),
+                slotIndex = activeSlotPacked.toInt(),
+            )?.let {
                 DiscreteChordState(
                     measureIndex = it.measureIndex,
                     slotIndex = it.slotIndex,
@@ -376,8 +396,24 @@ fun ChordChartScreen(
             }
         }
     }
-    val readSlotProgress: () -> Float = remember(measures) {
-        { ChordAlignment.snapshotAt(measures, audibleFrameState.longValue)?.slotProgress ?: 0f }
+    val readSlotProgress: () -> Float = remember(measures, activeSlotPacked) {
+        val slot = if (activeSlotPacked < 0L) {
+            null
+        } else {
+            measures.getOrNull((activeSlotPacked ushr 32).toInt())
+                ?.slots
+                ?.getOrNull(activeSlotPacked.toInt())
+        }
+        if (slot == null) {
+            { 0f }
+        } else {
+            val start = slot.startFrame
+            val span = (slot.endFrame - start).coerceAtLeast(1L).toDouble()
+            val reader: () -> Float = {
+                ((audibleFrameState.longValue - start) / span).toFloat().coerceIn(0f, 1f)
+            }
+            reader
+        }
     }
 
     // 코드별 선택 보이싱 인덱스 기억 (탭하여 대체 보이싱 전환)
@@ -464,7 +500,7 @@ fun ChordChartScreen(
                         playing = playing,
                         onSeekToMeasure = { measure ->
                             ctrl.seekToFrame(measure.startFrame)
-                            audibleFrameState.longValue = measure.startFrame
+                            audibleFrameState.longValue = ctrl.audibleFrame(songId)
                         },
                         contentPadding = PaddingValues(vertical = 2.dp),
                         modifier = Modifier
@@ -541,6 +577,7 @@ fun ChordChartScreen(
                             busyLabel = when (runningSep?.task) {
                                 SepTask.SEPARATION -> "스템 분리 중…"
                                 SepTask.TEMPO -> "BPM 측정 중…"
+                                SepTask.CHORDS -> "다른 곡 코드 분석 중…"
                                 else -> if (measuringBpmThisSong) "BPM 측정 중…" else null
                             },
                             onStartAnalysis = ::startAnalysis,
@@ -576,7 +613,7 @@ fun ChordChartScreen(
                         playing = playing,
                         onSeekToMeasure = { measure ->
                             ctrl.seekToFrame(measure.startFrame)
-                            audibleFrameState.longValue = measure.startFrame
+                            audibleFrameState.longValue = ctrl.audibleFrame(songId)
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -1057,44 +1094,95 @@ private fun MeasureCell(
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                measure.slots.forEachIndexed { idx, slot ->
-                    val isActiveBeat = idx == activeSlotIndex
-                    val label = if (slot.continuation) {
-                        "·"
-                    } else {
-                        val symbol = ChordSymbol.fromBtcId(slot.chordId)
-                            ?.transpose(semitones)
-                            ?.capoShape(capo)
-                        symbol?.format(preferFlats) ?: "—"
+                var idx = 0
+                while (idx < measure.slots.size) {
+                    val startIdx = idx
+                    val slot = measure.slots[startIdx]
+                    idx++
+                    while (idx < measure.slots.size && measure.slots[idx].continuation) {
+                        idx++
                     }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(MaterialTheme.shapes.extraSmall)
-                            .background(
-                                if (isActiveBeat) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
-                                },
+                    val span = idx - startIdx
+                    val symbol = ChordSymbol.fromBtcId(slot.chordId)
+                        ?.transpose(semitones)
+                        ?.capoShape(capo)
+                    val label = symbol?.format(preferFlats) ?: "—"
+
+                    if (span == 1) {
+                        val isActiveBeat = startIdx == activeSlotIndex
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 30.dp)
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .background(
+                                    if (isActiveBeat) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
+                                    },
+                                )
+                                .padding(horizontal = 2.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                style = (if (label.length >= 5) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium)
+                                    .copy(fontWeight = FontWeight.SemiBold),
+                                color = if (isActiveBeat) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            .padding(horizontal = 2.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (!slot.continuation) FontWeight.SemiBold else FontWeight.Normal,
-                            ),
-                            color = when {
-                                isActiveBeat -> MaterialTheme.colorScheme.onPrimary
-                                slot.continuation -> MaterialTheme.colorScheme.onSurfaceVariant
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        }
+                    } else {
+                        val isRunActive = activeSlotIndex in startIdx until (startIdx + span)
+                        Column(
+                            modifier = Modifier
+                                .weight(span.toFloat())
+                                .heightIn(min = 30.dp)
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .background(
+                                    if (isRunActive) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
+                                    },
+                                )
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (isRunActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                for (offset in 0 until span) {
+                                    val isBeatActive = startIdx + offset == activeSlotIndex
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(3.dp)
+                                            .clip(MaterialTheme.shapes.extraSmall)
+                                            .background(
+                                                if (isBeatActive) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                                },
+                                            ),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

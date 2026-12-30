@@ -103,26 +103,41 @@ object ChordAlignment {
     }
 
     /**
-     * 현재 들리는 프레임([frame])에 해당하는 마디·박·현재 코드·다음 코드 전환 예고를 구한다.
+     * 현재 들리는 프레임([frame])이 속한 `(measureIndex, slotIndex)`를 힙 할당 없이 64비트로 패킹해 반환한다.
+     * 비어 있으면 `-1L`.
      */
-    fun snapshotAt(measures: List<ChordMeasure>, frame: Long): LiveChordSnapshot? {
-        if (measures.isEmpty()) return null
+    internal fun locateSlotPacked(measures: List<ChordMeasure>, frame: Long): Long {
+        if (measures.isEmpty()) return -1L
         val mIdx = findMeasureIndex(measures, frame)
-        val measure = measures[mIdx]
-        val slots = measure.slots
-        if (slots.isEmpty()) return null
+        val slots = measures[mIdx].slots
+        if (slots.isEmpty()) return -1L
         val sIdx = findSlotIndex(slots, frame)
-        val slot = slots[sIdx]
-        val span = (slot.endFrame - slot.startFrame).coerceAtLeast(1L)
-        val progress = ((frame - slot.startFrame).toDouble() / span).toFloat().coerceIn(0f, 1f)
+        return (mIdx.toLong() shl 32) or (sIdx.toLong() and 0xFFFF_FFFFL)
+    }
+
+    /** 패킹된 슬롯 위치에 대해 현재 코드·다음 코드 전환 예고 스냅샷을 계산한다(박이 바뀔 때만 호출). */
+    internal fun snapshotForSlot(
+        measures: List<ChordMeasure>,
+        measureIndex: Int,
+        slotIndex: Int,
+        frame: Long? = null,
+    ): LiveChordSnapshot? {
+        val measure = measures.getOrNull(measureIndex) ?: return null
+        val slot = measure.slots.getOrNull(slotIndex) ?: return null
+        val progress = if (frame != null) {
+            val span = (slot.endFrame - slot.startFrame).coerceAtLeast(1L)
+            ((frame - slot.startFrame).toDouble() / span).toFloat().coerceIn(0f, 1f)
+        } else {
+            0f
+        }
 
         // 앞으로 다른 코드가 처음 등장하는 슬롯을 찾아 다음 코드와 남은 박 수를 계산한다.
         var nextChordId: Int? = null
         var beatsUntil = 0
         var found = false
-        outer@ for (mi in mIdx until measures.size) {
+        outer@ for (mi in measureIndex until measures.size) {
             val mSlots = measures[mi].slots
-            val startSi = if (mi == mIdx) sIdx + 1 else 0
+            val startSi = if (mi == measureIndex) slotIndex + 1 else 0
             for (si in startSi until mSlots.size) {
                 beatsUntil++
                 val cid = mSlots[si].chordId
@@ -135,12 +150,26 @@ object ChordAlignment {
             }
         }
         return LiveChordSnapshot(
-            measureIndex = mIdx,
-            slotIndex = sIdx,
+            measureIndex = measureIndex,
+            slotIndex = slotIndex,
             currentChordId = slot.chordId,
             nextChordId = if (found) nextChordId else null,
             beatsUntilNext = if (found) beatsUntil else null,
             slotProgress = progress,
+        )
+    }
+
+    /**
+     * 현재 들리는 프레임([frame])에 해당하는 마디·박·현재 코드·다음 코드 전환 예고를 구한다.
+     */
+    fun snapshotAt(measures: List<ChordMeasure>, frame: Long): LiveChordSnapshot? {
+        val packed = locateSlotPacked(measures, frame)
+        if (packed < 0L) return null
+        return snapshotForSlot(
+            measures = measures,
+            measureIndex = (packed ushr 32).toInt(),
+            slotIndex = packed.toInt(),
+            frame = frame,
         )
     }
 

@@ -82,9 +82,6 @@ object KeyEstimator {
         5 to ChordQuality.MAJ6, // F6
     )
 
-    fun isOpenGuitarShape(chord: ChordSymbol): Boolean =
-        (chord.root to chord.quality) in OPEN_SHAPES
-
     /**
      * 코드 구간 목록으로 원곡 조성을 추정한다. 유효한 코드가 없으면 null을 반환한다.
      */

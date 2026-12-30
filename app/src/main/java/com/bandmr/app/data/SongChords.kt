@@ -102,9 +102,6 @@ interface SongChordsDao {
     @Query("SELECT * FROM song_chords WHERE songId = :songId")
     fun observe(songId: Long): Flow<SongChords?>
 
-    @Query("SELECT * FROM song_chords WHERE songId = :songId")
-    suspend fun get(songId: Long): SongChords?
-
     @Query(
         """
         INSERT OR IGNORE INTO song_chords (songId, segmentsBlob, keyTonic, keyIsMinor, analyzedModel, capo)

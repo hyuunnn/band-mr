@@ -12,31 +12,96 @@ class GuitarVoicingsTest {
     private val openStringPitches = intArrayOf(4, 9, 2, 7, 11, 4)
 
     @Test
-    fun `12키 14종 168개 코드의 모든 보이싱이 유효하고 구성음만 울린다`() {
+    fun `12키 14종 168개 코드의 모든 보이싱이 유효하고 구성음·운지 불변식을 지킨다`() {
         for (id in 0 until ChordSymbol.VALID_CHORD_COUNT) {
             val chord = ChordSymbol.fromBtcId(id)!!
+            val label = chord.format(false)
             val allowedPcs = chord.quality.intervals.mapTo(HashSet()) { PitchNames.normalize(chord.root + it) }
             val voicings = GuitarVoicings.forChord(chord)
-            assertTrue("${chord.format(false)}에 운지표가 없음", voicings.isNotEmpty())
+            assertTrue("$label 에 최소 2개 이상의 보이싱이 있어야 함 (got ${voicings.size})", voicings.size >= 2)
             for (v in voicings) {
                 assertTrue("baseFret >= 1", v.baseFret >= 1)
-                assertTrue("최소 3현 이상 울려야 함: ${chord.format(false)}", v.frets.count { it >= 0 } >= 3)
+                assertTrue("최소 3현 이상 울려야 함: $label", v.frets.count { it >= 0 } >= 3)
                 val soundedPcs = HashSet<Int>()
+                val fingerFrets = HashMap<Int, MutableSet<Int>>()
+                val fingerStrings = HashMap<Int, MutableList<Int>>()
+                val pressedFrets = ArrayList<Int>()
                 for (s in 0 until 6) {
                     val f = v.frets[s]
+                    val finger = v.fingers[s]
                     assertTrue("fret range", f in -1..15)
-                    assertTrue("finger range", v.fingers[s] in 0..4)
+                    assertTrue("finger range", finger in 0..4)
+                    if (f <= 0) {
+                        assertEquals("$label s=$s fret=$f 는 finger=0 이어야 함", 0, finger)
+                    } else {
+                        assertTrue("$label s=$s fret=$f 는 finger 1..4 여야 함", finger in 1..4)
+                        fingerFrets.getOrPut(finger) { HashSet() }.add(f)
+                        fingerStrings.getOrPut(finger) { ArrayList() }.add(s)
+                        pressedFrets.add(f)
+                    }
                     if (f >= 0) {
                         val pc = PitchNames.normalize(openStringPitches[s] + f)
                         assertTrue(
-                            "${chord.format(false)} frets=${v.frets.contentToString()} string ${6 - s} fret $f -> pc $pc not in $allowedPcs",
+                            "$label frets=${v.frets.contentToString()} string ${6 - s} fret $f -> pc $pc not in $allowedPcs",
                             pc in allowedPcs,
                         )
                         soundedPcs += pc
                     }
                 }
+                if (pressedFrets.isNotEmpty()) {
+                    val span = pressedFrets.max() - pressedFrets.min()
+                    assertTrue("$label frets=${v.frets.contentToString()} span=$span > 4", span <= 4)
+                }
+                for ((finger, fretSet) in fingerFrets) {
+                    assertEquals(
+                        "$label frets=${v.frets.contentToString()} finger $finger 이 서로 다른 프렛 $fretSet 에 동시 배치됨",
+                        1,
+                        fretSet.size,
+                    )
+                    val strings = fingerStrings[finger]!!
+                    if (strings.size > 1) {
+                        assertEquals(
+                            "$label frets=${v.frets.contentToString()} 다현 동시 운지는 검지(1) 바레만 허용",
+                            1,
+                            finger,
+                        )
+                        assertEquals(
+                            "$label frets=${v.frets.contentToString()} barreFret 누락/불일치",
+                            fretSet.single(),
+                            v.barreFret,
+                        )
+                        assertTrue(
+                            "$label frets=${v.frets.contentToString()} 바레 범위가 모든 1번 손가락 현($strings)을 포함해야 함",
+                            strings.all { it in v.barreFromString..v.barreToString },
+                        )
+                    }
+                }
+                v.barreFret?.let { bf ->
+                    assertTrue("$label barre range 0..5", v.barreFromString in 0..5 && v.barreToString in 0..5)
+                    assertTrue("$label barreFrom < barreTo", v.barreFromString < v.barreToString)
+                    assertEquals(
+                        "$label 바레 시작 현은 바레 프렛에 닿아야 함",
+                        bf,
+                        v.frets[v.barreFromString],
+                    )
+                    var exactCount = 0
+                    for (s in v.barreFromString..v.barreToString) {
+                        assertTrue(
+                            "$label frets=${v.frets.contentToString()} 바레 범위 내 현 s=$s 에 뮤트/개방현 금지 (bf=$bf)",
+                            v.frets[s] >= bf,
+                        )
+                        if (v.frets[s] == bf) {
+                            assertEquals("$label 바레 프렛 현은 1번 손가락이어야 함", 1, v.fingers[s])
+                            exactCount++
+                        }
+                    }
+                    assertTrue(
+                        "$label frets=${v.frets.contentToString()} 바레 프렛($bf)에 실제로 닿는 현이 2개 이상이어야 함",
+                        exactCount >= 2,
+                    )
+                }
                 assertTrue(
-                    "${chord.format(false)} frets=${v.frets.contentToString()} must sound at least 3 distinct pitch classes (got $soundedPcs)",
+                    "$label frets=${v.frets.contentToString()} must sound at least 3 distinct pitch classes (got $soundedPcs)",
                     soundedPcs.size >= 3,
                 )
             }

@@ -33,7 +33,6 @@ internal enum class ChordModel(
     val url: String,
     val sha256: String,
     val fileName: String,
-    val sizeBytes: Long,
     val approxSizeMb: Int,
 ) {
     BTC_LARGE(
@@ -43,14 +42,8 @@ internal enum class ChordModel(
         url = "$RELEASE_BASE/chordmini_btc_170.onnx",
         sha256 = "a52b533301b5b8532e9528b88f463e3fa742b4b238e394195f55bf3a3f4b1f69",
         fileName = "chordmini_btc_170.onnx",
-        sizeBytes = 12_688_866L,
         approxSizeMb = 12,
     );
-
-    companion object {
-        fun findById(id: String?) = entries.firstOrNull { it.id == id }
-        fun fromId(id: String?) = findById(id) ?: BTC_LARGE
-    }
 }
 
 internal class ChordModelUnavailable(val model: ChordModel) :

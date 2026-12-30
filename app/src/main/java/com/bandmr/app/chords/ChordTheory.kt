@@ -128,11 +128,6 @@ data class ChordSymbol(
 
         fun formatId(id: Int, preferFlats: Boolean, noChordLabel: String = "N.C."): String =
             fromBtcId(id)?.format(preferFlats) ?: noChordLabel
-
-        fun transposeId(id: Int, semitones: Int): Int {
-            val chord = fromBtcId(id) ?: return id
-            return chord.transpose(semitones).btcId
-        }
     }
 }
 

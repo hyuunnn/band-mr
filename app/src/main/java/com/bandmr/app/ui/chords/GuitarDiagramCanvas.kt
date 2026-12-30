@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -403,11 +402,11 @@ internal fun HorizontalFretboardCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = mutedColor,
             )
+            val count = beatsInBar.coerceIn(1, 12)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (count > 8) 3.dp else 5.dp),
             ) {
-                val count = beatsInBar.coerceIn(2, 8)
                 for (b in 0 until count) {
                     val active = b == beatInBar
                     Box(
