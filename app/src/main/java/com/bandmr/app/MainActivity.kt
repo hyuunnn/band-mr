@@ -146,9 +146,9 @@ private fun BandMrNav(
     }
 
     val config = LocalConfiguration.current
-    val hideTopBar = route.startsWith("chords/") &&
-        config.screenWidthDp > config.screenHeightDp &&
+    val chordLandscapeSplit = config.screenWidthDp > config.screenHeightDp &&
         config.screenWidthDp >= 520
+    val hideTopBar = route.startsWith("chords/") && chordLandscapeSplit
 
     // 코드 악보↔튜너 크로스페이드 전환 시 서로의 onDispose가 keepScreenOn을 덮어쓰지 않도록
     // 현재 라우트 기준으로 한 곳에서만 화면 꺼짐 방지를 관리한다.
@@ -228,7 +228,7 @@ private fun BandMrNav(
                 val songId = entry.arguments?.getLong("songId") ?: 0L
                 ChordChartScreen(
                     songId = songId,
-                    topBarHidden = hideTopBar,
+                    landscapeSplit = chordLandscapeSplit,
                     onBack = { nav.navigateUp() },
                     onOpenSettings = { nav.navigate("settings") { launchSingleTop = true } },
                 )

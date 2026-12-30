@@ -51,7 +51,7 @@ object GuitarVoicings {
      * `barreFrom..barreTo`는 검지(1) 바레 범위.
      */
     private data class MovableShape(
-        val rootStringPitch: Int, // 6현 E=4, 5현 A=9, 4현 D=2
+        val rootStringPitch: Int, // fret == 0일 때 이 템플릿이 내는 코드의 루트 피치 클래스(0..11)
         val offsets: IntArray,
         val fingers: IntArray,
         val barreFrom: Int?,

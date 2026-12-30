@@ -307,4 +307,48 @@ class ChordAlignmentAndCodecTest {
         assertEquals(7L * ChordAnalyzer.HOP_44K, middleSegs[1].startFrame)
         assertEquals(17L * ChordAnalyzer.HOP_44K, middleSegs[1].endFrame)
     }
+
+    @Test
+    fun `buildMeasures는 초반 40ms 무음과 끝단 1ms 자투리를 흡수하되 250ms 실제 픽업은 보존한다`() {
+        val beat = PIPELINE_SAMPLE_RATE / 2L // 0.5s (120 BPM)
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        val gId = ChordSymbol(7, ChordQuality.MAJ).btcId
+
+        // MP3 프라이밍 무음 40ms 후 첫 다운비트 + 끝단 1ms 자투리
+        val priming = PIPELINE_SAMPLE_RATE * 40L / 1000L
+        val ticks = LongArray(8) { i -> priming + i * beat }
+        val downbeats = longArrayOf(ticks[0], ticks[4])
+        val grid = BeatGrid.fromPositions(
+            BeatGrid.encodePositions(ticks),
+            BeatGrid.encodePositions(downbeats),
+        )!!
+        val trailing1ms = PIPELINE_SAMPLE_RATE / 1000L
+        val total = ticks.last() + beat + trailing1ms
+        val segs = listOf(
+            ChordSegment(0L, ticks[4], cId),
+            ChordSegment(ticks[4], total, gId),
+        )
+        val measures = ChordAlignment.buildMeasures(segs, total, grid)
+        assertEquals(2, measures.size)
+        assertEquals(0L, measures.first().startFrame)
+        assertEquals(total, measures.last().endFrame)
+        assertEquals(4, measures[0].slots.size)
+        assertEquals(4, measures[1].slots.size)
+        assertEquals(cId, measures[0].slots[0].chordId)
+        assertEquals(gId, measures[1].slots[0].chordId)
+
+        // 실제 반박 픽업(250ms)은 별도 픽업 마디로 유지한다
+        val pickup = beat / 2L
+        val pickupTotal = pickup + beat * 4L
+        val pickupMeasures = ChordAlignment.buildMeasures(
+            segments = listOf(ChordSegment(0L, pickupTotal, cId)),
+            totalFrames = pickupTotal,
+            grid = BeatGrid.manual(120.0, pickup),
+        )
+        assertEquals(2, pickupMeasures.size)
+        assertEquals(1, pickupMeasures[0].slots.size)
+        assertEquals(0L, pickupMeasures[0].startFrame)
+        assertEquals(pickup, pickupMeasures[0].endFrame)
+        assertEquals(4, pickupMeasures[1].slots.size)
+    }
 }

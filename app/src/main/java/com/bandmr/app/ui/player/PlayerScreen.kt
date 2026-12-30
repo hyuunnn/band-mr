@@ -1408,7 +1408,7 @@ private fun ChordChartEntryButton(
                 )
             }
             Text(
-                text = if (analyzed) "열기" else "분석",
+                text = if (analyzed || analyzing) "열기" else "분석",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
             )

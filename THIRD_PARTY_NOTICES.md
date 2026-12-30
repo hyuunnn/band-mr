@@ -191,7 +191,7 @@ SOFTWARE.
 ## ChordMini / BTC-ISMIR19 (코드 분석 모델)
 
 코드 분석 모델(`releases/tag/model-v4`의 `chordmini_btc_170.onnx`, SHA-256 `a52b533301b5b8532e9528b88f463e3fa742b4b238e394195f55bf3a3f4b1f69`)은
-[ptnghia-j/ChordMini](https://github.com/ptnghia-j/ChordMini)(*Enhancing Automatic Chord Recognition via Pseudo-Labeling and Knowledge Distillation*, arXiv:2602.19778)의
+[ptnghia-j/ChordMini](https://github.com/ptnghia-j/ChordMini)(Enhancing Automatic Chord Recognition via Pseudo-Labeling and Knowledge Distillation, arXiv:2602.19778)의
 170종 BTC 연속학습 가중치(`checkpoints/btc_model_best.pth`, 아키텍처·교사 모델 기반:
 [jayg996/BTC-ISMIR19](https://github.com/jayg996/BTC-ISMIR19), ISMIR 2019)와 다중 옥타브 CQT 전처리를
 `tools/export_btc_onnx.py`로 ONNX 변환한 파일입니다.

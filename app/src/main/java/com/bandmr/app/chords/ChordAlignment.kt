@@ -53,8 +53,9 @@ object ChordAlignment {
         )
         if (effectiveTotal <= 0L || segments.isEmpty()) return emptyList()
 
-        val beatBounds = grid?.beatTimeline(effectiveTotal) ?: fallbackTimeline(effectiveTotal)
-        if (beatBounds.isEmpty()) return emptyList()
+        val rawBounds = grid?.beatTimeline(effectiveTotal) ?: fallbackTimeline(effectiveTotal)
+        if (rawBounds.isEmpty()) return emptyList()
+        val beatBounds = absorbGhostEdgeSlots(rawBounds)
 
         val measures = ArrayList<ChordMeasure>()
         var currentMeasureSlots = ArrayList<ChordBeatSlot>()
@@ -195,6 +196,38 @@ object ChordAlignment {
             if (slots[mid].startFrame <= frame) lo = mid else hi = mid - 1
         }
         return lo
+    }
+
+    private const val MAX_GHOST_EDGE_FRAMES = PIPELINE_SAMPLE_RATE * 80L / 1000L // 80ms
+
+    /**
+     * MP3/AAC 초반 프라이밍 무음(20~60ms)이나 곡 끝 반올림 자투리로 생기는 극단적으로 짧은
+     * 1슬롯 유령 마디/파편을 인접 슬롯에 흡수해 마디 번호·그리드 정렬 밀림을 방지한다.
+     * 실제 반박 픽업(예: 120 BPM 250ms)이나 다중 슬롯 인트로는 그대로 보존한다.
+     */
+    private fun absorbGhostEdgeSlots(raw: List<BeatGrid.BeatSlot>): List<BeatGrid.BeatSlot> {
+        if (raw.size < 2) return raw
+        val slots = ArrayList(raw)
+        val firstDur = slots[0].endFrame - slots[0].startFrame
+        val secondDur = slots[1].endFrame - slots[1].startFrame
+        if (slots[0].beatInBar != 0 &&
+            slots[1].beatInBar == 0 &&
+            firstDur < minOf(MAX_GHOST_EDGE_FRAMES, secondDur / 4)
+        ) {
+            slots[1] = slots[1].copy(startFrame = slots[0].startFrame)
+            slots.removeAt(0)
+        }
+        if (slots.size >= 2) {
+            val last = slots.last()
+            val prev = slots[slots.lastIndex - 1]
+            val lastDur = last.endFrame - last.startFrame
+            val prevDur = prev.endFrame - prev.startFrame
+            if (lastDur < minOf(MAX_GHOST_EDGE_FRAMES, prevDur / 4)) {
+                slots[slots.lastIndex - 1] = prev.copy(endFrame = last.endFrame)
+                slots.removeAt(slots.lastIndex)
+            }
+        }
+        return slots
     }
 
     private fun fallbackTimeline(totalFrames: Long): List<BeatGrid.BeatSlot> {

@@ -101,4 +101,30 @@ class ChordTheoryAndKeyTest {
         assertEquals(0, gRec.capo)
         assertEquals(1.0f, gRec.openRatio, 0.001f)
     }
+
+    @Test
+    fun `감화음·반감화음·증화음은 토닉 종지 보너스를 받지 않는다`() {
+        val bar = 2L * PIPELINE_SAMPLE_RATE
+        fun seg(i: Int, root: Int, q: ChordQuality) =
+            ChordSegment(i * bar, (i + 1) * bar, ChordSymbol(root, q).btcId)
+
+        // Bm7b5 - E7 - Am - Bm7b5 (A minor의 ii° - V7 - i 진행이 B minor로 오판되지 않아야 함)
+        val aMinorHalfDim = listOf(
+            seg(0, 11, ChordQuality.HDIM7),
+            seg(1, 4, ChordQuality.DOM7),
+            seg(2, 9, ChordQuality.MIN),
+            seg(3, 11, ChordQuality.HDIM7),
+        )
+        assertEquals(MusicalKey(9, isMinor = true), KeyEstimator.estimateKey(aMinorHalfDim))
+
+        // D6 - Dm6 - Csus2 는 모두 오픈 코드로 인식되어 카포 0이 100% 오픈 비중을 유지한다
+        val openExtras = listOf(
+            seg(0, 2, ChordQuality.MAJ6),
+            seg(1, 2, ChordQuality.MIN6),
+            seg(2, 0, ChordQuality.SUS2),
+        )
+        val rec = KeyEstimator.recommendCapo(openExtras)
+        assertEquals(0, rec.capo)
+        assertEquals(1.0f, rec.openRatio, 0.001f)
+    }
 }

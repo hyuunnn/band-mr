@@ -58,6 +58,7 @@ object KeyEstimator {
         7 to ChordQuality.MAJ7,
         9 to ChordQuality.MAJ7,
         // Sus2 / Sus4 open chords
+        0 to ChordQuality.SUS2,
         2 to ChordQuality.SUS2,
         9 to ChordQuality.SUS2,
         2 to ChordQuality.SUS4,
@@ -65,9 +66,11 @@ object KeyEstimator {
         9 to ChordQuality.SUS4,
         // Open 6th chords
         0 to ChordQuality.MAJ6,
+        2 to ChordQuality.MAJ6,
         4 to ChordQuality.MAJ6,
         7 to ChordQuality.MAJ6,
         9 to ChordQuality.MAJ6,
+        2 to ChordQuality.MIN6,
         4 to ChordQuality.MIN6,
         9 to ChordQuality.MIN6,
     )
@@ -119,10 +122,14 @@ object KeyEstimator {
                 val corr = pearsonRotated(pcWeights, profile, tonic)
                 val diatonicScore = diatonicFitScore(valid, totalDuration, tonic, isMinor)
                 var cadenceBonus = 0.0
-                if (firstChord != null && firstChord.root == tonic && firstChord.quality.isMinorLike == isMinor) {
+                if (firstChord != null && firstChord.root == tonic &&
+                    firstChord.quality.isStableTonic && firstChord.quality.isMinorLike == isMinor
+                ) {
                     cadenceBonus += 0.06
                 }
-                if (lastChord != null && lastChord.root == tonic && lastChord.quality.isMinorLike == isMinor) {
+                if (lastChord != null && lastChord.root == tonic &&
+                    lastChord.quality.isStableTonic && lastChord.quality.isMinorLike == isMinor
+                ) {
                     cadenceBonus += 0.10
                 }
                 val score = corr * 0.65 + diatonicScore * 0.35 + cadenceBonus
@@ -186,6 +193,12 @@ object KeyEstimator {
         )
     }
 
+    private val ChordQuality.isStableTonic: Boolean
+        get() = this != ChordQuality.DIM &&
+            this != ChordQuality.DIM7 &&
+            this != ChordQuality.HDIM7 &&
+            this != ChordQuality.AUG
+
     private fun diatonicFitScore(
         segments: List<ChordSegment>,
         totalDuration: Double,
@@ -197,9 +210,10 @@ object KeyEstimator {
             val chord = seg.symbol ?: continue
             val rel = PitchNames.normalize(chord.root - tonic)
             val minor = chord.quality.isMinorLike
+            val stableTonic = chord.quality.isStableTonic
             val weight = if (!isMinor) {
                 when {
-                    rel == 0 && !minor -> 1.35 // I
+                    rel == 0 && !minor && stableTonic -> 1.35 // I
                     rel == 5 && !minor -> 1.05 // IV
                     rel == 7 && !minor -> 1.15 // V
                     rel == 9 && minor -> 1.00 // vi
@@ -210,7 +224,7 @@ object KeyEstimator {
                 }
             } else {
                 when {
-                    rel == 0 && minor -> 1.35 // i
+                    rel == 0 && minor && stableTonic -> 1.35 // i
                     rel == 5 && minor -> 1.05 // iv
                     rel == 7 && !minor -> 1.15 // V / V7
                     rel == 7 && minor -> 0.90 // v

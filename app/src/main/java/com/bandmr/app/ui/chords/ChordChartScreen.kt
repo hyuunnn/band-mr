@@ -55,8 +55,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -95,8 +97,10 @@ import com.bandmr.app.ui.components.DesignBackdrop
 import com.bandmr.app.ui.components.StatusBadge
 import com.bandmr.app.ui.components.StudioPanel
 import com.bandmr.app.ui.player.PlayerSongState
+import com.bandmr.app.ui.player.displayDurationMs
 import com.bandmr.app.ui.player.rememberPlayerSongState
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -115,7 +119,7 @@ import kotlin.math.roundToInt
 @Composable
 fun ChordChartScreen(
     songId: Long,
-    topBarHidden: Boolean = false,
+    landscapeSplit: Boolean = false,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -163,8 +167,14 @@ fun ChordChartScreen(
 
     // 진입 시 컨트롤러가 이미 이 곡을 들고 있으면 비동기 DB 커밋 전 구 Room 값으로 되돌리지 않는다.
     val initialLive = remember(songId) { ctrl.liveParamsFor(songId) }
+    val initialSessionMix = remember(songId) { ctrl.sessionStemMixFor(songId) }
     val speedMutex = remember(songId) { Mutex() }
     var editedSpeed by remember(songId) { mutableStateOf(initialLive?.speed) }
+
+    // 프로세스 복원 등으로 코드 악보 화면에 바로 진입해도 AI OFF 보컬 제거 강도를 동기화한다.
+    LaunchedEffect(Unit) {
+        ctrl.setVocalStrength(Locator.settings.vocalStrength.first())
+    }
 
     // 알림 종료·백그라운드 분리 완료·AI 모드 전환·이탈 복귀 시 현재 편집값을 유지하며 엔진을 동기화한다.
     // 이미 같은 곡·모드·스템으로 활성/준비 중이면 라이브 엔진의 파라미터를 구 DB 값으로 덮어쓰지 않는다.
@@ -172,7 +182,7 @@ fun ChordChartScreen(
         val current = song ?: return@LaunchedEffect
         if (ctrl.isLoadedOrPreparingFor(current, aiOn)) return@LaunchedEffect
         val stems = Tier.findById(current.separatedTier)?.layout?.displayStems ?: Stem.entries
-        val savedMix = ctrl.sessionStemMixFor(current.id)
+        val savedMix = ctrl.sessionStemMixFor(current.id) ?: initialSessionMix
         val stemMix = StemMixState.restore(
             levelsPacked = current.stemGainsPacked,
             rememberedLevelsPacked = savedMix?.rememberedLevelsPacked ?: StemMixState.initialRemembered(current.stemGainsPacked),
@@ -182,6 +192,7 @@ fun ChordChartScreen(
         val activeLoopEnd = if (initialLive != null) initialLive.loopEndMs else current.loopEndMs
         val activeSpeed = editedSpeed ?: PlaybackSpeed.snap(current.speed)
         val activeSemitones = initialLive?.semitones ?: current.semitones
+        ctrl.updateSessionStemMix(current.id, stemMix.soloMask, stemMix.rememberedLevelsPacked)
         ctrl.setLoop(activeLoopStart, activeLoopEnd, apply = false)
         ctrl.ensureLoaded(
             current,
@@ -323,7 +334,11 @@ fun ChordChartScreen(
     LaunchedEffect(songId, savedRhythm, beatGrid, rhythmCompletedEpoch) {
         if (rhythmCompletedEpoch <= initialRhythmEpoch && ctrl.hasMetronomeFor(songId)) return@LaunchedEffect
         val rhythm = savedRhythm ?: return@LaunchedEffect
-        val grid = beatGrid ?: return@LaunchedEffect
+        val grid = beatGrid ?: if (rhythm.clickEnabled || rhythm.countInBeats > 0) {
+            BeatGrid.manual(BeatGrid.DEFAULT_BPM, rhythm.anchorFrame ?: 0L)
+        } else {
+            return@LaunchedEffect
+        }
         ctrl.setMetronome(
             songId,
             MetronomeSettings(
@@ -344,7 +359,7 @@ fun ChordChartScreen(
         savedChords?.musicalKey()
     }
 
-    val durationMs = if (loadedSongId == songId && loadedDurationMs > 0L) loadedDurationMs else s.durationMs
+    val durationMs = displayDurationMs(songId, loadedSongId, loadedDurationMs, s.durationMs)
     val totalFrames = durationMs * PIPELINE_SAMPLE_RATE / 1000L
     val measures = remember(segments, totalFrames, beatGrid) {
         ChordAlignment.buildMeasures(segments, totalFrames, beatGrid)
@@ -444,7 +459,6 @@ fun ChordChartScreen(
     val prepareAudioFailed = prepareFailedSongId == songId
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val landscapeSplit = maxWidth > maxHeight && maxWidth >= 520.dp
         val compactHeight = maxHeight < 600.dp
         val fretboardHeight = when {
             landscapeSplit -> 152.dp
@@ -604,7 +618,7 @@ fun ChordChartScreen(
                     !measuringBpmThisSong &&
                     modelState != ModelState.Checking &&
                     modelState !is ModelState.Downloading,
-                onBack = if (topBarHidden) onBack else null,
+                onBack = if (landscapeSplit) onBack else null,
                 onPlayPause = {
                     if (ctrl.currentSongId() == songId) ctrl.playPause()
                 },
@@ -736,7 +750,7 @@ private fun BpmRequiredNotice(
                 beatModelState is ModelState.Failed
             )
     val failedMessage = (rhythmStatus as? RhythmStatus.Failed)?.message
-    val showFailure = !missingModel && failedMessage != null
+    val showFailure = !measuring && !missingModel && failedMessage != null
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -796,11 +810,12 @@ private fun AnalyzeProgressCard(progress: Float, onCancel: () -> Unit) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     "코드와 원곡 키를 분석하고 있어요… ${(progress * 100).roundToInt()}%",
                     style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = onCancel) { Text("취소") }
             }
@@ -1018,13 +1033,14 @@ private fun MeasureGridSection(
     modifier: Modifier = Modifier,
 ) {
     // 재생 중 현재 마디가 바뀌면 자연스럽게 자동 스크롤 (사용자가 직접 드래그 중일 때는 방해하지 않음)
-    LaunchedEffect(activeMeasureIndex, playing) {
+    val bottomMarginPx = with(LocalDensity.current) { 16.dp.roundToPx() }
+    LaunchedEffect(activeMeasureIndex, playing, bottomMarginPx) {
         if (activeMeasureIndex < 0 || !playing) return@LaunchedEffect
         if (gridState.isScrollInProgress) return@LaunchedEffect
         val visible = gridState.layoutInfo.visibleItemsInfo
         val isComfortablyVisible = visible.any {
             it.index == activeMeasureIndex && it.offset.y >= 0 &&
-                it.offset.y + it.size.height <= gridState.layoutInfo.viewportEndOffset - 24
+                it.offset.y + it.size.height <= gridState.layoutInfo.viewportEndOffset - bottomMarginPx
         }
         if (!isComfortablyVisible) {
             val target = (activeMeasureIndex - 2).coerceAtLeast(0)
@@ -1077,16 +1093,40 @@ private fun MeasureCell(
         BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
     }
 
+    val runs = remember(measure, semitones, capo, preferFlats) {
+        buildList {
+            var idx = 0
+            while (idx < measure.slots.size) {
+                val startIdx = idx
+                val slot = measure.slots[startIdx]
+                idx++
+                while (idx < measure.slots.size && measure.slots[idx].continuation) {
+                    idx++
+                }
+                val symbol = ChordSymbol.fromBtcId(slot.chordId)
+                    ?.transpose(semitones)
+                    ?.capoShape(capo)
+                add(MeasureChordRun(startIdx, idx - startIdx, symbol?.format(preferFlats)))
+            }
+        }
+    }
+    val measureSummary = remember(runs) {
+        runs.joinToString(", ") { it.label ?: "코드 없음" }
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .semantics { contentDescription = "${measure.index + 1}마디, $measureSummary, 탭하여 이동" }
             .clickable(role = Role.Button, onClick = onClick),
         shape = MaterialTheme.shapes.small,
         color = bg,
         border = border,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier
+                .clearAndSetSemantics {}
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
@@ -1099,19 +1139,10 @@ private fun MeasureCell(
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                var idx = 0
-                while (idx < measure.slots.size) {
-                    val startIdx = idx
-                    val slot = measure.slots[startIdx]
-                    idx++
-                    while (idx < measure.slots.size && measure.slots[idx].continuation) {
-                        idx++
-                    }
-                    val span = idx - startIdx
-                    val symbol = ChordSymbol.fromBtcId(slot.chordId)
-                        ?.transpose(semitones)
-                        ?.capoShape(capo)
-                    val label = symbol?.format(preferFlats) ?: "—"
+                for (run in runs) {
+                    val startIdx = run.startIdx
+                    val span = run.span
+                    val label = run.label ?: "—"
 
                     if (span == 1) {
                         val isActiveBeat = startIdx == activeSlotIndex
@@ -1164,6 +1195,10 @@ private fun MeasureCell(
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                autoSize = TextAutoSize.StepBased(
+                                    minFontSize = 8.sp,
+                                    maxFontSize = MaterialTheme.typography.labelMedium.fontSize,
+                                ),
                                 color = if (isRunActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 softWrap = false,
@@ -1354,13 +1389,14 @@ private fun MiniStepperPill(
             Box(
                 modifier = Modifier
                     .width(28.dp)
-                    .fillMaxSize()
+                    .fillMaxHeight()
                     .semantics { contentDescription = minusDescription }
                     .clickable(enabled = minusEnabled, role = Role.Button, onClick = onMinus),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     "−",
+                    modifier = Modifier.clearAndSetSemantics {},
                     style = MaterialTheme.typography.titleMedium,
                     color = if (minusEnabled) activeColor else disabledColor,
                 )
@@ -1368,13 +1404,14 @@ private fun MiniStepperPill(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxSize()
+                    .fillMaxHeight()
                     .semantics { contentDescription = centerDescription }
                     .clickable(enabled = centerEnabled, role = Role.Button, onClick = onCenterClick),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     label,
+                    modifier = Modifier.clearAndSetSemantics {},
                     style = MaterialTheme.typography.labelMedium,
                     color = if (enabled) activeColor else disabledColor,
                     maxLines = 1,
@@ -1385,13 +1422,14 @@ private fun MiniStepperPill(
             Box(
                 modifier = Modifier
                     .width(28.dp)
-                    .fillMaxSize()
+                    .fillMaxHeight()
                     .semantics { contentDescription = plusDescription }
                     .clickable(enabled = plusEnabled, role = Role.Button, onClick = onPlus),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     "+",
+                    modifier = Modifier.clearAndSetSemantics {},
                     style = MaterialTheme.typography.titleMedium,
                     color = if (plusEnabled) activeColor else disabledColor,
                 )
@@ -1399,6 +1437,8 @@ private fun MiniStepperPill(
         }
     }
 }
+
+private data class MeasureChordRun(val startIdx: Int, val span: Int, val label: String?)
 
 private sealed interface OptionalLoadState<out T> {
     data object Loading : OptionalLoadState<Nothing>

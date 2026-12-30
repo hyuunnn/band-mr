@@ -78,7 +78,7 @@ internal fun HorizontalFretboardCard(
     val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
     val lineColor = MaterialTheme.colorScheme.outlineVariant
     val boardBg = MaterialTheme.colorScheme.surfaceContainerLow
-    val textMeasurer = rememberTextMeasurer(cacheSize = 32)
+    val textMeasurer = rememberTextMeasurer(cacheSize = 64)
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -205,19 +205,20 @@ internal fun HorizontalFretboardCard(
                             .fillMaxWidth()
                             .height(fretboardHeight),
                     ) {
+                        // 큰 시스템 글꼴 배율(1.5x~2.0x)에서도 지판 넥과 운지 점이 겹치지 않도록 물리 크기를 제한한다.
                         val stringLabelStyle = TextStyle(
                             color = mutedColor,
-                            fontSize = 10.5.sp,
+                            fontSize = minOf(10.5.sp.toPx(), 13.dp.toPx()).toSp(),
                             fontWeight = FontWeight.SemiBold,
                         )
                         val fretLabelStyle = TextStyle(
                             color = mutedColor,
-                            fontSize = 10.5.sp,
+                            fontSize = minOf(10.5.sp.toPx(), 13.dp.toPx()).toSp(),
                             fontWeight = FontWeight.Medium,
                         )
                         val capoLabelStyle = TextStyle(
                             color = primaryColor,
-                            fontSize = 9.sp,
+                            fontSize = minOf(9.sp.toPx(), 11.dp.toPx()).toSp(),
                             fontWeight = FontWeight.Bold,
                         )
                         val stringLabels = STRING_LABELS.map { textMeasurer.measure(it, style = stringLabelStyle) }
@@ -364,7 +365,9 @@ internal fun HorizontalFretboardCard(
                             fretLabelGap - 1.5.dp.toPx(),
                             8.5.dp.toPx(),
                         )
-                        val dotRadius = maxDotR.coerceAtLeast(4.5.dp.toPx())
+                        val hardMaxDotR = minOf(fretStep * 0.34f, stringStep * 0.44f)
+                            .coerceAtLeast(2.dp.toPx())
+                        val dotRadius = minOf(maxDotR.coerceAtLeast(4.5.dp.toPx()), hardMaxDotR)
 
                         // 바레 바 (세로 pill — 가로 지판이므로 프렛에 맞춰 세로로 연결)
                         val barreAbs = voicing.barreFret?.let { it + capo }
@@ -409,7 +412,7 @@ internal fun HorizontalFretboardCard(
                                     )
                                 }
                                 fret == 0 -> {
-                                    val ox = if (capo > 0 && (capo - startFret) in 1..VISIBLE_FRETS) {
+                                    val ox = if (showCapoInWindow) {
                                         leftPad + (capo - startFret - 0.5f) * fretStep
                                     } else {
                                         markerX
