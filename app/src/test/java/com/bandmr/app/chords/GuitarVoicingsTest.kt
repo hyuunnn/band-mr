@@ -1,6 +1,8 @@
 package com.bandmr.app.chords
 
+import com.bandmr.app.ui.chords.computeStartFret
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -67,5 +69,22 @@ class GuitarVoicingsTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `가로 지판 시작 프렛 계산은 오픈·카포·하이 포지션 모두 7프렛 창 안에 유지한다`() {
+        val openC = GuitarVoicings.forChord(ChordSymbol(0, ChordQuality.MAJ)).first()
+        assertEquals(0, computeStartFret(openC, capo = 0))
+        // 카포 6 + 오픈 C(프렛 7,8,9) -> 시작 프렛 5(표시 6..12프렛, 카포 6과 운지 모두 포함)
+        assertEquals(5, computeStartFret(openC, capo = 6))
+
+        // 카포 6 + 하이 바레(8..10 -> 절대 14..16프렛) -> 카포와 7프렛 이상 떨어져 있으므로 운지(14..16)가 잘리지 않게 13 시작
+        val highBarre = GuitarVoicing(
+            frets = intArrayOf(8, 10, 10, 9, 8, 8),
+            fingers = intArrayOf(1, 3, 4, 2, 1, 1),
+            barreFret = 8,
+            baseFret = 8,
+        )
+        assertEquals(13, computeStartFret(highBarre, capo = 6))
     }
 }

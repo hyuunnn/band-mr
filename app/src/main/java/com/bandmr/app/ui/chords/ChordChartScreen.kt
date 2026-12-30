@@ -230,9 +230,24 @@ fun ChordChartScreen(
         bpmNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
+    // 모델 다운로드 완료 후 설정에서 돌아오면 이전 미설치 오류 배너를 즉시 정리한다.
+    LaunchedEffect(songId, modelState, chordStatus) {
+        if (modelState == ModelState.Ready && chordStatus is ChordStatus.ModelUnavailable) {
+            Locator.chordAnalysis.clearError(songId)
+        }
+    }
+    LaunchedEffect(songId, beatModelState, rhythmStatus) {
+        if (beatModelState == ModelState.Ready && rhythmStatus is RhythmStatus.ModelUnavailable) {
+            Locator.rhythmAnalysis.clearError(songId)
+        }
+    }
+
     // BPM 분석 여부 (자동 분석 또는 수동 BPM 설정). 미분석 시 BeatAnalyzer를 자동 실행하지 않는다.
-    val detectedGrid = remember(savedRhythm?.beatPositions?.contentHashCode(), savedRhythm?.downbeatPositions?.contentHashCode()) {
-        savedRhythm?.beatPositions?.let { BeatGrid.fromPositions(it, savedRhythm?.downbeatPositions) }
+    val rhythmKey = remember(savedRhythm?.beatPositions, savedRhythm?.downbeatPositions) {
+        ChordBytesKey(savedRhythm?.beatPositions, savedRhythm?.downbeatPositions)
+    }
+    val detectedGrid = remember(rhythmKey) {
+        rhythmKey.first?.let { BeatGrid.fromPositions(it, rhythmKey.second) }
     }
     val hasBpmAnalysis = detectedGrid != null || savedRhythm?.manualBpm != null
     val beatGrid = remember(detectedGrid, savedRhythm?.manualBpm, savedRhythm?.anchorFrame) {
@@ -244,8 +259,11 @@ fun ChordChartScreen(
         }
     }
 
-    val segments = remember(savedChords?.segmentsBlob?.contentHashCode()) {
-        savedChords?.decodedSegments().orEmpty()
+    val segmentsKey = remember(savedChords?.segmentsBlob) {
+        ChordBytesKey(savedChords?.segmentsBlob, null)
+    }
+    val segments = remember(segmentsKey) {
+        segmentsKey.first?.let { savedChords?.decodedSegments() }.orEmpty()
     }
     val originalKey: MusicalKey? = remember(savedChords?.keyTonic, savedChords?.keyIsMinor) {
         savedChords?.musicalKey()
@@ -257,7 +275,15 @@ fun ChordChartScreen(
         ChordAlignment.buildMeasures(segments, totalFrames, beatGrid)
     }
 
-    // 카포 상태 (로컬 즉시 반영 + DB 저장)
+    // 배속·A-B 반복·카포는 빠른 연타 중 이전 Room 값이 되돌리지 않게 로컬 즉시 반영 + 비동기 DB 저장.
+    var localSpeed by remember(songId) { mutableStateOf(PlaybackSpeed.snap(s.speed)) }
+    LaunchedEffect(s.speed) { localSpeed = PlaybackSpeed.snap(s.speed) }
+    var localLoopStartMs by remember(songId) { mutableStateOf(s.loopStartMs) }
+    var localLoopEndMs by remember(songId) { mutableStateOf(s.loopEndMs) }
+    LaunchedEffect(s.loopStartMs, s.loopEndMs) {
+        localLoopStartMs = s.loopStartMs
+        localLoopEndMs = s.loopEndMs
+    }
     var localCapo by remember(songId) { mutableIntStateOf(savedChords?.capo ?: 0) }
     LaunchedEffect(savedChords?.capo) {
         savedChords?.capo?.let { localCapo = it.coerceIn(0, 11) }
@@ -504,7 +530,10 @@ fun ChordChartScreen(
 
             // 하단: 연주용 미니 컨트롤 (재생/일시정지, 배속, A-B 구간 반복, 카포)
             ChordMiniControlBar(
-                song = s,
+                songId = s.id,
+                speed = localSpeed,
+                loopStartMs = localLoopStartMs,
+                loopEndMs = localLoopEndMs,
                 durationMs = durationMs,
                 playing = playing,
                 capo = localCapo,
@@ -512,14 +541,16 @@ fun ChordChartScreen(
                 onBack = if (landscapeSplit) onBack else null,
                 onPlayPause = { ctrl.playPause() },
                 onStepSpeed = { deltaSteps ->
-                    val next = PlaybackSpeed.step(s.speed, deltaSteps)
-                    if (next != s.speed) {
+                    val next = PlaybackSpeed.step(localSpeed, deltaSteps)
+                    if (next != localSpeed) {
+                        localSpeed = next
                         ctrl.setSpeed(next)
                         Locator.appScope.launch { Locator.songDao.updateSpeed(songId, next) }
                     }
                 },
                 onResetSpeed = {
-                    if (s.speed != PlaybackSpeed.DEFAULT) {
+                    if (localSpeed != PlaybackSpeed.DEFAULT) {
+                        localSpeed = PlaybackSpeed.DEFAULT
                         ctrl.setSpeed(PlaybackSpeed.DEFAULT)
                         Locator.appScope.launch { Locator.songDao.updateSpeed(songId, PlaybackSpeed.DEFAULT) }
                     }
@@ -527,11 +558,15 @@ fun ChordChartScreen(
                 onSetLoopPoint = { isStart ->
                     val mark = ctrl.positionMs()
                     val clamped = PlaybackSkip.clamp(mark, durationMs)
-                    val (start, end) = PlaybackLoop.applyPoint(s.loopStartMs, s.loopEndMs, clamped, isStart)
+                    val (start, end) = PlaybackLoop.applyPoint(localLoopStartMs, localLoopEndMs, clamped, isStart)
+                    localLoopStartMs = start
+                    localLoopEndMs = end
                     ctrl.setLoop(start, end)
                     Locator.appScope.launch { Locator.songDao.updateLoop(songId, start, end) }
                 },
                 onClearLoop = {
+                    localLoopStartMs = null
+                    localLoopEndMs = null
                     ctrl.setLoop(null, null)
                     Locator.appScope.launch { Locator.songDao.updateLoop(songId, null, null) }
                 },
@@ -594,9 +629,11 @@ private fun BpmRequiredNotice(
     onCancelMeasure: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val missingModel = rhythmStatus is RhythmStatus.ModelUnavailable ||
-        beatModelState == ModelState.NotDownloaded ||
-        beatModelState is ModelState.Failed
+    val missingModel = beatModelState != ModelState.Ready && (
+        rhythmStatus is RhythmStatus.ModelUnavailable ||
+            beatModelState == ModelState.NotDownloaded ||
+            beatModelState is ModelState.Failed
+        )
     val failedMessage = (rhythmStatus as? RhythmStatus.Failed)?.message
 
     Surface(
@@ -1001,7 +1038,10 @@ private fun MeasureCell(
 
 @Composable
 private fun ChordMiniControlBar(
-    song: Song,
+    songId: Long,
+    speed: Float,
+    loopStartMs: Long?,
+    loopEndMs: Long?,
     durationMs: Long,
     playing: Boolean,
     capo: Int,
@@ -1014,10 +1054,10 @@ private fun ChordMiniControlBar(
     onClearLoop: () -> Unit,
     onStepCapo: (Int) -> Unit,
 ) {
-    val loopArmed = PlaybackLoop.isArmed(song.loopStartMs, song.loopEndMs) &&
-        (durationMs <= 0L || PlaybackLoop.startsInside(song.loopStartMs ?: 0L, durationMs))
-    val hasAnyLoopPoint = song.loopStartMs != null || song.loopEndMs != null
-    var loopExpanded by remember(song.id) { mutableStateOf(hasAnyLoopPoint) }
+    val loopArmed = PlaybackLoop.isArmed(loopStartMs, loopEndMs) &&
+        (durationMs <= 0L || PlaybackLoop.startsInside(loopStartMs ?: 0L, durationMs))
+    val hasAnyLoopPoint = loopStartMs != null || loopEndMs != null
+    var loopExpanded by remember(songId) { mutableStateOf(hasAnyLoopPoint) }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1059,7 +1099,7 @@ private fun ChordMiniControlBar(
 
                 // 배속 조절
                 MiniStepperPill(
-                    label = PlaybackSpeed.formatMultiplier(song.speed),
+                    label = PlaybackSpeed.formatMultiplier(speed),
                     enabled = true,
                     onMinus = { onStepSpeed(-1) },
                     onCenterClick = onResetSpeed,
@@ -1095,13 +1135,13 @@ private fun ChordMiniControlBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     CompactLoopChip(
-                        label = song.loopStartMs?.let { "A ${formatTime(it)}" } ?: "A 시작",
-                        active = song.loopStartMs != null,
+                        label = loopStartMs?.let { "A ${formatTime(it)}" } ?: "A 시작",
+                        active = loopStartMs != null,
                         onClick = { onSetLoopPoint(true) },
                     )
                     CompactLoopChip(
-                        label = song.loopEndMs?.let { "B ${formatTime(it)}" } ?: "B 끝",
-                        active = song.loopEndMs != null,
+                        label = loopEndMs?.let { "B ${formatTime(it)}" } ?: "B 끝",
+                        active = loopEndMs != null,
                         onClick = { onSetLoopPoint(false) },
                     )
                     if (loopArmed) {
@@ -1181,6 +1221,14 @@ private fun MiniStepperPill(
             }
         }
     }
+}
+
+private class ChordBytesKey(val first: ByteArray?, val second: ByteArray?) {
+    override fun equals(other: Any?): Boolean = other is ChordBytesKey &&
+        first.contentEquals(other.first) && second.contentEquals(other.second)
+
+    override fun hashCode(): Int =
+        31 * (first?.contentHashCode() ?: 0) + (second?.contentHashCode() ?: 0)
 }
 
 @Composable
