@@ -351,4 +351,31 @@ class ChordAlignmentAndCodecTest {
         assertEquals(pickup, pickupMeasures[0].endFrame)
         assertEquals(4, pickupMeasures[1].slots.size)
     }
+
+    @Test
+    fun `첫 박이 다운비트가 아니어도 초반 유령 조각을 흡수한다`() {
+        val beat = PIPELINE_SAMPLE_RATE / 2L // 0.5s (120 BPM)
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        val priming = PIPELINE_SAMPLE_RATE * 40L / 1000L
+        val ticks = LongArray(8) { i -> priming + i * beat }
+        // 첫 다운비트가 첫 박(ticks[0])이 아니어서 첫 박의 beatInBar가 3인 격자
+        val downbeats = longArrayOf(ticks[1], ticks[5])
+        val grid = BeatGrid.fromPositions(
+            BeatGrid.encodePositions(ticks),
+            BeatGrid.encodePositions(downbeats),
+        )!!
+        val total = ticks.last() + beat
+        val measures = ChordAlignment.buildMeasures(
+            segments = listOf(ChordSegment(0L, total, cId)),
+            totalFrames = total,
+            grid = grid,
+        )
+        assertEquals(3, measures.size)
+        assertEquals(0L, measures[0].startFrame)
+        assertEquals(1, measures[0].slots.size)
+        assertEquals(0L, measures[0].slots[0].startFrame)
+        assertEquals(ticks[1], measures[0].endFrame)
+        assertEquals(4, measures[1].slots.size)
+        assertEquals(3, measures[2].slots.size)
+    }
 }
