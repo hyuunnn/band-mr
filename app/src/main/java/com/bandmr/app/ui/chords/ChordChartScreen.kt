@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +94,7 @@ import com.bandmr.app.separation.SepBus
 import com.bandmr.app.separation.SepState
 import com.bandmr.app.separation.SepTask
 import com.bandmr.app.separation.SeparationService
+import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.ui.components.DesignBackdrop
 import com.bandmr.app.ui.components.StatusBadge
@@ -100,6 +102,7 @@ import com.bandmr.app.ui.components.StudioPanel
 import com.bandmr.app.ui.player.PlayerSongState
 import com.bandmr.app.ui.player.displayDurationMs
 import com.bandmr.app.ui.player.rememberPlayerSongState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -107,6 +110,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.roundToInt
 
 /**
@@ -182,7 +187,13 @@ fun ChordChartScreen(
     LaunchedEffect(song?.id, song?.separatedTier, song?.stemsDir, aiOn, releaseEpoch) {
         val current = song ?: return@LaunchedEffect
         if (ctrl.isLoadedOrPreparingFor(current, aiOn)) return@LaunchedEffect
-        val stems = Tier.findById(current.separatedTier)?.layout?.displayStems ?: Stem.entries
+        val layout = Tier.findById(current.separatedTier)?.layout
+            ?: if (current.isSeparated) {
+                current.stemsDir?.let { dir -> withContext(Dispatchers.IO) { StemFiles.detectLayout(File(dir)) } }
+            } else {
+                null
+            }
+        val stems = layout?.displayStems ?: Stem.entries
         val savedMix = ctrl.sessionStemMixFor(current.id) ?: initialSessionMix
         val stemMix = StemMixState.restore(
             levelsPacked = current.stemGainsPacked,
@@ -242,7 +253,7 @@ fun ChordChartScreen(
     }
 
     val s = song
-    if (s == null || !chordsLoaded) {
+    if (s == null || !chordsLoaded || !rhythmLoaded) {
         Box(Modifier.fillMaxSize()) {
             DesignBackdrop()
             Column(
@@ -461,6 +472,38 @@ fun ChordChartScreen(
     val voicingSelections = remember(songId) { mutableStateMapOf<Int, Int>() }
     // 세로↔가로 회전 시에도 마디 그리드 스크롤 위치를 유지하도록 분기 바깥에서 상태를 보유한다.
     val gridState = rememberLazyGridState()
+    var lastAlignedMeasure by remember(songId) { mutableIntStateOf(-1) }
+    var wasPlayingForScroll by remember(songId) { mutableStateOf(playing) }
+    val activeMeasureIndex = liveBeatState?.measureIndex ?: -1
+    val bottomMarginPx = with(LocalDensity.current) { 16.dp.roundToPx() }
+    LaunchedEffect(hasChords, activeMeasureIndex, playing, bottomMarginPx) {
+        if (!hasChords || activeMeasureIndex < 0) {
+            wasPlayingForScroll = playing
+            return@LaunchedEffect
+        }
+        val target = (activeMeasureIndex - 2).coerceAtLeast(0)
+        // 최초 진입(일시정지 포함) 시 현재 마디 위치로 즉시 정렬한다.
+        if (lastAlignedMeasure < 0) {
+            lastAlignedMeasure = activeMeasureIndex
+            wasPlayingForScroll = playing
+            gridState.scrollToItem(target)
+            return@LaunchedEffect
+        }
+        val measureChanged = activeMeasureIndex != lastAlignedMeasure
+        val resumedPlayback = playing && !wasPlayingForScroll
+        lastAlignedMeasure = activeMeasureIndex
+        wasPlayingForScroll = playing
+        if (!measureChanged && !resumedPlayback) return@LaunchedEffect
+        if (gridState.isScrollInProgress) return@LaunchedEffect
+        val visible = gridState.layoutInfo.visibleItemsInfo
+        val isComfortablyVisible = visible.any {
+            it.index == activeMeasureIndex && it.offset.y >= 0 &&
+                it.offset.y + it.size.height <= gridState.layoutInfo.viewportEndOffset - bottomMarginPx
+        }
+        if (!isComfortablyVisible) {
+            gridState.animateScrollToItem(target)
+        }
+    }
 
     val showBpmNotice = (rhythmLoaded && !hasBpmAnalysis) || measuringBpmThisSong
     val preparingAudio = preparingSongId == songId
@@ -522,12 +565,11 @@ fun ChordChartScreen(
             MeasureGridSection(
                 measures = measures,
                 gridState = gridState,
-                activeMeasureIndex = liveBeatState?.measureIndex ?: -1,
+                activeMeasureIndex = activeMeasureIndex,
                 activeSlotIndex = liveBeatState?.slotIndex ?: -1,
                 semitones = activeSemitones,
                 capo = localCapo,
                 preferFlats = preferFlatsShape,
-                playing = playing,
                 onSeekToMeasure = seekToMeasure,
                 contentPadding = contentPadding,
                 modifier = gridModifier,
@@ -1035,27 +1077,10 @@ private fun MeasureGridSection(
     semitones: Int,
     capo: Int,
     preferFlats: Boolean,
-    playing: Boolean,
     onSeekToMeasure: (ChordMeasure) -> Unit,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
     modifier: Modifier = Modifier,
 ) {
-    // 재생 중 현재 마디가 바뀌면 자연스럽게 자동 스크롤 (사용자가 직접 드래그 중일 때는 방해하지 않음)
-    val bottomMarginPx = with(LocalDensity.current) { 16.dp.roundToPx() }
-    LaunchedEffect(activeMeasureIndex, playing, bottomMarginPx) {
-        if (activeMeasureIndex < 0 || !playing) return@LaunchedEffect
-        if (gridState.isScrollInProgress) return@LaunchedEffect
-        val visible = gridState.layoutInfo.visibleItemsInfo
-        val isComfortablyVisible = visible.any {
-            it.index == activeMeasureIndex && it.offset.y >= 0 &&
-                it.offset.y + it.size.height <= gridState.layoutInfo.viewportEndOffset - bottomMarginPx
-        }
-        if (!isComfortablyVisible) {
-            val target = (activeMeasureIndex - 2).coerceAtLeast(0)
-            gridState.animateScrollToItem(target)
-        }
-    }
-
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         state = gridState,

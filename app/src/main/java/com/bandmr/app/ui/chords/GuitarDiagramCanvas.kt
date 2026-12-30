@@ -28,8 +28,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -130,17 +130,24 @@ internal fun HorizontalFretboardCard(
                 }
             }
 
+            val fretboardDescription = buildString {
+                append(
+                    when {
+                        voicing == null -> "코드 없음"
+                        voicingCount > 1 -> "$chordName 가로 기타 지판, 보이싱 ${voicingIndex + 1} / $voicingCount, 탭하여 대체 보이싱 전환"
+                        else -> "$chordName 가로 기타 지판"
+                    },
+                )
+                if (nextChordName != null) {
+                    append(", 다음 $nextChordName")
+                    if (beatsUntilNext != null) append(" ${beatsUntilNext}박 후")
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .semantics {
-                        contentDescription = when {
-                            voicing == null -> "코드 없음"
-                            voicingCount > 1 -> "$chordName 가로 기타 지판, 보이싱 ${voicingIndex + 1} / $voicingCount, 탭하여 대체 보이싱 전환"
-                            else -> "$chordName 가로 기타 지판"
-                        }
-                    }
-                    .clickable(enabled = voicingCount > 1, role = Role.Button, onClick = onCycleVoicing),
+                    .clickable(enabled = voicingCount > 1, role = Role.Button, onClick = onCycleVoicing)
+                    .clearAndSetSemantics { contentDescription = fretboardDescription },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 // 현재 코드(대형) + 다음 코드 예고 칩
@@ -491,15 +498,17 @@ internal fun HorizontalFretboardCard(
                         }
                     }
                 }
-
-                LinearProgressIndicator(
-                    progress = slotProgress,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(CircleShape),
-                )
             }
+
+            // 60fps 박 진행바는 클릭 지판 시맨틱 바깥에 두어 TalkBack 노드를 매 프레임 무효화하지 않는다.
+            LinearProgressIndicator(
+                progress = slotProgress,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .clearAndSetSemantics {},
+            )
         }
     }
 }

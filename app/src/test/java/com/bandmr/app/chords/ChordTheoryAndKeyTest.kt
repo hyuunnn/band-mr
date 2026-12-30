@@ -144,4 +144,38 @@ class ChordTheoryAndKeyTest {
         assertEquals(0, rec.capo)
         assertEquals(1.0f, rec.openRatio, 0.001f)
     }
+
+    @Test
+    fun `단조 진행의 sus2·sus4와 양 끝 0_3초 잔향 잡음이 원곡 키를 뒤집지 않는다`() {
+        val bar = 2L * PIPELINE_SAMPLE_RATE
+        fun seg(start: Long, dur: Long, root: Int, q: ChordQuality) =
+            ChordSegment(start, start + dur, ChordSymbol(root, q).btcId)
+
+        // Asus4 - Am - E7 - Asus4 (A minor가 동명장조 A Major로 뒤집히지 않아야 함)
+        val aMinorSus = listOf(
+            seg(0 * bar, bar, 9, ChordQuality.SUS4),
+            seg(1 * bar, bar, 9, ChordQuality.MIN),
+            seg(2 * bar, bar, 4, ChordQuality.DOM7),
+            seg(3 * bar, bar, 9, ChordQuality.SUS4),
+        )
+        assertEquals(MusicalKey(9, isMinor = true), KeyEstimator.estimateKey(aMinorSus))
+
+        // 64초 C-G-Am-F 진행 양 끝에 0.28초(3프레임) Am 잔향 파편이 붙어도 C Major 유지
+        val glitch = 3L * ChordAnalyzer.HOP_44K // ~0.28s
+        val prog = ArrayList<ChordSegment>()
+        var cursor = 0L
+        prog.add(seg(cursor, glitch, 9, ChordQuality.MIN)); cursor += glitch
+        repeat(8) {
+            for ((root, q) in listOf(
+                0 to ChordQuality.MAJ,
+                7 to ChordQuality.MAJ,
+                9 to ChordQuality.MIN,
+                5 to ChordQuality.MAJ,
+            )) {
+                prog.add(seg(cursor, bar, root, q)); cursor += bar
+            }
+        }
+        prog.add(seg(cursor, glitch, 9, ChordQuality.MIN))
+        assertEquals(MusicalKey(0, isMinor = false), KeyEstimator.estimateKey(prog))
+    }
 }

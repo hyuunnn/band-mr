@@ -1,5 +1,6 @@
 package com.bandmr.app.chords
 
+import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import kotlin.math.sqrt
 
 /** 카포 자동 추천 결과. */
@@ -110,8 +111,9 @@ object KeyEstimator {
         }
         if (totalDuration <= 0.0) return null
 
-        val firstChord = valid.first().symbol
-        val lastChord = valid.last().symbol
+        // 페이드인·아웃 잔향에서 생기는 짧은 파편(0.5초 미만)은 종지 보너스 후보에서 제외한다.
+        val firstChord = valid.firstOrNull { it.durationFrames >= MIN_CADENCE_FRAMES }?.symbol
+        val lastChord = valid.lastOrNull { it.durationFrames >= MIN_CADENCE_FRAMES }?.symbol
 
         var bestKey = MusicalKey(0, false)
         var bestScore = Double.NEGATIVE_INFINITY
@@ -193,11 +195,20 @@ object KeyEstimator {
         )
     }
 
+    private const val MIN_CADENCE_FRAMES = PIPELINE_SAMPLE_RATE / 2L // 0.5s
+
+    private val MAJOR_SCALE_PCS = setOf(0, 2, 4, 5, 7, 9, 11)
+    private val MINOR_SCALE_PCS = setOf(0, 2, 3, 5, 7, 8, 10)
+
+    private val ChordQuality.isSuspended: Boolean
+        get() = this == ChordQuality.SUS2 || this == ChordQuality.SUS4
+
     private val ChordQuality.isStableTonic: Boolean
         get() = this != ChordQuality.DIM &&
             this != ChordQuality.DIM7 &&
             this != ChordQuality.HDIM7 &&
-            this != ChordQuality.AUG
+            this != ChordQuality.AUG &&
+            !isSuspended
 
     private val ChordQuality.isDiminishedLike: Boolean
         get() = this == ChordQuality.DIM ||
@@ -210,6 +221,7 @@ object KeyEstimator {
         tonic: Int,
         isMinor: Boolean,
     ): Double {
+        val scalePcs = if (isMinor) MINOR_SCALE_PCS else MAJOR_SCALE_PCS
         var score = 0.0
         for (seg in segments) {
             val chord = seg.symbol ?: continue
@@ -217,7 +229,17 @@ object KeyEstimator {
             val minor = chord.quality.isMinorLike
             val regular = chord.quality.isStableTonic
             val diminished = chord.quality.isDiminishedLike
-            val weight = if (!isMinor) {
+            val weight = if (chord.quality.isSuspended) {
+                // 3음이 없는 sus2/sus4는 장·단조 중립 화음이므로 구성음이 음계 안에 드는지만 대칭 판정한다.
+                val allInScale = chord.quality.intervals.all { interval ->
+                    PitchNames.normalize(rel + interval) in scalePcs
+                }
+                when {
+                    !allInScale -> -0.25
+                    rel == 0 || rel == 7 -> 0.90
+                    else -> 0.75
+                }
+            } else if (!isMinor) {
                 when {
                     rel == 0 && !minor && regular -> 1.35 // I
                     rel == 5 && !minor && regular -> 1.05 // IV
