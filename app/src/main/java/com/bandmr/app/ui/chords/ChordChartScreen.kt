@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.bandmr.app.Locator
 import com.bandmr.app.R
 import com.bandmr.app.audio.BeatGrid
@@ -1130,8 +1132,11 @@ private fun MeasureCell(
                         ) {
                             Text(
                                 text = label,
-                                style = (if (label.length >= 5) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium)
-                                    .copy(fontWeight = FontWeight.SemiBold),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                autoSize = TextAutoSize.StepBased(
+                                    minFontSize = 8.sp,
+                                    maxFontSize = MaterialTheme.typography.labelMedium.fontSize,
+                                ),
                                 color = if (isActiveBeat) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 softWrap = false,
