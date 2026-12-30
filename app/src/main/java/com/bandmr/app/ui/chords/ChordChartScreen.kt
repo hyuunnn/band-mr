@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -81,6 +82,7 @@ import com.bandmr.app.chords.MusicalKey
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.Stem
 import com.bandmr.app.data.StemMixState
+import com.bandmr.app.playback.PlaybackService
 import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.rhythm.RhythmStatus
 import com.bandmr.app.separation.ModelState
@@ -157,16 +159,18 @@ fun ChordChartScreen(
         }
     }
 
-    // 이 화면에서 조작한 배속·A-B 반복은 엔진 재준비와 늦은 Room 방출에서도 우선 유지한다.
+    // 진입 시 컨트롤러가 이미 이 곡을 들고 있으면 비동기 DB 커밋 전 구 Room 값으로 되돌리지 않는다.
+    val initialLive = remember(songId) { ctrl.liveParamsFor(songId) }
     val speedMutex = remember(songId) { Mutex() }
-    var editedSpeed by remember(songId) { mutableStateOf<Float?>(null) }
+    var editedSpeed by remember(songId) { mutableStateOf(initialLive?.speed) }
     val loopMutex = remember(songId) { Mutex() }
-    var editedLoop by remember(songId) { mutableStateOf<Pair<Long?, Long?>?>(null) }
+    var editedLoop by remember(songId) { mutableStateOf(initialLive?.let { it.loopStartMs to it.loopEndMs }) }
 
     // 알림 종료·백그라운드 분리 완료·AI 모드 전환·이탈 복귀 시 현재 편집값을 유지하며 엔진을 동기화한다.
-    // PlayerController.ensureLoaded 자체가 동일 구성이면 엔진을 재로드하지 않는다.
+    // 이미 같은 곡·모드·스템으로 활성/준비 중이면 라이브 엔진의 파라미터를 구 DB 값으로 덮어쓰지 않는다.
     LaunchedEffect(song?.id, song?.separatedTier, song?.stemsDir, aiOn, releaseEpoch) {
         val current = song ?: return@LaunchedEffect
+        if (ctrl.isLoadedOrPreparingFor(current, aiOn)) return@LaunchedEffect
         val stems = Tier.findById(current.separatedTier)?.layout?.displayStems ?: Stem.entries
         val savedMix = ctrl.sessionStemMixFor(current.id)
         val stemMix = StemMixState.restore(
@@ -177,14 +181,30 @@ fun ChordChartScreen(
         val activeLoopStart = if (editedLoop != null) editedLoop!!.first else current.loopStartMs
         val activeLoopEnd = if (editedLoop != null) editedLoop!!.second else current.loopEndMs
         val activeSpeed = editedSpeed ?: PlaybackSpeed.snap(current.speed)
+        val activeSemitones = ctrl.liveParamsFor(current.id)?.semitones ?: current.semitones
         ctrl.setLoop(activeLoopStart, activeLoopEnd, apply = false)
         ctrl.ensureLoaded(
             current,
             aiOn,
             stemMix.effectiveLevelsPacked(stems, aiSeparated = aiOn && current.isSeparated),
-            current.semitones,
+            activeSemitones,
             activeSpeed,
         )
+    }
+
+    val playbackNotifPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted && ctrl.isPlaying.value) PlaybackService.start(Locator.context)
+    }
+    LaunchedEffect(playing) {
+        if (!playing) return@LaunchedEffect
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            Locator.context, Manifest.permission.POST_NOTIFICATIONS,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            playbackNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     val analyzeNotifPermission = rememberLauncherForActivityResult(
@@ -418,6 +438,8 @@ fun ChordChartScreen(
 
     // 코드별 선택 보이싱 인덱스 기억 (탭하여 대체 보이싱 전환)
     val voicingSelections = remember(songId) { mutableStateMapOf<Int, Int>() }
+    // 세로↔가로 회전 시에도 마디 그리드 스크롤 위치를 유지하도록 분기 바깥에서 상태를 보유한다.
+    val gridState = rememberLazyGridState()
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscapeSplit = maxWidth > maxHeight && maxWidth >= 520.dp
@@ -492,6 +514,7 @@ fun ChordChartScreen(
 
                     MeasureGridSection(
                         measures = measures,
+                        gridState = gridState,
                         activeMeasureIndex = liveBeatState?.measureIndex ?: -1,
                         activeSlotIndex = liveBeatState?.slotIndex ?: -1,
                         semitones = s.semitones,
@@ -605,6 +628,7 @@ fun ChordChartScreen(
                     // 중앙: 마디별 코드 악보 그리드 (현재 마디 하이라이트 + 자동 스크롤 + 탭 시크)
                     MeasureGridSection(
                         measures = measures,
+                        gridState = gridState,
                         activeMeasureIndex = liveBeatState?.measureIndex ?: -1,
                         activeSlotIndex = liveBeatState?.slotIndex ?: -1,
                         semitones = s.semitones,
@@ -1000,6 +1024,7 @@ private fun LiveChordHeroSection(
 @Composable
 private fun MeasureGridSection(
     measures: List<ChordMeasure>,
+    gridState: LazyGridState,
     activeMeasureIndex: Int,
     activeSlotIndex: Int,
     semitones: Int,
@@ -1010,8 +1035,6 @@ private fun MeasureGridSection(
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
     modifier: Modifier = Modifier,
 ) {
-    val gridState = rememberLazyGridState()
-
     // 재생 중 현재 마디가 바뀌면 자연스럽게 자동 스크롤 (사용자가 직접 드래그 중일 때는 방해하지 않음)
     LaunchedEffect(activeMeasureIndex, playing) {
         if (activeMeasureIndex < 0 || !playing) return@LaunchedEffect

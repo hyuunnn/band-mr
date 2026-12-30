@@ -433,6 +433,22 @@ class PlayerParametersTest {
         val loopEndMs: Long?,
     )
 
+    @Test
+    fun `라이브 컨트롤러 초기 파라미터가 커밋 전 구 Room 배속·반복값을 우선한다`() = runTest {
+        val staleDb = song().copy(semitones = 0, speed = 1.0f, loopStartMs = 1_000L, loopEndMs = 5_000L)
+        val params = PlayerParameters(
+            song = staleDb,
+            initialSemitones = 2,
+            initialSpeed = 0.75f,
+            initialLoopStartMs = null,
+            initialLoopEndMs = null,
+        )
+        assertEquals(2, params.semitones)
+        assertEquals(0.75f, params.speed, 0.0001f)
+        assertNull(params.loopStartMs)
+        assertNull(params.loopEndMs)
+    }
+
     private fun song(id: Long = 1) = Song(
         id = id, title = "test", uri = "file:///song.wav", durationMs = 60_000,
         separatedTier = Tier.DEMUCS_6.id, stemsDir = "/stems/$id",

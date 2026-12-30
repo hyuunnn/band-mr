@@ -143,6 +143,7 @@ fun PlayerScreen(
     // 알림 '종료'로 해제된 엔진도 현재 편집값으로 다시 준비한다.
     val releaseEpoch by ctrl.releaseEpoch.collectAsState()
     val savedSessionMix = remember(song?.id) { song?.let { ctrl.sessionStemMixFor(it.id) } }
+    val liveParams = remember(song?.id) { song?.let { ctrl.liveParamsFor(it.id) } }
     val parameters = rememberPlayerParameters(
         song = song,
         aiOn = aiOn,
@@ -150,6 +151,10 @@ fun PlayerScreen(
         initialSoloMask = savedSessionMix?.soloMask ?: 0,
         initialRememberedLevelsPacked = savedSessionMix?.rememberedLevelsPacked
             ?: StemMixState.initialRemembered(song?.stemGainsPacked ?: Stem.DEFAULT_PACKED),
+        initialSemitones = liveParams?.semitones ?: (song?.semitones ?: 0),
+        initialSpeed = liveParams?.speed ?: PlaybackSpeed.snap(song?.speed ?: PlaybackSpeed.DEFAULT),
+        initialLoopStartMs = if (liveParams != null) liveParams.loopStartMs else song?.loopStartMs,
+        initialLoopEndMs = if (liveParams != null) liveParams.loopEndMs else song?.loopEndMs,
     ) { s, current ->
         val stems = Tier.findById(s.separatedTier)?.layout?.displayStems ?: Stem.entries
         val prunedMix = current.stemMix.pruneSolo(stems)

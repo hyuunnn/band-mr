@@ -51,6 +51,7 @@ class TransferService : Service() {
                 YouTubeImport.state,
                 Locator.modelManager.states,
                 Locator.beatModels.states,
+                Locator.chordModels.states,
                 Locator.exportTasks.states.map { states -> states.values.any { it.running } }.distinctUntilChanged(),
                 ::transferNotice,
             )
@@ -70,6 +71,7 @@ class TransferService : Service() {
             YouTubeImport.state.value,
             Locator.modelManager.states.value,
             Locator.beatModels.states.value,
+            Locator.chordModels.states.value,
             exporting = Locator.exportTasks.states.value.values.any { it.running },
         )
         try {

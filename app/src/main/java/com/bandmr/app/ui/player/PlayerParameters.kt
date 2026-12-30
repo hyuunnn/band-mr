@@ -21,6 +21,10 @@ internal class PlayerParameters(
     song: Song?,
     initialSoloMask: Int = 0,
     initialRememberedLevelsPacked: Long = StemMixState.initialRemembered(song?.stemGainsPacked ?: Stem.DEFAULT_PACKED),
+    initialSemitones: Int = song?.semitones ?: 0,
+    initialSpeed: Float = PlaybackSpeed.snap(song?.speed ?: PlaybackSpeed.DEFAULT),
+    initialLoopStartMs: Long? = song?.loopStartMs,
+    initialLoopEndMs: Long? = song?.loopEndMs,
 ) {
     var stemMix by mutableStateOf(
         StemMixState.restore(
@@ -29,10 +33,10 @@ internal class PlayerParameters(
             soloMask = initialSoloMask,
         ),
     )
-    var semitones by mutableIntStateOf(song?.semitones ?: 0)
-    var speed by mutableFloatStateOf(PlaybackSpeed.snap(song?.speed ?: PlaybackSpeed.DEFAULT))
-    var loopStartMs by mutableStateOf(song?.loopStartMs)
-    var loopEndMs by mutableStateOf(song?.loopEndMs)
+    var semitones by mutableIntStateOf(initialSemitones)
+    var speed by mutableFloatStateOf(PlaybackSpeed.snap(initialSpeed))
+    var loopStartMs by mutableStateOf(initialLoopStartMs)
+    var loopEndMs by mutableStateOf(initialLoopEndMs)
 }
 
 /**
@@ -46,10 +50,22 @@ internal fun rememberPlayerParameters(
     releaseEpoch: Int,
     initialSoloMask: Int = 0,
     initialRememberedLevelsPacked: Long = StemMixState.initialRemembered(song?.stemGainsPacked ?: Stem.DEFAULT_PACKED),
+    initialSemitones: Int = song?.semitones ?: 0,
+    initialSpeed: Float = PlaybackSpeed.snap(song?.speed ?: PlaybackSpeed.DEFAULT),
+    initialLoopStartMs: Long? = song?.loopStartMs,
+    initialLoopEndMs: Long? = song?.loopEndMs,
     load: (Song, PlayerParameters) -> Unit,
 ): PlayerParameters {
     val parameters = remember(song?.id) {
-        PlayerParameters(song, initialSoloMask, initialRememberedLevelsPacked)
+        PlayerParameters(
+            song = song,
+            initialSoloMask = initialSoloMask,
+            initialRememberedLevelsPacked = initialRememberedLevelsPacked,
+            initialSemitones = initialSemitones,
+            initialSpeed = initialSpeed,
+            initialLoopStartMs = initialLoopStartMs,
+            initialLoopEndMs = initialLoopEndMs,
+        )
     }
     LaunchedEffect(song?.id, song?.separatedTier, song?.stemsDir, aiOn, releaseEpoch) {
         song?.let { load(it, parameters) }

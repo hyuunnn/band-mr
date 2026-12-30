@@ -1,5 +1,6 @@
 package com.bandmr.app.transfer
 
+import com.bandmr.app.chords.ChordModel
 import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.separation.ModelState
 import com.bandmr.app.separation.Tier
@@ -42,6 +43,7 @@ internal fun transferNotice(
     importState: ImportState,
     models: Map<Tier, ModelState>,
     beatModels: Map<BeatModel, ModelState> = emptyMap(),
+    chordModels: Map<ChordModel, ModelState> = emptyMap(),
     exporting: Boolean = false,
 ): TransferNotice {
     val items = buildList {
@@ -73,6 +75,11 @@ internal fun transferNotice(
             val state = beatModels[model] as? ModelState.Downloading ?: return@forEach
             val pct = (state.progress * 100).toInt().coerceIn(0, 100)
             add(TransferNotice("${model.label} BPM 모델 다운로드", "$pct%", pct))
+        }
+        ChordModel.entries.forEach { model ->
+            val state = chordModels[model] as? ModelState.Downloading ?: return@forEach
+            val pct = (state.progress * 100).toInt().coerceIn(0, 100)
+            add(TransferNotice("${model.label} 코드 모델 다운로드", "$pct%", pct))
         }
     }
     return when (items.size) {

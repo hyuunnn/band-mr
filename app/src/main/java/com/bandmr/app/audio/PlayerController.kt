@@ -547,6 +547,14 @@ class PlayerController(private val context: Context) {
         val rememberedLevelsPacked: Long,
     )
 
+    /** 현재 컨트롤러에 적용 중인 곡별 재생 파라미터(비동기 DB 저장 전 화면 전환 시 구값 되돌림 방지). */
+    internal data class LivePlaybackParams(
+        val semitones: Int,
+        val speed: Float,
+        val loopStartMs: Long?,
+        val loopEndMs: Long?,
+    )
+
     @Volatile
     private var sessionStemMix: SessionStemMix? = null
 
@@ -556,6 +564,28 @@ class PlayerController(private val context: Context) {
     internal fun updateSessionStemMix(songId: Long, soloMask: Int, rememberedLevelsPacked: Long) {
         sessionStemMix = SessionStemMix(songId, soloMask, rememberedLevelsPacked)
     }
+
+    internal fun liveParamsFor(songId: Long): LivePlaybackParams? =
+        if (currentSong?.id == songId) {
+            LivePlaybackParams(
+                semitones = lastSemitones,
+                speed = lastSpeed,
+                loopStartMs = lastLoopStartMs,
+                loopEndMs = lastLoopEndMs,
+            )
+        } else {
+            null
+        }
+
+    internal fun isLoadedOrPreparingFor(song: Song, aiOn: Boolean): Boolean =
+        (active != null || preparingSongId.value == song.id) && !shouldReloadEngine(
+            currentSong?.id,
+            aiMode,
+            currentSong?.separatedTier,
+            currentSong?.stemsDir,
+            song,
+            aiOn && song.isSeparated,
+        )
 
     /** 현재 로드된 곡 id (곡 삭제 시 재생 중 여부 판별용) */
     fun currentSongId(): Long? = currentSong?.id
