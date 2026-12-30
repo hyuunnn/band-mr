@@ -104,26 +104,16 @@ interface SongChordsDao {
 
     @Query(
         """
-        INSERT OR IGNORE INTO song_chords (songId, segmentsBlob, keyTonic, keyIsMinor, analyzedModel, capo)
+        INSERT INTO song_chords (songId, segmentsBlob, keyTonic, keyIsMinor, analyzedModel, capo)
         SELECT id, :segmentsBlob, :keyTonic, :keyIsMinor, :analyzedModel, 0 FROM songs WHERE id = :songId
+        ON CONFLICT(songId) DO UPDATE SET
+            segmentsBlob = excluded.segmentsBlob,
+            keyTonic = excluded.keyTonic,
+            keyIsMinor = excluded.keyIsMinor,
+            analyzedModel = excluded.analyzedModel
         """,
     )
-    suspend fun insertIfAbsent(
-        songId: Long,
-        segmentsBlob: ByteArray,
-        keyTonic: Int?,
-        keyIsMinor: Boolean,
-        analyzedModel: String,
-    )
-
-    @Query(
-        """
-        UPDATE song_chords
-        SET segmentsBlob = :segmentsBlob, keyTonic = :keyTonic, keyIsMinor = :keyIsMinor, analyzedModel = :analyzedModel
-        WHERE songId = :songId
-        """,
-    )
-    suspend fun updateAnalysis(
+    suspend fun upsertAnalysis(
         songId: Long,
         segmentsBlob: ByteArray,
         keyTonic: Int?,

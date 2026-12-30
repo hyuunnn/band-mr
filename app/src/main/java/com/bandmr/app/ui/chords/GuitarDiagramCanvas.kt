@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,7 +42,8 @@ import com.bandmr.app.ui.components.StudioPanel
 private const val NUM_STRINGS = 6
 private const val VISIBLE_FRETS = 7
 private val STRING_LABELS = arrayOf("e", "B", "G", "D", "A", "E") // 상단 1현(고음 e) → 하단 6현(저음 E)
-private val SINGLE_INLAY_FRETS = setOf(3, 5, 7, 9, 15)
+private val SINGLE_INLAY_FRETS = setOf(3, 5, 7, 9, 15, 17, 19, 21)
+private val DOUBLE_INLAY_FRETS = setOf(12, 24)
 
 /**
  * 가로 기타 지판(Fretboard) 스튜디오 패널.
@@ -76,17 +78,20 @@ internal fun HorizontalFretboardCard(
     val boardBg = MaterialTheme.colorScheme.surfaceContainerLow
     val textMeasurer = rememberTextMeasurer(cacheSize = 32)
 
-    StudioPanel(
-        modifier = modifier
-            .semantics {
-                contentDescription = if (voicing != null) {
-                    "$chordName 가로 기타 지판, 보이싱 ${voicingIndex + 1} / $voicingCount, 탭하여 대체 보이싱 전환"
-                } else {
-                    "코드 없음"
+    StudioPanel(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics {
+                    contentDescription = when {
+                        voicing == null -> "코드 없음"
+                        voicingCount > 1 -> "$chordName 가로 기타 지판, 보이싱 ${voicingIndex + 1} / $voicingCount, 탭하여 대체 보이싱 전환"
+                        else -> "$chordName 가로 기타 지판"
+                    }
                 }
-            }
-            .clickable(enabled = voicingCount > 1, role = Role.Button, onClick = onCycleVoicing),
-    ) {
+                .clickable(enabled = voicingCount > 1, role = Role.Button, onClick = onCycleVoicing),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
         // 상단: 현재 코드(대형) + 실음/튜닝 라벨 + 다음 코드 예고 칩
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -159,15 +164,46 @@ internal fun HorizontalFretboardCard(
             }
         } else {
             val startFret = computeStartFret(voicing, capo)
+            val showCapoInWindow = capo > 0 && (capo - startFret) in 1..VISIBLE_FRETS
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(fretboardHeight),
             ) {
-                val leftPad = 28.dp.toPx()
+                val stringLabelStyle = TextStyle(
+                    color = mutedColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val fretLabelStyle = TextStyle(
+                    color = mutedColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                val capoLabelStyle = TextStyle(
+                    color = primaryColor,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                val stringLabels = STRING_LABELS.map { textMeasurer.measure(it, style = stringLabelStyle) }
+                val maxStringLabelW = stringLabels.maxOf { it.size.width }.toFloat()
+                val fretSampleH = textMeasurer.measure("12", style = fretLabelStyle).size.height.toFloat()
+                val capoLabel = if (showCapoInWindow) {
+                    textMeasurer.measure("CAPO $capo", style = capoLabelStyle)
+                } else {
+                    null
+                }
+
+                val markerR = 3.6.dp.toPx()
+                val markerGap = 4.dp.toPx()
+                val leftPad = maxOf(28.dp.toPx(), 3.dp.toPx() + maxStringLabelW + markerGap + (markerR + 1.5.dp.toPx()) * 2f + 4.dp.toPx())
                 val rightPad = 8.dp.toPx()
-                val topPad = if (capo > 0) 18.dp.toPx() else 10.dp.toPx()
-                val bottomPad = 20.dp.toPx()
+                val topPad = if (capoLabel != null) {
+                    maxOf(18.dp.toPx(), capoLabel.size.height + 6.dp.toPx())
+                } else {
+                    10.dp.toPx()
+                }
+                val bottomPad = maxOf(20.dp.toPx(), fretSampleH + 7.dp.toPx())
 
                 val neckW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
                 val neckH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
@@ -182,11 +218,11 @@ internal fun HorizontalFretboardCard(
                     cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
                 )
 
-                // 포지션 인레이 도트 (3, 5, 7, 9, 12, 15프렛)
+                // 포지션 인레이 도트 (3, 5, 7, 9, 12, 15, 17, 19, 21, 24프렛)
                 for (i in 1..VISIBLE_FRETS) {
                     val absFret = startFret + i
                     val cx = leftPad + (i - 0.5f) * fretStep
-                    if (absFret == 12) {
+                    if (absFret in DOUBLE_INLAY_FRETS) {
                         drawCircle(
                             color = lineColor.copy(alpha = 0.6f),
                             radius = 3.8.dp.toPx(),
@@ -218,14 +254,7 @@ internal fun HorizontalFretboardCard(
                         strokeWidth = if (isNut) 3.4.dp.toPx() else 1.1.dp.toPx(),
                     )
                     if (i > 0) {
-                        val label = textMeasurer.measure(
-                            absFret.toString(),
-                            style = TextStyle(
-                                color = mutedColor,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                        )
+                        val label = textMeasurer.measure(absFret.toString(), style = fretLabelStyle)
                         drawText(
                             textLayoutResult = label,
                             topLeft = Offset(
@@ -237,33 +266,23 @@ internal fun HorizontalFretboardCard(
                 }
 
                 // 카포 클램프 바 (카포 프렛이 현재 창에 보일 때)
-                if (capo > 0) {
+                if (capoLabel != null) {
                     val relCapo = capo - startFret
-                    if (relCapo in 1..VISIBLE_FRETS) {
-                        val cx = leftPad + (relCapo - 0.5f) * fretStep
-                        val barW = 9.dp.toPx()
-                        drawRoundRect(
-                            color = primaryColor.copy(alpha = 0.28f),
-                            topLeft = Offset(cx - barW / 2f, topPad - 4.dp.toPx()),
-                            size = Size(barW, neckH + 8.dp.toPx()),
-                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                        )
-                        val capoLabel = textMeasurer.measure(
-                            "CAPO $capo",
-                            style = TextStyle(
-                                color = primaryColor,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                        )
-                        drawText(
-                            textLayoutResult = capoLabel,
-                            topLeft = Offset(
-                                x = (cx - capoLabel.size.width / 2f).coerceIn(leftPad, size.width - capoLabel.size.width),
-                                y = (topPad - capoLabel.size.height - 4.dp.toPx()).coerceAtLeast(0f),
-                            ),
-                        )
-                    }
+                    val cx = leftPad + (relCapo - 0.5f) * fretStep
+                    val barW = 9.dp.toPx()
+                    drawRoundRect(
+                        color = primaryColor.copy(alpha = 0.28f),
+                        topLeft = Offset(cx - barW / 2f, topPad - 4.dp.toPx()),
+                        size = Size(barW, neckH + 8.dp.toPx()),
+                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                    )
+                    drawText(
+                        textLayoutResult = capoLabel,
+                        topLeft = Offset(
+                            x = (cx - capoLabel.size.width / 2f).coerceIn(leftPad, (size.width - capoLabel.size.width).coerceAtLeast(leftPad)),
+                            y = (topPad - capoLabel.size.height - 4.dp.toPx()).coerceAtLeast(0f),
+                        ),
+                    )
                 }
 
                 // 가로 6현 및 왼쪽 줄 이름 (상단 1현 e → 하단 6현 E)
@@ -276,14 +295,7 @@ internal fun HorizontalFretboardCard(
                         end = Offset(leftPad + neckW, y),
                         strokeWidth = thickness,
                     )
-                    val sLabel = textMeasurer.measure(
-                        STRING_LABELS[vis],
-                        style = TextStyle(
-                            color = mutedColor,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
+                    val sLabel = stringLabels[vis]
                     drawText(
                         textLayoutResult = sLabel,
                         topLeft = Offset(
@@ -315,8 +327,7 @@ internal fun HorizontalFretboardCard(
                 }
 
                 // 각 현의 X(뮤트) / O(개방·카포 개방) / 손가락 점(1..4)
-                val markerX = leftPad - 8.dp.toPx()
-                val markerR = 3.6.dp.toPx()
+                val markerX = leftPad - (markerR + 4.dp.toPx())
                 for (sIdx in 0 until NUM_STRINGS) {
                     val vis = 5 - sIdx // sIdx 0(6현 E) -> 하단 vis 5, sIdx 5(1현 e) -> 상단 vis 0
                     val y = topPad + vis * stringStep
@@ -426,6 +437,7 @@ internal fun HorizontalFretboardCard(
                 .height(3.dp)
                 .clip(CircleShape),
         )
+        }
 
         recommendedCapoChip?.invoke()
     }

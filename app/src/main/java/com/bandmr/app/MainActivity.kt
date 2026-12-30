@@ -1,7 +1,6 @@
 package com.bandmr.app
 
 import android.content.Intent
-import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -140,7 +139,7 @@ private fun BandMrNav(
 
     val config = LocalConfiguration.current
     val hideTopBar = route.startsWith("chords/") &&
-        config.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+        config.screenWidthDp > config.screenHeightDp &&
         config.screenWidthDp >= 520
 
     Scaffold(

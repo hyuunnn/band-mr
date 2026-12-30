@@ -14,7 +14,6 @@ data class GuitarVoicing(
     val barreFret: Int? = null,
     val barreFromString: Int = 0,
     val barreToString: Int = 5,
-    val baseFret: Int = 1,
 ) {
     init {
         require(frets.size == 6 && fingers.size == 6) { "GuitarVoicing requires 6 strings" }
@@ -27,8 +26,7 @@ data class GuitarVoicing(
             fingers.contentEquals(other.fingers) &&
             barreFret == other.barreFret &&
             barreFromString == other.barreFromString &&
-            barreToString == other.barreToString &&
-            baseFret == other.baseFret
+            barreToString == other.barreToString
     }
 
     override fun hashCode(): Int {
@@ -37,7 +35,6 @@ data class GuitarVoicing(
         result = 31 * result + (barreFret ?: 0)
         result = 31 * result + barreFromString
         result = 31 * result + barreToString
-        result = 31 * result + baseFret
         return result
     }
 }
@@ -67,21 +64,13 @@ object GuitarVoicings {
         barreFret: Int? = null,
         barreFrom: Int = 0,
         barreTo: Int = 5,
-    ): GuitarVoicing {
-        val frets = intArrayOf(f6, f5, f4, f3, f2, f1)
-        val positive = frets.filter { it > 0 }
-        val minPos = positive.minOrNull() ?: 1
-        val maxPos = positive.maxOrNull() ?: 1
-        val base = if (maxPos <= 4) 1 else minPos
-        return GuitarVoicing(
-            frets = frets,
-            fingers = intArrayOf(n6, n5, n4, n3, n2, n1),
-            barreFret = barreFret,
-            barreFromString = barreFrom,
-            barreToString = barreTo,
-            baseFret = base,
-        )
-    }
+    ): GuitarVoicing = GuitarVoicing(
+        frets = intArrayOf(f6, f5, f4, f3, f2, f1),
+        fingers = intArrayOf(n6, n5, n4, n3, n2, n1),
+        barreFret = barreFret,
+        barreFromString = barreFrom,
+        barreToString = barreTo,
+    )
 
     /** 오픈 포지션·대표 1~4프렛 보이싱 사전. */
     private val OPEN_LIBRARY: Map<Pair<Int, ChordQuality>, List<GuitarVoicing>> = mapOf(
@@ -185,6 +174,9 @@ object GuitarVoicings {
         (4 to ChordQuality.SUS4) to listOf(
             v(0, 2, 2, 2, 0, 0, 0, 1, 2, 3, 0, 0),
         ),
+        (4 to ChordQuality.DIM) to listOf(
+            v(0, 1, 2, 0, -1, -1, 0, 1, 2, 0, 0, 0),
+        ),
         (4 to ChordQuality.DIM7) to listOf(
             v(0, 1, 2, 0, 2, 0, 0, 1, 2, 0, 3, 0),
         ),
@@ -205,6 +197,12 @@ object GuitarVoicings {
         ),
         (5 to ChordQuality.MAJ6) to listOf(
             v(-1, -1, 3, 2, 3, 1, 0, 0, 3, 2, 4, 1),
+        ),
+        (5 to ChordQuality.MIN6) to listOf(
+            v(1, -1, 0, 1, 1, -1, 1, 0, 0, 2, 3, 0),
+        ),
+        (5 to ChordQuality.HDIM7) to listOf(
+            v(1, -1, 1, 1, 0, -1, 1, 0, 2, 3, 0, 0),
         ),
 
         // G (7)
@@ -256,6 +254,9 @@ object GuitarVoicings {
         (9 to ChordQuality.SUS4) to listOf(
             v(-1, 0, 2, 2, 3, 0, 0, 0, 1, 2, 3, 0),
         ),
+        (9 to ChordQuality.DIM) to listOf(
+            v(-1, 0, 1, 2, 1, -1, 0, 0, 1, 3, 2, 0),
+        ),
         (9 to ChordQuality.DIM7) to listOf(
             v(-1, 0, 1, 2, 1, 2, 0, 0, 1, 3, 2, 4),
         ),
@@ -264,6 +265,11 @@ object GuitarVoicings {
         ),
         (9 to ChordQuality.AUG) to listOf(
             v(-1, 0, 3, 2, 2, 1, 0, 0, 4, 2, 3, 1),
+        ),
+
+        // Bb (10)
+        (10 to ChordQuality.DIM7) to listOf(
+            v(-1, 1, 2, 0, 2, -1, 0, 1, 2, 0, 3, 0),
         ),
 
         // B (11)
@@ -275,6 +281,9 @@ object GuitarVoicings {
         ),
         (11 to ChordQuality.HDIM7) to listOf(
             v(-1, 2, 3, 2, 3, -1, 0, 1, 3, 2, 4, 0),
+        ),
+        (11 to ChordQuality.AUG) to listOf(
+            v(-1, 2, 1, 0, 0, -1, 0, 2, 1, 0, 0, 0),
         ),
     )
 
@@ -325,7 +334,7 @@ object GuitarVoicings {
             MovableShape(4, intArrayOf(0, 1, 2, 0, -1, -1), intArrayOf(1, 2, 3, 1, 0, 0), barreFrom = 0, barreTo = 3),
         ),
         ChordQuality.DIM7 to listOf(
-            MovableShape(9, intArrayOf(-1, 0, 1, -1, 1, 2), intArrayOf(0, 1, 2, 0, 3, 4), barreFrom = null),
+            MovableShape(10, intArrayOf(-1, 1, 2, 0, 2, -1), intArrayOf(0, 2, 3, 1, 4, 0), barreFrom = null),
             MovableShape(2, intArrayOf(-1, -1, 0, 1, 0, 1), intArrayOf(0, 0, 1, 3, 2, 4), barreFrom = null),
         ),
         ChordQuality.HDIM7 to listOf(
@@ -364,17 +373,14 @@ object GuitarVoicings {
             }
             val maxFret = frets.filter { it > 0 }.maxOrNull() ?: fret
             if (maxFret > 15) return@mapNotNull null
-            val minPos = frets.filter { it > 0 }.minOrNull() ?: 1
-            val base = if (maxFret <= 4) 1 else minPos
             GuitarVoicing(
                 frets = frets,
                 fingers = shape.fingers.copyOf(),
                 barreFret = shape.barreFrom?.let { fret },
                 barreFromString = shape.barreFrom ?: 0,
                 barreToString = shape.barreTo,
-                baseFret = base,
             )
-        }.sortedBy { it.baseFret }
+        }.sortedBy { v -> v.frets.filter { it > 0 }.minOrNull() ?: 0 }
 
         for (voicing in generated) {
             if (result.none { it.frets.contentEquals(voicing.frets) }) {

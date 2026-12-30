@@ -201,6 +201,44 @@ class PlayerLoadPositionTest {
         )
     }
 
+    @Test
+    fun `clampSeekFrame은 A-B 루프 경계와 마지막 1ms 구간을 ms 반올림 오차 없이 프레임 단위로 가둔다`() {
+        val totalFrames = 441_020L // 10_000.45ms
+        val loopStartMs = 2_000L // 88_200 frames
+        val loopEndMs = 5_000L // 220_500 frames
+        val loopStartFrame = loopStartMs * PIPELINE_SAMPLE_RATE / 1000L
+        val loopEndFrame = loopEndMs * PIPELINE_SAMPLE_RATE / 1000L
+
+        // 루프 시작 30프레임 앞(msCeil은 2000ms로 같지만 실제 프레임은 루프 밖)도 정확히 루프 시작점으로 가둔다.
+        assertEquals(
+            loopStartFrame,
+            PlayerController.clampSeekFrame(loopStartFrame - 30L, loopStartMs, loopEndMs, totalFrames),
+        )
+        // 루프 안의 프레임은 절삭 없이 그대로 유지한다.
+        assertEquals(
+            loopStartFrame + 17L,
+            PlayerController.clampSeekFrame(loopStartFrame + 17L, loopStartMs, loopEndMs, totalFrames),
+        )
+        // 루프 끝을 넘으면 루프 끝점으로 가둔다.
+        assertEquals(
+            loopEndFrame,
+            PlayerController.clampSeekFrame(loopEndFrame + 100L, loopStartMs, loopEndMs, totalFrames),
+        )
+        // 루프가 없을 때는 마지막 1ms 안쪽 프레임도 뒤로 깎이지 않고 정확히 유지한다.
+        assertEquals(
+            441_010L,
+            PlayerController.clampSeekFrame(441_010L, null, null, totalFrames),
+        )
+        assertEquals(
+            totalFrames,
+            PlayerController.clampSeekFrame(totalFrames + 500L, null, null, totalFrames),
+        )
+        assertEquals(
+            0L,
+            PlayerController.clampSeekFrame(-100L, null, null, totalFrames),
+        )
+    }
+
     private fun song(
         id: Long = 1,
         tier: String? = Tier.DEMUCS_6.id,

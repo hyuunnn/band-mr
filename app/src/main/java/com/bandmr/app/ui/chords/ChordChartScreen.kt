@@ -78,6 +78,7 @@ import com.bandmr.app.chords.ChordStatus
 import com.bandmr.app.chords.ChordSymbol
 import com.bandmr.app.chords.GuitarVoicings
 import com.bandmr.app.chords.KeyEstimator
+import com.bandmr.app.chords.LiveChordSnapshot
 import com.bandmr.app.chords.MusicalKey
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.Stem
@@ -130,8 +131,16 @@ fun ChordChartScreen(
     val songs = remember(songId) { Locator.songDao.observe(songId) }
     val songState = rememberPlayerSongState(songId, songs)
     val song = (songState as? PlayerSongState.Ready)?.song
-    val savedRhythm by remember(songId) { Locator.database.songRhythmDao().observe(songId) }.collectAsState(initial = null)
-    val savedChords by remember(songId) { Locator.songChordsDao.observe(songId) }.collectAsState(initial = null)
+    val rhythmLoadState by remember(songId) {
+        Locator.database.songRhythmDao().observe(songId).map { OptionalLoadState.Loaded(it) }
+    }.collectAsState(initial = OptionalLoadState.Loading)
+    val chordsLoadState by remember(songId) {
+        Locator.songChordsDao.observe(songId).map { OptionalLoadState.Loaded(it) }
+    }.collectAsState(initial = OptionalLoadState.Loading)
+    val savedRhythm = (rhythmLoadState as? OptionalLoadState.Loaded)?.value
+    val savedChords = (chordsLoadState as? OptionalLoadState.Loaded)?.value
+    val rhythmLoaded = rhythmLoadState is OptionalLoadState.Loaded
+    val chordsLoaded = chordsLoadState is OptionalLoadState.Loaded
     val chordStatus by remember(songId) {
         Locator.chordAnalysis.status.map { it[songId] }.distinctUntilChanged()
     }.collectAsState(initial = Locator.chordAnalysis.status.value[songId])
@@ -148,6 +157,8 @@ fun ChordChartScreen(
     val playing by ctrl.isPlaying.collectAsState()
     val loadedDurationMs by ctrl.durationMs.collectAsState()
     val loadedSongId by ctrl.loadedSongId.collectAsState()
+    val preparingSongId by ctrl.preparingSongId.collectAsState()
+    val prepareFailedSongId by ctrl.prepareFailedSongId.collectAsState()
     val loadEpoch by ctrl.loadEpoch.collectAsState()
     val seekEpoch by ctrl.seekEpoch.collectAsState()
     val releaseEpoch by ctrl.releaseEpoch.collectAsState()
@@ -181,7 +192,7 @@ fun ChordChartScreen(
         val activeLoopStart = if (editedLoop != null) editedLoop!!.first else current.loopStartMs
         val activeLoopEnd = if (editedLoop != null) editedLoop!!.second else current.loopEndMs
         val activeSpeed = editedSpeed ?: PlaybackSpeed.snap(current.speed)
-        val activeSemitones = ctrl.liveParamsFor(current.id)?.semitones ?: current.semitones
+        val activeSemitones = initialLive?.semitones ?: current.semitones
         ctrl.setLoop(activeLoopStart, activeLoopEnd, apply = false)
         ctrl.ensureLoaded(
             current,
@@ -219,7 +230,7 @@ fun ChordChartScreen(
     }
 
     val s = song
-    if (s == null) {
+    if (s == null || !chordsLoaded) {
         Box(Modifier.fillMaxSize()) {
             DesignBackdrop()
             Column(
@@ -227,12 +238,12 @@ fun ChordChartScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (songState == PlayerSongState.Loading) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text("곡 정보를 불러오는 중…")
-                } else {
+                if (songState == PlayerSongState.Missing) {
                     Text("곡을 찾을 수 없어요")
                     Button(onClick = onBack) { Text("돌아가기") }
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text("곡 정보를 불러오는 중…")
                 }
             }
         }
@@ -308,7 +319,7 @@ fun ChordChartScreen(
     val beatGrid = remember(detectedGrid, savedRhythm?.manualBpm, savedRhythm?.anchorFrame) {
         val manual = savedRhythm?.manualBpm
         when {
-            manual != null -> BeatGrid.manual(manual, savedRhythm?.anchorFrame ?: detectedGrid?.anchorFrame ?: 0L)
+            manual != null -> BeatGrid.manual(manual, savedRhythm.anchorFrame ?: detectedGrid?.anchorFrame ?: 0L)
             detectedGrid != null -> detectedGrid
             else -> null
         }
@@ -348,28 +359,30 @@ fun ChordChartScreen(
     val localLoopStartMs = if (editedLoop != null) editedLoop!!.first else s.loopStartMs
     val localLoopEndMs = if (editedLoop != null) editedLoop!!.second else s.loopEndMs
 
-    val capoMutex = remember(songId) { Mutex() }
     var editedCapo by remember(songId) { mutableStateOf<Int?>(null) }
     val localCapo = editedCapo ?: (savedChords?.capo ?: 0).coerceIn(0, 11)
+    val hasChords = savedChords != null && measures.isNotEmpty()
     fun updateCapo(next: Int) {
         val clamped = next.coerceIn(0, 11)
         if (clamped == localCapo) return
         editedCapo = clamped
-        if (savedChords != null) {
+        if (hasChords) {
             Locator.appScope.launch {
-                capoMutex.withLock { Locator.chordAnalysis.saveCapo(songId, clamped) }
+                Locator.chordAnalysis.saveCapo(songId, clamped)
             }
         }
     }
 
+    val activeSemitones = initialLive?.semitones ?: s.semitones
+
     // 현재 이조 반영 후 카포 자동 추천
-    val capoRecommendation = remember(segments, s.semitones) {
-        KeyEstimator.recommendCapo(segments, semitones = s.semitones)
+    val capoRecommendation = remember(segments, activeSemitones) {
+        KeyEstimator.recommendCapo(segments, semitones = activeSemitones)
     }
 
     // 표기용 조성: 실음 키(원곡 키 + 반음) 기준, 카포 적용 시 기타 모양 키(실음 키 - 카포)로 ♯/♭ 정리
-    val soundingKey = remember(originalKey, s.semitones) {
-        originalKey?.transpose(s.semitones)
+    val soundingKey = remember(originalKey, activeSemitones) {
+        originalKey?.transpose(activeSemitones)
     }
     val shapeKey = remember(soundingKey, localCapo) {
         soundingKey?.transpose(-localCapo)
@@ -405,15 +418,7 @@ fun ChordChartScreen(
                 measures = measures,
                 measureIndex = (activeSlotPacked ushr 32).toInt(),
                 slotIndex = activeSlotPacked.toInt(),
-            )?.let {
-                DiscreteChordState(
-                    measureIndex = it.measureIndex,
-                    slotIndex = it.slotIndex,
-                    currentChordId = it.currentChordId,
-                    nextChordId = it.nextChordId,
-                    beatsUntilNext = it.beatsUntilNext,
-                )
-            }
+            )
         }
     }
     val readSlotProgress: () -> Float = remember(measures, activeSlotPacked) {
@@ -441,18 +446,80 @@ fun ChordChartScreen(
     // 세로↔가로 회전 시에도 마디 그리드 스크롤 위치를 유지하도록 분기 바깥에서 상태를 보유한다.
     val gridState = rememberLazyGridState()
 
+    val showBpmNotice = (rhythmLoaded && !hasBpmAnalysis) || measuringBpmThisSong
+    val preparingAudio = preparingSongId == songId
+    val prepareAudioFailed = prepareFailedSongId == songId
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscapeSplit = maxWidth > maxHeight && maxWidth >= 520.dp
-        val compactHeight = maxHeight < 520.dp
+        val compactHeight = maxHeight < 600.dp
         val fretboardHeight = when {
             landscapeSplit -> 148.dp
-            compactHeight -> 112.dp
+            maxHeight < 520.dp -> 112.dp
+            compactHeight -> 124.dp
             else -> 144.dp
+        }
+        val seekToMeasure: (ChordMeasure) -> Unit = { measure ->
+            if (ctrl.currentSongId() == songId) {
+                ctrl.seekToFrame(measure.startFrame)
+                audibleFrameState.longValue = ctrl.audibleFrame(songId)
+            }
+        }
+        val statusBanners: @Composable () -> Unit = {
+            ChordStatusBanners(
+                preparingAudio = preparingAudio,
+                prepareAudioFailed = prepareAudioFailed,
+                showBpmNotice = showBpmNotice,
+                measuringBpm = measuringBpmThisSong,
+                bpmBusy = analyzingThisSong || otherTaskRunning,
+                beatModelState = beatModelState,
+                rhythmStatus = rhythmStatus,
+                selectedBeatModel = selectedBeatModel,
+                analyzingChords = analyzingThisSong,
+                analyzeProgress = analyzeProgress,
+                visibleChordMissing = visibleChordMissing,
+                chordStatus = chordStatus,
+                onMeasureBpm = ::startBpmMeasure,
+                onCancelTask = { SeparationService.cancel(Locator.context) },
+                onRetryChords = ::startAnalysis,
+                onOpenSettings = onOpenSettings,
+            )
+        }
+        val heroSection: @Composable (Boolean) -> Unit = { compact ->
+            LiveChordHeroSection(
+                measures = measures,
+                beatState = liveBeatState,
+                slotProgress = readSlotProgress,
+                semitones = activeSemitones,
+                capo = localCapo,
+                preferFlatsShape = preferFlatsShape,
+                preferFlatsSounding = preferFlatsSounding,
+                capoRecommendation = capoRecommendation,
+                voicingSelections = voicingSelections,
+                onCapoChange = ::updateCapo,
+                fretboardHeight = fretboardHeight,
+                compact = compact,
+            )
+        }
+        val measureGrid: @Composable (PaddingValues, Modifier) -> Unit = { contentPadding, gridModifier ->
+            MeasureGridSection(
+                measures = measures,
+                gridState = gridState,
+                activeMeasureIndex = liveBeatState?.measureIndex ?: -1,
+                activeSlotIndex = liveBeatState?.slotIndex ?: -1,
+                semitones = activeSemitones,
+                capo = localCapo,
+                preferFlats = preferFlatsShape,
+                playing = playing,
+                onSeekToMeasure = seekToMeasure,
+                contentPadding = contentPadding,
+                modifier = gridModifier,
+            )
         }
 
         DesignBackdrop(seed = s.id)
         Column(Modifier.fillMaxSize()) {
-            if (landscapeSplit && savedChords != null && measures.isNotEmpty()) {
+            if (landscapeSplit && hasChords) {
                 // 가로 회전(와이드) 연주 레이아웃: 제목·다시 분석을 생략해 지판과 마디 그리드 공간을 최대 확보한다.
                 Row(
                     modifier = Modifier
@@ -468,83 +535,30 @@ fun ChordChartScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (!hasBpmAnalysis || measuringBpmThisSong) {
-                            BpmRequiredNotice(
-                                measuring = measuringBpmThisSong,
-                                busy = analyzingThisSong || otherTaskRunning,
-                                beatModelState = beatModelState,
-                                rhythmStatus = rhythmStatus,
-                                selectedBeatModel = selectedBeatModel,
-                                onMeasureBpm = ::startBpmMeasure,
-                                onCancelMeasure = { SeparationService.cancel(Locator.context) },
-                                onOpenSettings = onOpenSettings,
-                            )
-                        }
-                        if (analyzingThisSong) {
-                            AnalyzeProgressCard(
-                                progress = analyzeProgress,
-                                onCancel = { SeparationService.cancel(Locator.context) },
-                            )
-                        } else if (visibleChordMissing != null) {
-                            ModelMissingCard(
-                                model = visibleChordMissing.model,
-                                onOpenSettings = onOpenSettings,
-                            )
-                        } else if (chordStatus is ChordStatus.Failed) {
-                            ErrorNoticeCard(
-                                message = (chordStatus as ChordStatus.Failed).message,
-                                onRetry = ::startAnalysis,
-                            )
-                        }
-                        LiveChordHeroSection(
-                            measures = measures,
-                            beatState = liveBeatState,
-                            slotProgress = readSlotProgress,
-                            semitones = s.semitones,
-                            capo = localCapo,
-                            preferFlatsShape = preferFlatsShape,
-                            preferFlatsSounding = preferFlatsSounding,
-                            capoRecommendation = capoRecommendation,
-                            voicingSelections = voicingSelections,
-                            onCapoChange = ::updateCapo,
-                            fretboardHeight = fretboardHeight,
-                            compact = true,
-                        )
+                        statusBanners()
+                        heroSection(true)
                     }
 
-                    MeasureGridSection(
-                        measures = measures,
-                        gridState = gridState,
-                        activeMeasureIndex = liveBeatState?.measureIndex ?: -1,
-                        activeSlotIndex = liveBeatState?.slotIndex ?: -1,
-                        semitones = s.semitones,
-                        capo = localCapo,
-                        preferFlats = preferFlatsShape,
-                        playing = playing,
-                        onSeekToMeasure = { measure ->
-                            ctrl.seekToFrame(measure.startFrame)
-                            audibleFrameState.longValue = ctrl.audibleFrame(songId)
-                        },
-                        contentPadding = PaddingValues(vertical = 2.dp),
-                        modifier = Modifier
+                    measureGrid(
+                        PaddingValues(vertical = 2.dp),
+                        Modifier
                             .weight(0.52f)
                             .fillMaxHeight(),
                     )
                 }
             } else {
-                // 세로 또는 미분석 레이아웃: 상단 헤더/안내 + 지판 + 중앙 마디 그리드
-                val topMaxFraction = if (savedChords != null && measures.isNotEmpty()) 0.56f else 1f
+                // 세로 또는 미분석 레이아웃: 배너·루프바가 열려도 하단 마디 그리드 최소 높이를 확보한다.
+                val portraitTopMaxHeight = (this@BoxWithConstraints.maxHeight - 220.dp)
+                    .coerceAtLeast(this@BoxWithConstraints.maxHeight * 0.50f)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .let { mod ->
-                            if (savedChords == null || measures.isEmpty()) {
+                            if (!hasChords) {
                                 mod.weight(1f).verticalScroll(rememberScrollState())
-                            } else if (compactHeight) {
-                                mod.heightIn(max = this@BoxWithConstraints.maxHeight * topMaxFraction)
-                                    .verticalScroll(rememberScrollState())
                             } else {
-                                mod
+                                mod.heightIn(max = portraitTopMaxHeight)
+                                    .verticalScroll(rememberScrollState())
                             }
                         }
                         .padding(horizontal = 16.dp, vertical = if (compactHeight) 6.dp else 10.dp),
@@ -552,46 +566,18 @@ fun ChordChartScreen(
                 ) {
                     ChordHeaderBar(
                         song = s,
+                        semitones = activeSemitones,
                         originalKey = originalKey,
                         analyzing = analyzingThisSong,
-                        hasChords = savedChords != null,
+                        hasChords = hasChords,
                         otherBusy = otherTaskRunning || measuringBpmThisSong,
                         onReanalyze = ::startAnalysis,
                         onCancelAnalyze = { SeparationService.cancel(Locator.context) },
                     )
 
-                    // BPM 미분석 곡: 자동 실행하지 않고 사용자가 눌렀을 때 이 화면에서 바로 BPM을 측정한다.
-                    if (!hasBpmAnalysis || measuringBpmThisSong) {
-                        BpmRequiredNotice(
-                            measuring = measuringBpmThisSong,
-                            busy = analyzingThisSong || otherTaskRunning,
-                            beatModelState = beatModelState,
-                            rhythmStatus = rhythmStatus,
-                            selectedBeatModel = selectedBeatModel,
-                            onMeasureBpm = ::startBpmMeasure,
-                            onCancelMeasure = { SeparationService.cancel(Locator.context) },
-                            onOpenSettings = onOpenSettings,
-                        )
-                    }
+                    statusBanners()
 
-                    if (analyzingThisSong) {
-                        AnalyzeProgressCard(
-                            progress = analyzeProgress,
-                            onCancel = { SeparationService.cancel(Locator.context) },
-                        )
-                    } else if (visibleChordMissing != null) {
-                        ModelMissingCard(
-                            model = visibleChordMissing.model,
-                            onOpenSettings = onOpenSettings,
-                        )
-                    } else if (chordStatus is ChordStatus.Failed) {
-                        ErrorNoticeCard(
-                            message = (chordStatus as ChordStatus.Failed).message,
-                            onRetry = ::startAnalysis,
-                        )
-                    }
-
-                    if (savedChords == null || measures.isEmpty()) {
+                    if (!hasChords) {
                         Spacer(Modifier.height(8.dp))
                         EmptyChordsPanel(
                             modelState = modelState,
@@ -607,39 +593,15 @@ fun ChordChartScreen(
                             onOpenSettings = onOpenSettings,
                         )
                     } else {
-                        LiveChordHeroSection(
-                            measures = measures,
-                            beatState = liveBeatState,
-                            slotProgress = readSlotProgress,
-                            semitones = s.semitones,
-                            capo = localCapo,
-                            preferFlatsShape = preferFlatsShape,
-                            preferFlatsSounding = preferFlatsSounding,
-                            capoRecommendation = capoRecommendation,
-                            voicingSelections = voicingSelections,
-                            onCapoChange = ::updateCapo,
-                            fretboardHeight = fretboardHeight,
-                            compact = compactHeight,
-                        )
+                        heroSection(compactHeight)
                     }
                 }
 
-                if (savedChords != null && measures.isNotEmpty()) {
+                if (hasChords) {
                     // 중앙: 마디별 코드 악보 그리드 (현재 마디 하이라이트 + 자동 스크롤 + 탭 시크)
-                    MeasureGridSection(
-                        measures = measures,
-                        gridState = gridState,
-                        activeMeasureIndex = liveBeatState?.measureIndex ?: -1,
-                        activeSlotIndex = liveBeatState?.slotIndex ?: -1,
-                        semitones = s.semitones,
-                        capo = localCapo,
-                        preferFlats = preferFlatsShape,
-                        playing = playing,
-                        onSeekToMeasure = { measure ->
-                            ctrl.seekToFrame(measure.startFrame)
-                            audibleFrameState.longValue = ctrl.audibleFrame(songId)
-                        },
-                        modifier = Modifier
+                    measureGrid(
+                        PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        Modifier
                             .weight(1f)
                             .fillMaxWidth(),
                     )
@@ -655,14 +617,16 @@ fun ChordChartScreen(
                 durationMs = durationMs,
                 playing = playing,
                 capo = localCapo,
-                hasChords = savedChords != null,
+                hasChords = hasChords,
                 onBack = if (topBarHidden) onBack else null,
-                onPlayPause = { ctrl.playPause() },
+                onPlayPause = {
+                    if (ctrl.currentSongId() == songId) ctrl.playPause()
+                },
                 onStepSpeed = { deltaSteps ->
                     val next = PlaybackSpeed.step(localSpeed, deltaSteps)
                     if (next != localSpeed) {
                         editedSpeed = next
-                        ctrl.setSpeed(next)
+                        if (ctrl.currentSongId() == songId) ctrl.setSpeed(next)
                         Locator.appScope.launch {
                             speedMutex.withLock { Locator.songDao.updateSpeed(songId, next) }
                         }
@@ -671,13 +635,14 @@ fun ChordChartScreen(
                 onResetSpeed = {
                     if (localSpeed != PlaybackSpeed.DEFAULT) {
                         editedSpeed = PlaybackSpeed.DEFAULT
-                        ctrl.setSpeed(PlaybackSpeed.DEFAULT)
+                        if (ctrl.currentSongId() == songId) ctrl.setSpeed(PlaybackSpeed.DEFAULT)
                         Locator.appScope.launch {
                             speedMutex.withLock { Locator.songDao.updateSpeed(songId, PlaybackSpeed.DEFAULT) }
                         }
                     }
                 },
                 onSetLoopPoint = { isStart ->
+                    if (loadedSongId != songId || ctrl.currentSongId() != songId) return@ChordMiniControlBar
                     val mark = ctrl.positionMs()
                     val clamped = PlaybackSkip.clamp(mark, durationMs)
                     val (start, end) = PlaybackLoop.applyPoint(localLoopStartMs, localLoopEndMs, clamped, isStart)
@@ -689,7 +654,7 @@ fun ChordChartScreen(
                 },
                 onClearLoop = {
                     editedLoop = null to null
-                    ctrl.setLoop(null, null)
+                    if (ctrl.currentSongId() == songId) ctrl.setLoop(null, null)
                     Locator.appScope.launch {
                         loopMutex.withLock { Locator.songDao.updateLoop(songId, null, null) }
                     }
@@ -703,6 +668,7 @@ fun ChordChartScreen(
 @Composable
 private fun ChordHeaderBar(
     song: Song,
+    semitones: Int,
     originalKey: MusicalKey?,
     analyzing: Boolean,
     hasChords: Boolean,
@@ -724,7 +690,7 @@ private fun ChordHeaderBar(
             )
             if (originalKey != null) {
                 Text(
-                    text = "키 ${originalKey.displayWithTranspose(song.semitones)}",
+                    text = "키 ${originalKey.displayWithTranspose(semitones)}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -737,6 +703,88 @@ private fun ChordHeaderBar(
                 TextButton(onClick = onCancelAnalyze) { Text("취소") }
             } else {
                 TextButton(onClick = onReanalyze, enabled = !otherBusy) { Text("다시 분석") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChordStatusBanners(
+    preparingAudio: Boolean,
+    prepareAudioFailed: Boolean,
+    showBpmNotice: Boolean,
+    measuringBpm: Boolean,
+    bpmBusy: Boolean,
+    beatModelState: ModelState?,
+    rhythmStatus: RhythmStatus?,
+    selectedBeatModel: BeatModel,
+    analyzingChords: Boolean,
+    analyzeProgress: Float,
+    visibleChordMissing: ChordStatus.ModelUnavailable?,
+    chordStatus: ChordStatus?,
+    onMeasureBpm: () -> Unit,
+    onCancelTask: () -> Unit,
+    onRetryChords: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    if (preparingAudio || prepareAudioFailed) {
+        AudioPrepareBanner(failed = prepareAudioFailed && !preparingAudio)
+    }
+    // BPM 미분석 곡: 자동 실행하지 않고 사용자가 눌렀을 때 이 화면에서 바로 BPM을 측정한다.
+    if (showBpmNotice) {
+        BpmRequiredNotice(
+            measuring = measuringBpm,
+            busy = bpmBusy,
+            beatModelState = beatModelState,
+            rhythmStatus = rhythmStatus,
+            selectedBeatModel = selectedBeatModel,
+            onMeasureBpm = onMeasureBpm,
+            onCancelMeasure = onCancelTask,
+            onOpenSettings = onOpenSettings,
+        )
+    }
+    if (analyzingChords) {
+        AnalyzeProgressCard(
+            progress = analyzeProgress,
+            onCancel = onCancelTask,
+        )
+    } else if (visibleChordMissing != null) {
+        ModelMissingCard(
+            model = visibleChordMissing.model,
+            onOpenSettings = onOpenSettings,
+        )
+    } else if (chordStatus is ChordStatus.Failed) {
+        ErrorNoticeCard(
+            message = chordStatus.message,
+            onRetry = onRetryChords,
+        )
+    }
+}
+
+@Composable
+private fun AudioPrepareBanner(failed: Boolean) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = if (failed) MaterialTheme.colorScheme.errorContainer
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = if (failed) MaterialTheme.colorScheme.onErrorContainer
+        else MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = if (failed) {
+                    "오디오 캐시 준비에 실패했어요. 재생 버튼을 눌러 다시 시도해 주세요."
+                } else {
+                    "재생할 오디오 캐시를 준비하고 있어요…"
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (!failed) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
         }
     }
@@ -761,13 +809,14 @@ private fun BpmRequiredNotice(
                 beatModelState is ModelState.Failed
             )
     val failedMessage = (rhythmStatus as? RhythmStatus.Failed)?.message
+    val showFailure = !missingModel && failedMessage != null
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.small,
-        color = if (failedMessage != null) MaterialTheme.colorScheme.errorContainer
+        color = if (showFailure) MaterialTheme.colorScheme.errorContainer
         else MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = if (failedMessage != null) MaterialTheme.colorScheme.onErrorContainer
+        contentColor = if (showFailure) MaterialTheme.colorScheme.onErrorContainer
         else MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
         Column(
@@ -781,8 +830,8 @@ private fun BpmRequiredNotice(
                 Text(
                     text = when {
                         measuring -> "${selectedBeatModel.label}로 BPM과 박자를 측정하고 있어요…"
-                        failedMessage != null -> failedMessage
                         missingModel -> "BPM 모델(${selectedBeatModel.label})을 다운로드하면 여기서 바로 BPM을 측정해 마디에 맞출 수 있어요."
+                        showFailure -> failedMessage
                         beatModelState is ModelState.Downloading ->
                             "BPM 모델 다운로드 중… ${(beatModelState.progress * 100).roundToInt()}%"
                         else -> "BPM 분석이 안 된 곡이에요. BPM을 측정하면 마디·박에 맞춰 정확히 표시돼요."
@@ -942,7 +991,7 @@ private fun EmptyChordsPanel(
 @Composable
 private fun LiveChordHeroSection(
     measures: List<ChordMeasure>,
-    beatState: DiscreteChordState?,
+    beatState: LiveChordSnapshot?,
     slotProgress: () -> Float,
     semitones: Int,
     capo: Int,
@@ -1359,6 +1408,7 @@ private fun MiniStepperPill(
         modifier = modifier.height(40.dp),
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
     ) {
         Row(
             modifier = Modifier.fillMaxSize(),
@@ -1400,13 +1450,10 @@ private fun MiniStepperPill(
     }
 }
 
-private data class DiscreteChordState(
-    val measureIndex: Int,
-    val slotIndex: Int,
-    val currentChordId: Int,
-    val nextChordId: Int?,
-    val beatsUntilNext: Int?,
-)
+private sealed interface OptionalLoadState<out T> {
+    data object Loading : OptionalLoadState<Nothing>
+    data class Loaded<T>(val value: T?) : OptionalLoadState<T>
+}
 
 private class ChordBytesKey(val first: ByteArray?, val second: ByteArray?) {
     override fun equals(other: Any?): Boolean = other is ChordBytesKey &&

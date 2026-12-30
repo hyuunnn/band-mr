@@ -30,8 +30,6 @@ data class LiveChordSnapshot(
     val nextChordId: Int?,
     /** 다음 코드 전환까지 남은 박 수(또는 슬롯 수). 전환 예정이 없으면 null. */
     val beatsUntilNext: Int?,
-    /** 현재 슬롯 내 진행률(0f..1f). */
-    val slotProgress: Float,
 )
 
 /**
@@ -120,16 +118,9 @@ object ChordAlignment {
         measures: List<ChordMeasure>,
         measureIndex: Int,
         slotIndex: Int,
-        frame: Long? = null,
     ): LiveChordSnapshot? {
         val measure = measures.getOrNull(measureIndex) ?: return null
         val slot = measure.slots.getOrNull(slotIndex) ?: return null
-        val progress = if (frame != null) {
-            val span = (slot.endFrame - slot.startFrame).coerceAtLeast(1L)
-            ((frame - slot.startFrame).toDouble() / span).toFloat().coerceIn(0f, 1f)
-        } else {
-            0f
-        }
 
         // 앞으로 다른 코드가 처음 등장하는 슬롯을 찾아 다음 코드와 남은 박 수를 계산한다.
         var nextChordId: Int? = null
@@ -155,21 +146,6 @@ object ChordAlignment {
             currentChordId = slot.chordId,
             nextChordId = if (found) nextChordId else null,
             beatsUntilNext = if (found) beatsUntil else null,
-            slotProgress = progress,
-        )
-    }
-
-    /**
-     * 현재 들리는 프레임([frame])에 해당하는 마디·박·현재 코드·다음 코드 전환 예고를 구한다.
-     */
-    fun snapshotAt(measures: List<ChordMeasure>, frame: Long): LiveChordSnapshot? {
-        val packed = locateSlotPacked(measures, frame)
-        if (packed < 0L) return null
-        return snapshotForSlot(
-            measures = measures,
-            measureIndex = (packed ushr 32).toInt(),
-            slotIndex = packed.toInt(),
-            frame = frame,
         )
     }
 
@@ -183,7 +159,7 @@ object ChordAlignment {
             val mid = (lo + hi) ushr 1
             if (segments[mid].endFrame <= start) lo = mid + 1 else hi = mid
         }
-        val durations = HashMap<Int, Long>(4)
+        val durations = LinkedHashMap<Int, Long>(4)
         var i = lo
         while (i < segments.size && segments[i].startFrame < end) {
             val seg = segments[i]

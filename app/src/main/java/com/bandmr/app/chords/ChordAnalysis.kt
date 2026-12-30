@@ -79,14 +79,7 @@ internal class ChordAnalysis(
             } else {
                 val blob = ChordSegmentsCodec.encode(result.segments)
                 writeMutex.withLock {
-                    dao.insertIfAbsent(
-                        songId = songId,
-                        segmentsBlob = blob,
-                        keyTonic = result.key?.tonic,
-                        keyIsMinor = result.key?.isMinor ?: false,
-                        analyzedModel = model.id,
-                    )
-                    dao.updateAnalysis(
+                    dao.upsertAnalysis(
                         songId = songId,
                         segmentsBlob = blob,
                         keyTonic = result.key?.tonic,

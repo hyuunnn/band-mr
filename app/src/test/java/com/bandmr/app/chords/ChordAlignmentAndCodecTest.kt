@@ -67,20 +67,30 @@ class ChordAlignmentAndCodecTest {
         assertTrue(measures[2].slots[3].continuation)
 
         // 마디 1의 3번째 박(beatIndex=2) 중간 지점 스냅샷 -> 다음 코드 Am, 2박 후
-        val snap = ChordAlignment.snapshotAt(measures, beatFrames * 2 + beatFrames / 2)
+        val packed = ChordAlignment.locateSlotPacked(measures, beatFrames * 2 + beatFrames / 2)
+        assertTrue(packed >= 0L)
+        val snap = ChordAlignment.snapshotForSlot(measures, (packed ushr 32).toInt(), packed.toInt())
         assertNotNull(snap)
         assertEquals(0, snap!!.measureIndex)
         assertEquals(2, snap.slotIndex)
         assertEquals(cId, snap.currentChordId)
         assertEquals(amId, snap.nextChordId)
         assertEquals(2, snap.beatsUntilNext)
-        assertEquals(0.5f, snap.slotProgress, 0.01f)
 
         // 마지막 코드 구간에서는 다음 코드가 null
-        val endSnap = ChordAlignment.snapshotAt(measures, barFrames * 2 + beatFrames * 3)
+        val endPacked = ChordAlignment.locateSlotPacked(measures, barFrames * 2 + beatFrames * 3)
+        assertTrue(endPacked >= 0L)
+        val endSnap = ChordAlignment.snapshotForSlot(measures, (endPacked ushr 32).toInt(), endPacked.toInt())
         assertNotNull(endSnap)
         assertEquals(gId, endSnap!!.currentChordId)
         assertNull(endSnap.nextChordId)
+
+        // 빈 목록 및 경계 바깥 프레임 처리
+        assertEquals(-1L, ChordAlignment.locateSlotPacked(emptyList(), 0L))
+        assertEquals(0L, ChordAlignment.locateSlotPacked(measures, -100L))
+        val overflowPacked = ChordAlignment.locateSlotPacked(measures, totalFrames + 10_000L)
+        assertEquals(2, (overflowPacked ushr 32).toInt())
+        assertEquals(3, overflowPacked.toInt())
     }
 
     @Test
@@ -176,5 +186,54 @@ class ChordAlignmentAndCodecTest {
         assertEquals(3, manualSlots.first().beatInBar)
         assertEquals(0, manualSlots[1].beatInBar)
         assertEquals(manualTotal, manualSlots.last().endFrame)
+    }
+
+    @Test
+    fun `dominantChord는 점유 길이가 동률일 때 먼저 등장한 코드를 결정적으로 선택한다`() {
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        val gId = ChordSymbol(7, ChordQuality.MAJ).btcId
+        val half = 10_000L
+        assertEquals(
+            gId,
+            ChordAlignment.dominantChord(
+                listOf(ChordSegment(0L, half, gId), ChordSegment(half, half * 2, cId)),
+                0L,
+                half * 2,
+            ),
+        )
+        assertEquals(
+            cId,
+            ChordAlignment.dominantChord(
+                listOf(ChordSegment(0L, half, cId), ChordSegment(half, half * 2, gId)),
+                0L,
+                half * 2,
+            ),
+        )
+    }
+
+    @Test
+    fun `로짓 디코더가 곡 맨 앞과 맨 끝의 짧은 1-2프레임 잡음도 인접 구간으로 흡수한다`() {
+        val frames = 12
+        val numClasses = ChordAnalyzer.NUM_CLASSES
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        val gId = ChordSymbol(7, ChordQuality.MAJ).btcId
+        val fId = ChordSymbol(5, ChordQuality.MAJ).btcId
+        val logits = FloatArray(frames * numClasses) { -5f }
+
+        // 0..1: 2프레임 G 잡음, 2..9: 8프레임 C 본구간, 10..11: 2프레임 F 잡음
+        for (f in 0 until frames) {
+            val id = when (f) {
+                in 0..1 -> gId
+                in 10..11 -> fId
+                else -> cId
+            }
+            logits[f * numClasses + id] = 20f
+        }
+        val totalAudio = frames * ChordAnalyzer.HOP_44K
+        val segs = ChordAnalyzer.decodeSegmentsFromLogits(logits, frames, totalAudio)
+        assertEquals(1, segs.size)
+        assertEquals(cId, segs[0].chordId)
+        assertEquals(0L, segs[0].startFrame)
+        assertEquals(totalAudio, segs[0].endFrame)
     }
 }

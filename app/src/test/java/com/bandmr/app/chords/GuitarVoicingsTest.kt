@@ -17,11 +17,21 @@ class GuitarVoicingsTest {
             val chord = ChordSymbol.fromBtcId(id)!!
             val label = chord.format(false)
             val allowedPcs = chord.quality.intervals.mapTo(HashSet()) { PitchNames.normalize(chord.root + it) }
+            // 4화음의 완전5도(7)만 선택 생략 허용, 루트·3음/서스·변화5도(6/8)·6/7음은 모두 필수
+            val requiredPcs = chord.quality.intervals
+                .filterNot { chord.quality.intervals.size >= 4 && it == 7 }
+                .mapTo(HashSet()) { PitchNames.normalize(chord.root + it) }
             val voicings = GuitarVoicings.forChord(chord)
             assertTrue("$label 에 최소 2개 이상의 보이싱이 있어야 함 (got ${voicings.size})", voicings.size >= 2)
             for (v in voicings) {
-                assertTrue("baseFret >= 1", v.baseFret >= 1)
                 assertTrue("최소 3현 이상 울려야 함: $label", v.frets.count { it >= 0 } >= 3)
+                val bassString = (0 until 6).first { v.frets[it] >= 0 }
+                val bassPc = PitchNames.normalize(openStringPitches[bassString] + v.frets[bassString])
+                assertEquals(
+                    "$label frets=${v.frets.contentToString()} 최저음이 루트여야 함",
+                    chord.root,
+                    bassPc,
+                )
                 val soundedPcs = HashSet<Int>()
                 val fingerFrets = HashMap<Int, MutableSet<Int>>()
                 val fingerStrings = HashMap<Int, MutableList<Int>>()
@@ -101,6 +111,10 @@ class GuitarVoicingsTest {
                     )
                 }
                 assertTrue(
+                    "$label frets=${v.frets.contentToString()} must sound all required pitch classes $requiredPcs (got $soundedPcs)",
+                    soundedPcs.containsAll(requiredPcs),
+                )
+                assertTrue(
                     "$label frets=${v.frets.contentToString()} must sound at least 3 distinct pitch classes (got $soundedPcs)",
                     soundedPcs.size >= 3,
                 )
@@ -158,12 +172,23 @@ class GuitarVoicingsTest {
         // 카포 6 + 오픈 C(프렛 7,8,9) -> 시작 프렛 5(표시 6..12프렛, 카포 6과 운지 모두 포함)
         assertEquals(5, computeStartFret(openC, capo = 6))
 
+        // dim7 이동식 운지(Cdim7)는 중간 줄 뮤트 없이 4현 연속이어야 하고, Fm7b5·Fm6·Baug·Bbdim7은 로우 포지션을 우선 제공한다
+        val cDim7 = GuitarVoicings.forChord(ChordSymbol(0, ChordQuality.DIM7)).first()
+        assertArrayEquals(intArrayOf(-1, 3, 4, 2, 4, -1), cDim7.frets)
+        val bbDim7 = GuitarVoicings.forChord(ChordSymbol(10, ChordQuality.DIM7)).first()
+        assertArrayEquals(intArrayOf(-1, 1, 2, 0, 2, -1), bbDim7.frets)
+        val fHdim7 = GuitarVoicings.forChord(ChordSymbol(5, ChordQuality.HDIM7)).first()
+        assertArrayEquals(intArrayOf(1, -1, 1, 1, 0, -1), fHdim7.frets)
+        val fMin6 = GuitarVoicings.forChord(ChordSymbol(5, ChordQuality.MIN6)).first()
+        assertArrayEquals(intArrayOf(1, -1, 0, 1, 1, -1), fMin6.frets)
+        val bAug = GuitarVoicings.forChord(ChordSymbol(11, ChordQuality.AUG)).first()
+        assertArrayEquals(intArrayOf(-1, 2, 1, 0, 0, -1), bAug.frets)
+
         // 카포 6 + 하이 바레(8..10 -> 절대 14..16프렛) -> 카포와 7프렛 이상 떨어져 있으므로 운지(14..16)가 잘리지 않게 13 시작
         val highBarre = GuitarVoicing(
             frets = intArrayOf(8, 10, 10, 9, 8, 8),
             fingers = intArrayOf(1, 3, 4, 2, 1, 1),
             barreFret = 8,
-            baseFret = 8,
         )
         assertEquals(13, computeStartFret(highBarre, capo = 6))
     }

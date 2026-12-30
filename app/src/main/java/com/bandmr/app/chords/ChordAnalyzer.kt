@@ -57,6 +57,7 @@ internal class ChordAnalyzer(private val modelFile: File) {
                         val audioChunk = readMonoHalfRateChunk(wav, samples22k, sampleStart)
                         checkCancelled()
                         val logits = runChunk(env, session, audioChunk)
+                        checkCancelled()
                         val expectedSize = TIMESTEP * NUM_CLASSES
                         check(logits.size == expectedSize) {
                             "코드 모델 출력 크기가 예상과 다릅니다 (${logits.size} != $expectedSize)"
@@ -67,7 +68,7 @@ internal class ChordAnalyzer(private val modelFile: File) {
                         val validEnd = minOf(TIMESTEP, totalFeatureFrames - startFrame)
                         for (t in 0 until validEnd) {
                             val globalFrame = startFrame + t
-                            val w = chunkWindowWeight(t, startFrame, totalFeatureFrames)
+                            val w = chunkWindowWeight(t, totalFeatureFrames)
                             weightSum[globalFrame] += w
                             val srcBase = t * NUM_CLASSES
                             val dstBase = globalFrame * NUM_CLASSES
@@ -172,13 +173,11 @@ internal class ChordAnalyzer(private val modelFile: File) {
         }
 
         /** 청크 중앙에 높은 가중치를 두는 삼각 창(양 끝 0.1 ~ 중앙 1.0). */
-        private fun chunkWindowWeight(localFrame: Int, chunkStart: Int, totalFrames: Int): Float {
+        private fun chunkWindowWeight(localFrame: Int, totalFrames: Int): Float {
             if (totalFrames <= TIMESTEP) return 1f
             val distFromEdge = minOf(localFrame, TIMESTEP - 1 - localFrame).toFloat()
             val normalized = (distFromEdge / (TIMESTEP / 2f)).coerceIn(0f, 1f)
-            // 곡의 맨 첫/마지막 구간은 한쪽 컨텍스트만 있으므로 최소 가중치를 보장한다.
-            val edgeFloor = if (chunkStart == 0 && localFrame < OVERLAP_STEP / 2) 1f else 0.1f
-            return maxOf(edgeFloor, 0.1f + 0.9f * normalized)
+            return 0.1f + 0.9f * normalized
         }
 
         /**
@@ -237,6 +236,23 @@ internal class ChordAnalyzer(private val modelFile: File) {
                             right.chordId
                         }
                     }
+                }
+            }
+            // 곡 맨 앞·뒤의 1~2프레임 잡음도 이웃 구간이 충분히 길면 흡수해 키 추정 종지 보너스 왜곡을 막는다.
+            if (runs.size >= 2) {
+                val first = runs.first()
+                val second = runs[1]
+                if (first.endIdx - first.startIdx < MIN_SEGMENT_FRAMES &&
+                    second.endIdx - second.startIdx >= MIN_SEGMENT_FRAMES
+                ) {
+                    first.chordId = second.chordId
+                }
+                val last = runs.last()
+                val prev = runs[runs.lastIndex - 1]
+                if (last.endIdx - last.startIdx < MIN_SEGMENT_FRAMES &&
+                    prev.endIdx - prev.startIdx >= MIN_SEGMENT_FRAMES
+                ) {
+                    last.chordId = prev.chordId
                 }
             }
 

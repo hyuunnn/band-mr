@@ -602,20 +602,16 @@ class PlayerController(private val context: Context) {
         if (currentSong?.id == songId) audibleFrame() else 0L
 
     internal fun seekToFrame(frame: Long) {
-        val safeFrame = frame.coerceAtLeast(0L)
-        val msCeil = (safeFrame * 1000L + PIPELINE_SAMPLE_RATE - 1L) / PIPELINE_SAMPLE_RATE
-        val targetMs = PlaybackLoop.clampSeek(msCeil, lastLoopStartMs, lastLoopEndMs, knownDurationMs())
         val engine = active
         if (engine != null) {
-            // 루프/곡 범위 안이면 내림 절삭 없이 정확한 프레임으로 시크해 마디 경계 뒤로 튀지 않게 한다.
-            val targetFrame = if (targetMs == msCeil) {
-                safeFrame.coerceAtMost(engine.durationFrames)
-            } else {
-                msToFrames(targetMs)
-            }
-            engine.seekToFrame(targetFrame)
+            engine.seekToFrame(
+                clampSeekFrame(frame, lastLoopStartMs, lastLoopEndMs, engine.durationFrames),
+            )
         } else {
             val songId = currentSong?.id ?: return
+            val safeFrame = frame.coerceAtLeast(0L)
+            val msCeil = (safeFrame * 1000L + PIPELINE_SAMPLE_RATE - 1L) / PIPELINE_SAMPLE_RATE
+            val targetMs = PlaybackLoop.clampSeek(msCeil, lastLoopStartMs, lastLoopEndMs, knownDurationMs())
             pendingResume(
                 songId,
                 pendingPlayback.value,
@@ -689,6 +685,28 @@ class PlayerController(private val context: Context) {
          */
         internal fun startPositionMs(songChanged: Boolean, currentPosMs: Long): Long =
             if (songChanged) 0L else currentPosMs
+
+        /**
+         * 엔진이 활성 상태일 때 프레임 단위 시크 대상을 곡 길이·A-B 구간 안으로 직접 가둔다.
+         * ms 올림/내림 왕복으로 루프 시작점 앞이나 곡 끝 1ms 안쪽에서 프레임이 어긋나는 문제를 막는다.
+         */
+        internal fun clampSeekFrame(
+            frame: Long,
+            loopStartMs: Long?,
+            loopEndMs: Long?,
+            totalFrames: Long,
+        ): Long {
+            val maxFrame = totalFrames.coerceAtLeast(0L)
+            val clamped = frame.coerceIn(0L, maxFrame)
+            if (loopStartMs != null && loopEndMs != null && PlaybackLoop.isArmed(loopStartMs, loopEndMs)) {
+                val startFrame = loopStartMs * PIPELINE_SAMPLE_RATE / 1000L
+                val endFrame = minOf(loopEndMs * PIPELINE_SAMPLE_RATE / 1000L, maxFrame)
+                if (PlaybackLoop.startsInside(startFrame, maxFrame) && endFrame > startFrame) {
+                    return clamped.coerceIn(startFrame, endFrame)
+                }
+            }
+            return clamped
+        }
 
         /**
          * 엔진을 다시 열 때 카운트인을 살릴지 결정한다.

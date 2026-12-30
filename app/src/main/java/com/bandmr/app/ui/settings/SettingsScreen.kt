@@ -200,14 +200,15 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
             Modifier.padding(top = 8.dp),
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.selectableGroup()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ChordModel.entries.forEach { model ->
                 ModelOptionCard(
                     label = model.label,
                     sizeLabel = "약 ${model.approxSizeMb} MB",
                     description = model.description,
                     state = chordStates[model],
-                    selected = true,
+                    selected = false,
+                    selectable = false,
                     busy = busyChordModel != null || chordStates.values.any { it is ModelState.Downloading },
                     onSelect = {},
                     onDownload = {
@@ -398,20 +399,33 @@ private fun ModelOptionCard(
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     onDelete: () -> Unit,
+    selectable: Boolean = true,
 ) {
     val ready = state is ModelState.Ready
-    StudioPanel(highlighted = selected) {
+    val highlighted = if (selectable) selected else ready
+    StudioPanel(highlighted = highlighted) {
+        val headerModifier = if (selectable) {
+            Modifier.fillMaxWidth().selectable(selected = selected, enabled = ready, role = Role.RadioButton, onClick = onSelect)
+        } else {
+            Modifier.fillMaxWidth()
+        }
         Row(
-            Modifier.fillMaxWidth().selectable(selected = selected, enabled = ready, role = Role.RadioButton, onClick = onSelect),
+            headerModifier,
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            RadioButton(selected = selected, onClick = null, enabled = ready)
+            if (selectable) {
+                RadioButton(selected = selected, onClick = null, enabled = ready)
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(label, style = MaterialTheme.typography.titleMedium)
                 Text(sizeLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (selected) StatusBadge(if (ready) "사용 중" else "선택됨", active = true)
+            if (selectable && selected) {
+                StatusBadge(if (ready) "사용 중" else "선택됨", active = true)
+            } else if (!selectable && ready) {
+                StatusBadge("사용 중", active = true)
+            }
         }
         Text(
             description,

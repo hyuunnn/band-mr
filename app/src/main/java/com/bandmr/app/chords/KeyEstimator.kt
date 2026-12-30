@@ -205,19 +205,19 @@ object KeyEstimator {
                     rel == 9 && minor -> 1.00 // vi
                     rel == 2 && minor -> 0.85 // ii
                     rel == 4 && minor -> 0.80 // iii
-                    rel == 11 && chord.quality in setOf(ChordQuality.DIM, ChordQuality.HDIM7) -> 0.60 // vii°
+                    rel == 11 && (chord.quality == ChordQuality.DIM || chord.quality == ChordQuality.HDIM7) -> 0.60 // vii°
                     else -> -0.25
                 }
             } else {
                 when {
                     rel == 0 && minor -> 1.35 // i
                     rel == 5 && minor -> 1.05 // iv
-                    rel == 7 && (!minor || chord.quality == ChordQuality.DOM7) -> 1.15 // V / V7
+                    rel == 7 && !minor -> 1.15 // V / V7
                     rel == 7 && minor -> 0.90 // v
                     rel == 8 && !minor -> 1.00 // bVI
                     rel == 10 && !minor -> 1.00 // bVII
                     rel == 3 && !minor -> 0.95 // bIII
-                    rel == 2 && chord.quality in setOf(ChordQuality.DIM, ChordQuality.HDIM7) -> 0.65 // ii°
+                    rel == 2 && (chord.quality == ChordQuality.DIM || chord.quality == ChordQuality.HDIM7) -> 0.65 // ii°
                     else -> -0.25
                 }
             }
