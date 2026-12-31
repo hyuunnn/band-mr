@@ -77,6 +77,11 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     val modelStates by Locator.modelManager.states.collectAsState()
     val beatStates by Locator.beatModels.states.collectAsState()
     val chordStates by Locator.chordModels.states.collectAsState()
+    val sepState by SepBus.state.collectAsState()
+    val runningTask = (sepState as? SepState.Running)?.task
+    val sepRunning = runningTask == SepTask.SEPARATION
+    val bpmRunning = runningTask == SepTask.TEMPO
+    val chordRunning = runningTask == SepTask.CHORDS
     var busyTier by remember { mutableStateOf<String?>(null) }
     var busyBeatModel by remember { mutableStateOf<BeatModel?>(null) }
     var busyChordModel by remember { mutableStateOf<ChordModel?>(null) }
@@ -128,6 +133,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                     },
                     onCancelDownload = { Locator.modelManager.cancelDownload(tier) },
                     onDelete = { pendingDelete = tier },
+                    deleteBlockedLabel = if (sepRunning) "스템 분리 중" else null,
                 )
             }
         }
@@ -190,6 +196,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                     },
                     onCancelDownload = { Locator.beatModels.cancelDownload(model) },
                     onDelete = { pendingDeleteBeat = model },
+                    deleteBlockedLabel = if (bpmRunning) "BPM 측정 중" else null,
                 )
             }
         }
@@ -220,6 +227,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                     },
                     onCancelDownload = { Locator.chordModels.cancelDownload(model) },
                     onDelete = { pendingDeleteChord = model },
+                    deleteBlockedLabel = if (chordRunning) "코드 분석 중" else null,
                 )
             }
         }
@@ -249,7 +257,9 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
             onDismiss = { pendingDelete = null },
             onConfirm = {
                 pendingDelete = null
-                Locator.appScope.launch { Locator.modelManager.delete(tier) }
+                if (!sepRunning) {
+                    Locator.appScope.launch { Locator.modelManager.delete(tier) }
+                }
             },
         )
     }
@@ -268,7 +278,9 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
             onDismiss = { pendingDeleteBeat = null },
             onConfirm = {
                 pendingDeleteBeat = null
-                Locator.appScope.launch { Locator.beatModels.delete(model) }
+                if (!bpmRunning) {
+                    Locator.appScope.launch { Locator.beatModels.delete(model) }
+                }
             },
         )
     }
@@ -281,7 +293,9 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
             onDismiss = { pendingDeleteChord = null },
             onConfirm = {
                 pendingDeleteChord = null
-                Locator.appScope.launch { Locator.chordModels.delete(model) }
+                if (!chordRunning) {
+                    Locator.appScope.launch { Locator.chordModels.delete(model) }
+                }
             },
         )
     }
@@ -399,6 +413,7 @@ private fun ModelOptionCard(
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     onDelete: () -> Unit,
+    deleteBlockedLabel: String? = null,
     selectable: Boolean = true,
 ) {
     val ready = state is ModelState.Ready
@@ -450,18 +465,19 @@ private fun ModelOptionCard(
                 }
             }
             ModelState.Ready -> {
+                val canDelete = !busy && deleteBlockedLabel == null
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "다운로드 완료",
+                        if (deleteBlockedLabel != null) "다운로드 완료 · $deleteBlockedLabel" else "다운로드 완료",
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    IconButton(enabled = !busy, onClick = onDelete) {
+                    IconButton(enabled = canDelete, onClick = onDelete) {
                         Icon(
                             Icons.Default.Delete,
                             contentDescription = "$label 모델 삭제",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (busy) 0.38f else 1f),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (canDelete) 1f else 0.38f),
                             modifier = Modifier.size(20.dp),
                         )
                     }

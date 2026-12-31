@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import com.bandmr.app.chords.ChordSegment
 import com.bandmr.app.chords.ChordSymbol
 import com.bandmr.app.chords.MusicalKey
@@ -65,6 +66,8 @@ object ChordSegmentsCodec {
     private const val VERSION: Byte = 1
     private const val HEADER_BYTES = 1 + Int.SIZE_BYTES
     private const val RECORD_BYTES = Long.SIZE_BYTES * 2 + Short.SIZE_BYTES
+    /** 44.1 kHz 스테레오 PCM16 WAV(32비트 RIFF 크기 한계 ≈ 6.7시간)를 감안한 세그먼트 최대 프레임(8시간). */
+    internal const val MAX_SEGMENT_FRAMES = 8L * 3600L * PIPELINE_SAMPLE_RATE
 
     fun encode(segments: List<ChordSegment>): ByteArray {
         val buf = ByteBuffer.allocate(HEADER_BYTES + segments.size * RECORD_BYTES)
@@ -88,12 +91,19 @@ object ChordSegmentsCodec {
         if (count <= 0 || payloadBytes % RECORD_BYTES != 0 || payloadBytes / RECORD_BYTES != count) {
             return emptyList()
         }
-        return List(count) {
+        val out = ArrayList<ChordSegment>(count)
+        var prevEnd = 0L
+        for (i in 0 until count) {
             val start = buf.long
             val end = buf.long
             val id = buf.short.toInt() and 0xFFFF
-            ChordSegment(start, end, id)
+            if (start < prevEnd || end <= start || end > MAX_SEGMENT_FRAMES || id >= ChordSymbol.NUM_CLASSES) {
+                return emptyList()
+            }
+            out.add(ChordSegment(start, end, id))
+            prevEnd = end
         }
+        return out
     }
 }
 

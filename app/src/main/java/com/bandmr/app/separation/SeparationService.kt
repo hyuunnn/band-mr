@@ -188,6 +188,7 @@ class SeparationService : Service() {
                     checkCancelled = { decodeContext.ensureActive() },
                 )
                 decodeContext.ensureActive()
+                if (!Locator.modelManager.isDownloaded(tier)) throw SeparationModelUnavailable(tier)
 
                 partDir.deleteRecursively()
                 val onProgress: (Float, String) -> Unit = { p, stage ->
@@ -247,6 +248,16 @@ class SeparationService : Service() {
                 setState(SepState.Idle)
                 self?.ensureActive()
                 throw t
+            }
+            if (t is SeparationModelUnavailable) {
+                setState(
+                    SepState.Error(
+                        songId,
+                        missingSeparationModelMessage(t.tier),
+                        missingModelTier = t.tier,
+                    ),
+                )
+                return
             }
             // prepare는 기존 파일을 재사용한다. 입력이 손상된 경우에만 다음 시도에서 다시 디코딩한다.
             if (t is InvalidInputWavException) MixCache.delete(this, songId)

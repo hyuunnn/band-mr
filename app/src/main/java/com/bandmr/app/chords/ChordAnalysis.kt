@@ -58,13 +58,14 @@ internal class ChordAnalysis(
         val songId = song.id
         val dao = database.songChordsDao()
         var failure: ChordStatus? = null
+        val model = ChordModel.BTC_LARGE
         try {
-            val model = ChordModel.BTC_LARGE
             mutableStatus.update { it + (songId to ChordStatus.Analyzing(model, 0f)) }
             val modelFile = models.requireFile(model)
             val result = withContext(Dispatchers.IO) {
                 val job = currentCoroutineContext()
                 val wav = MixCache.prepare(context, songId, song.uri.toUri()) { job.ensureActive() }
+                if (!models.isDownloaded(model)) throw ChordModelUnavailable(model)
                 ChordAnalyzer(modelFile).analyze(
                     file = wav,
                     onProgress = { p ->
@@ -97,8 +98,12 @@ internal class ChordAnalysis(
             failure = ChordStatus.Failed("오디오 캐시가 손상되어 정리했어요. 다시 분석해 주세요.")
             Log.w("ChordAnalysis", "손상된 입력 WAV 정리", invalid)
         } catch (error: Exception) {
-            failure = ChordStatus.Failed("코드 분석에 실패했어요. 다시 시도해 주세요.")
-            Log.w("ChordAnalysis", "코드 분석 실패", error)
+            if (!models.isDownloaded(model)) {
+                failure = ChordStatus.ModelUnavailable(model)
+            } else {
+                failure = ChordStatus.Failed("코드 분석에 실패했어요. 다시 시도해 주세요.")
+                Log.w("ChordAnalysis", "코드 분석 실패", error)
+            }
         } finally {
             mutableStatus.update {
                 failure?.let { failed -> it + (songId to failed) } ?: (it - songId)

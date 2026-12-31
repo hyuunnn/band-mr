@@ -38,6 +38,11 @@ data class LiveChordSnapshot(
  */
 object ChordAlignment {
 
+    /** 메타데이터·WAV 길이 반올림 오차 여유(10초). 손상된 세그먼트 끝값이 곡 길이를 폭주시키지 않게 제한한다. */
+    private const val DURATION_SLACK_FRAMES = 10L * PIPELINE_SAMPLE_RATE
+    /** 44.1 kHz 스테레오 PCM16 WAV 한계를 감안한 정렬 타임라인 상한(8시간). */
+    private const val MAX_EFFECTIVE_FRAMES = 8L * 3600L * PIPELINE_SAMPLE_RATE
+
     /**
      * [grid]가 있으면 분석/수동 박·마디 경계에 맞춰 정렬하고,
      * [grid]가 null이면(BPM 미분석) 120 BPM 기준 4박(2초 마디, 0.5초 슬롯) 시간 격자로 나눈다.
@@ -47,11 +52,17 @@ object ChordAlignment {
         totalFrames: Long,
         grid: BeatGrid?,
     ): List<ChordMeasure> {
-        val effectiveTotal = maxOf(
-            totalFrames,
-            segments.maxOfOrNull { it.endFrame } ?: 0L,
-        )
-        if (effectiveTotal <= 0L || segments.isEmpty()) return emptyList()
+        if (segments.isEmpty()) return emptyList()
+        val maxSegEnd = segments.maxOf { it.endFrame }
+        val effectiveTotal = when {
+            totalFrames > 0L -> {
+                val clampedSong = totalFrames.coerceAtMost(MAX_EFFECTIVE_FRAMES)
+                val upperBound = (clampedSong + DURATION_SLACK_FRAMES).coerceAtMost(MAX_EFFECTIVE_FRAMES)
+                maxOf(clampedSong, maxSegEnd).coerceAtMost(upperBound)
+            }
+            else -> maxSegEnd.coerceAtMost(MAX_EFFECTIVE_FRAMES)
+        }
+        if (effectiveTotal <= 0L) return emptyList()
 
         val rawBounds = grid?.beatTimeline(effectiveTotal) ?: fallbackTimeline(effectiveTotal)
         if (rawBounds.isEmpty()) return emptyList()

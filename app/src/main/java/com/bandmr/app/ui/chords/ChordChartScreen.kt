@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -118,6 +119,54 @@ import kotlin.math.roundToInt
 
 internal fun isChordLandscapeSplit(config: Configuration): Boolean =
     config.screenWidthDp > config.screenHeightDp && config.screenWidthDp >= 520
+
+/** 그리드 가용 폭과 시스템 글꼴 배율에 맞춰 4코드 마디가 겹치지 않도록 1열/2열을 결정한다. */
+internal fun chordGridColumns(gridWidthDp: Float, fontScale: Float): Int {
+    val minTwoColWidth = 280f * fontScale.coerceAtLeast(1f)
+    return if (gridWidthDp >= minTwoColWidth) 2 else 1
+}
+
+internal fun effectiveScrollBottomMarginPx(
+    viewportEndPx: Int,
+    rowHeightPx: Int,
+    desiredMarginPx: Int,
+): Int {
+    if (viewportEndPx <= 0 || rowHeightPx <= 0) return desiredMarginPx
+    return minOf(desiredMarginPx, (viewportEndPx - rowHeightPx).coerceAtLeast(0))
+}
+
+internal fun isMeasureComfortablyVisible(
+    itemTopPx: Int,
+    itemHeightPx: Int,
+    viewportEndPx: Int,
+    bottomMarginPx: Int,
+): Boolean {
+    if (itemTopPx < 0) return false
+    if (viewportEndPx <= itemHeightPx) return itemTopPx == 0
+    val effectiveMargin = effectiveScrollBottomMarginPx(viewportEndPx, itemHeightPx, bottomMarginPx)
+    return itemTopPx + itemHeightPx <= viewportEndPx - effectiveMargin
+}
+
+/**
+ * 뷰포트에 2행 + 여백이 여유 있게 들어가면 1행 위(문맥 행)부터 보여 주고,
+ * 분할화면·작은 창·큰 글꼴 등으로 2행이 안 들어가면 현재 마디 행을 최상단에 맞춰 잘림·반복 스크롤을 막는다.
+ */
+internal fun chordAutoScrollTarget(
+    activeMeasureIndex: Int,
+    columns: Int,
+    viewportEndPx: Int,
+    rowHeightPx: Int,
+    rowSpacingPx: Int,
+    bottomMarginPx: Int,
+): Int {
+    if (activeMeasureIndex <= 0) return 0
+    val cols = columns.coerceAtLeast(1)
+    val activeRowStart = (activeMeasureIndex / cols) * cols
+    val prevRowStart = (activeRowStart - cols).coerceAtLeast(0)
+    if (viewportEndPx <= 0 || rowHeightPx <= 0) return prevRowStart
+    val twoRowsNeed = rowHeightPx * 2 + rowSpacingPx + bottomMarginPx
+    return if (viewportEndPx >= twoRowsNeed) prevRowStart else activeRowStart
+}
 
 /**
  * 전용 실시간 코드 악보·기타 운지표 화면 (`chords/{songId}`).
@@ -499,35 +548,8 @@ fun ChordChartScreen(
     var lastAlignedMeasure by rememberSaveable(songId) { mutableIntStateOf(-1) }
     var wasPlayingForScroll by remember(songId) { mutableStateOf(playing) }
     val activeMeasureIndex = liveBeatState?.measureIndex ?: -1
-    val bottomMarginPx = with(LocalDensity.current) { 16.dp.roundToPx() }
-    LaunchedEffect(hasChords, activeMeasureIndex, playing, bottomMarginPx) {
-        if (!hasChords || activeMeasureIndex < 0) {
-            wasPlayingForScroll = playing
-            return@LaunchedEffect
-        }
-        val target = (activeMeasureIndex - 2).coerceAtLeast(0)
-        // 최초 진입(일시정지 포함) 시 현재 마디 위치로 즉시 정렬한다.
-        if (lastAlignedMeasure < 0) {
-            lastAlignedMeasure = activeMeasureIndex
-            wasPlayingForScroll = playing
-            gridState.scrollToItem(target)
-            return@LaunchedEffect
-        }
-        val measureChanged = activeMeasureIndex != lastAlignedMeasure
-        val resumedPlayback = playing && !wasPlayingForScroll
-        lastAlignedMeasure = activeMeasureIndex
-        wasPlayingForScroll = playing
-        if (!measureChanged && !resumedPlayback) return@LaunchedEffect
-        if (gridState.isScrollInProgress) return@LaunchedEffect
-        val visible = gridState.layoutInfo.visibleItemsInfo
-        val isComfortablyVisible = visible.any {
-            it.index == activeMeasureIndex && it.offset.y >= 0 &&
-                it.offset.y + it.size.height <= gridState.layoutInfo.viewportEndOffset - bottomMarginPx
-        }
-        if (!isComfortablyVisible) {
-            gridState.animateScrollToItem(target)
-        }
-    }
+    val density = LocalDensity.current
+    val bottomMarginPx = with(density) { 16.dp.roundToPx() }
 
     val showBpmNotice = (rhythmLoaded && !hasBpmAnalysis) || measuringBpmThisSong
     val preparingAudio = preparingSongId == songId
@@ -535,6 +557,70 @@ fun ChordChartScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compactHeight = maxHeight < 600.dp
+        val gridWidthDp = if (landscapeSplit && hasChords) {
+            ((maxWidth.value - 36f) * 0.52f).coerceAtLeast(0f)
+        } else {
+            (maxWidth.value - 32f).coerceAtLeast(0f)
+        }
+        val gridColumns = chordGridColumns(gridWidthDp, density.fontScale)
+        val layoutKey = Triple(landscapeSplit, gridColumns, maxHeight)
+        var lastLayoutKey by remember(songId) { mutableStateOf<Triple<Boolean, Int, Dp>?>(null) }
+
+        LaunchedEffect(hasChords, activeMeasureIndex, playing, layoutKey, bottomMarginPx) {
+            if (!hasChords || activeMeasureIndex < 0) {
+                wasPlayingForScroll = playing
+                return@LaunchedEffect
+            }
+            val layoutChanged = lastLayoutKey != null && lastLayoutKey != layoutKey
+            lastLayoutKey = layoutKey
+
+            fun resolveTarget(): Int {
+                val info = gridState.layoutInfo
+                val sampleHeight = info.visibleItemsInfo.firstOrNull()?.size?.height ?: 0
+                return chordAutoScrollTarget(
+                    activeMeasureIndex = activeMeasureIndex,
+                    columns = gridColumns,
+                    viewportEndPx = info.viewportEndOffset,
+                    rowHeightPx = sampleHeight,
+                    rowSpacingPx = info.mainAxisItemSpacing,
+                    bottomMarginPx = bottomMarginPx,
+                )
+            }
+
+            fun isActiveVisible(): Boolean {
+                val info = gridState.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull { it.index == activeMeasureIndex } ?: return false
+                return isMeasureComfortablyVisible(
+                    itemTopPx = item.offset.y,
+                    itemHeightPx = item.size.height,
+                    viewportEndPx = info.viewportEndOffset,
+                    bottomMarginPx = bottomMarginPx,
+                )
+            }
+
+            // 최초 진입(일시정지 포함) 또는 회전·창 크기·열 수 변경 시 새 레이아웃에 맞춰 즉시 정렬한다.
+            if (lastAlignedMeasure < 0 || layoutChanged) {
+                lastAlignedMeasure = activeMeasureIndex
+                wasPlayingForScroll = playing
+                if (!layoutChanged && !isActiveVisible()) {
+                    gridState.scrollToItem(resolveTarget())
+                }
+                withFrameNanos { }
+                if (!isActiveVisible()) {
+                    gridState.scrollToItem(resolveTarget())
+                }
+                return@LaunchedEffect
+            }
+            val measureChanged = activeMeasureIndex != lastAlignedMeasure
+            val resumedPlayback = playing && !wasPlayingForScroll
+            lastAlignedMeasure = activeMeasureIndex
+            wasPlayingForScroll = playing
+            if (!measureChanged && !resumedPlayback) return@LaunchedEffect
+            if (gridState.isScrollInProgress) return@LaunchedEffect
+            if (!isActiveVisible()) {
+                gridState.animateScrollToItem(resolveTarget())
+            }
+        }
         val fretboardHeight = when {
             landscapeSplit -> 152.dp
             maxHeight < 520.dp -> 112.dp
@@ -589,6 +675,7 @@ fun ChordChartScreen(
             MeasureGridSection(
                 measures = measures,
                 gridState = gridState,
+                columns = gridColumns,
                 activeMeasureIndex = activeMeasureIndex,
                 activeSlotIndex = liveBeatState?.slotIndex ?: -1,
                 semitones = activeSemitones,
@@ -1104,6 +1191,7 @@ private fun LiveChordHeroSection(
 private fun MeasureGridSection(
     measures: List<ChordMeasure>,
     gridState: LazyGridState,
+    columns: Int,
     activeMeasureIndex: Int,
     activeSlotIndex: Int,
     semitones: Int,
@@ -1114,7 +1202,7 @@ private fun MeasureGridSection(
     modifier: Modifier = Modifier,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Fixed(columns),
         state = gridState,
         modifier = modifier,
         contentPadding = contentPadding,
@@ -1179,10 +1267,14 @@ private fun MeasureCell(
         runs.joinToString(", ") { it.label ?: "코드 없음" }
     }
 
+    val denseMeasure = runs.size >= 3
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .semantics { contentDescription = "${measure.index + 1}마디, $measureSummary, 탭하여 이동" }
+            .semantics {
+                contentDescription = "${measure.index + 1}마디, $measureSummary, 탭하여 이동"
+                if (active) stateDescription = "현재 마디"
+            }
             .clickable(role = Role.Button, onClick = onClick),
         shape = MaterialTheme.shapes.small,
         color = bg,
@@ -1191,7 +1283,7 @@ private fun MeasureCell(
         Column(
             modifier = Modifier
                 .clearAndSetSemantics {}
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = if (denseMeasure) 6.dp else 8.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
@@ -1201,7 +1293,7 @@ private fun MeasureCell(
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (denseMeasure) 2.dp else 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 for (run in runs) {
@@ -1223,15 +1315,16 @@ private fun MeasureCell(
                                         MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
                                     },
                                 )
-                                .padding(horizontal = 2.dp, vertical = 4.dp),
+                                .padding(horizontal = if (denseMeasure) 1.dp else 2.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 autoSize = TextAutoSize.StepBased(
-                                    minFontSize = 8.sp,
+                                    minFontSize = if (runs.size >= 4) 7.sp else 8.sp,
                                     maxFontSize = MaterialTheme.typography.labelMedium.fontSize,
+                                    stepSize = 0.5.sp,
                                 ),
                                 color = if (isActiveBeat) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -1263,6 +1356,7 @@ private fun MeasureCell(
                                 autoSize = TextAutoSize.StepBased(
                                     minFontSize = 8.sp,
                                     maxFontSize = MaterialTheme.typography.labelMedium.fontSize,
+                                    stepSize = 0.5.sp,
                                 ),
                                 color = if (isRunActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -1324,14 +1418,14 @@ private fun ChordMiniControlBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (onBack != null) {
                     IconButton(
                         onClick = onBack,
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(44.dp),
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -1342,7 +1436,7 @@ private fun ChordMiniControlBar(
                 // 재생 / 일시정지
                 FilledIconButton(
                     onClick = onPlayPause,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(44.dp),
                 ) {
                     Icon(
                         painter = painterResource(
@@ -1394,7 +1488,7 @@ private fun ChordMiniControlBar(
                 Surface(
                     onClick = if (analyzing) onCancelAnalyze else onReanalyze,
                     enabled = actionEnabled,
-                    modifier = Modifier.height(40.dp),
+                    modifier = Modifier.height(44.dp),
                     shape = MaterialTheme.shapes.small,
                     color = if (analyzing) {
                         MaterialTheme.colorScheme.errorContainer
@@ -1442,62 +1536,70 @@ private fun MiniStepperPill(
     val activeColor = MaterialTheme.colorScheme.onSurface
     val disabledColor = activeColor.copy(alpha = 0.38f)
     Surface(
-        modifier = modifier.height(40.dp),
+        modifier = modifier.height(48.dp),
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = if (enabled) activeColor else disabledColor,
     ) {
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(28.dp)
-                    .fillMaxHeight()
-                    .semantics { contentDescription = minusDescription }
-                    .clickable(enabled = minusEnabled, role = Role.Button, onClick = onMinus),
-                contentAlignment = Alignment.Center,
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val stepWidth = (maxWidth * 0.30f).coerceIn(28.dp, 44.dp)
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    "−",
-                    modifier = Modifier.clearAndSetSemantics {},
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (minusEnabled) activeColor else disabledColor,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .semantics { contentDescription = centerDescription }
-                    .clickable(enabled = centerEnabled, role = Role.Button, onClick = onCenterClick),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    label,
-                    modifier = Modifier.clearAndSetSemantics {},
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (enabled) activeColor else disabledColor,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .width(28.dp)
-                    .fillMaxHeight()
-                    .semantics { contentDescription = plusDescription }
-                    .clickable(enabled = plusEnabled, role = Role.Button, onClick = onPlus),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "+",
-                    modifier = Modifier.clearAndSetSemantics {},
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (plusEnabled) activeColor else disabledColor,
-                )
+                Box(
+                    modifier = Modifier
+                        .width(stepWidth)
+                        .fillMaxHeight()
+                        .semantics { contentDescription = minusDescription }
+                        .clickable(enabled = minusEnabled, role = Role.Button, onClick = onMinus),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "−",
+                        modifier = Modifier.clearAndSetSemantics {},
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (minusEnabled) activeColor else disabledColor,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .semantics { contentDescription = centerDescription }
+                        .clickable(enabled = centerEnabled, role = Role.Button, onClick = onCenterClick),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        modifier = Modifier.clearAndSetSemantics {},
+                        style = MaterialTheme.typography.labelMedium,
+                        autoSize = TextAutoSize.StepBased(
+                            minFontSize = 9.sp,
+                            maxFontSize = MaterialTheme.typography.labelMedium.fontSize,
+                            stepSize = 0.5.sp,
+                        ),
+                        color = if (enabled) activeColor else disabledColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(stepWidth)
+                        .fillMaxHeight()
+                        .semantics { contentDescription = plusDescription }
+                        .clickable(enabled = plusEnabled, role = Role.Button, onClick = onPlus),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "+",
+                        modifier = Modifier.clearAndSetSemantics {},
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (plusEnabled) activeColor else disabledColor,
+                    )
+                }
             }
         }
     }

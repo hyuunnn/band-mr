@@ -9,6 +9,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 class ChordAlignmentAndCodecTest {
 
@@ -404,5 +406,63 @@ class ChordAlignmentAndCodecTest {
         assertFalse(measures[0].slots[0].continuation)
         assertEquals(4, measures[1].slots.size)
         assertEquals(ticks[3], measures[1].startFrame)
+    }
+
+    @Test
+    fun `손상된 세그먼트 페이로드(음수·역전·겹침·초과프레임·잘못된ID)는 디코딩에서 거부한다`() {
+        fun rawBlob(vararg records: Triple<Long, Long, Int>): ByteArray {
+            val buf = ByteBuffer.allocate(5 + records.size * 18).order(ByteOrder.LITTLE_ENDIAN)
+            buf.put(1.toByte())
+            buf.putInt(records.size)
+            for ((s, e, id) in records) {
+                buf.putLong(s)
+                buf.putLong(e)
+                buf.putShort(id.toShort())
+            }
+            return buf.array()
+        }
+
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        // 음수 시작 프레임
+        assertTrue(ChordSegmentsCodec.decode(rawBlob(Triple(-10L, 44100L, cId))).isEmpty())
+        // end <= start
+        assertTrue(ChordSegmentsCodec.decode(rawBlob(Triple(44100L, 44100L, cId))).isEmpty())
+        assertTrue(ChordSegmentsCodec.decode(rawBlob(Triple(88200L, 44100L, cId))).isEmpty())
+        // 겹치거나 비정렬된 세그먼트
+        assertTrue(
+            ChordSegmentsCodec.decode(
+                rawBlob(
+                    Triple(0L, 50000L, cId),
+                    Triple(40000L, 90000L, cId),
+                ),
+            ).isEmpty(),
+        )
+        // 상한을 초과한 비정상 끝 프레임 (OOM/ANR 유발 방지)
+        assertTrue(ChordSegmentsCodec.decode(rawBlob(Triple(0L, Long.MAX_VALUE, cId))).isEmpty())
+        assertTrue(
+            ChordSegmentsCodec.decode(
+                rawBlob(Triple(0L, ChordSegmentsCodec.MAX_SEGMENT_FRAMES + 1L, cId)),
+            ).isEmpty(),
+        )
+        // 허용 범위 밖 코드 ID
+        assertTrue(ChordSegmentsCodec.decode(rawBlob(Triple(0L, 44100L, ChordSymbol.NUM_CLASSES))).isEmpty())
+        assertTrue(ChordSegmentsCodec.decode(rawBlob(Triple(0L, 44100L, 0xFFFF))).isEmpty())
+    }
+
+    @Test
+    fun `buildMeasures는 곡 길이를 크게 넘는 손상 세그먼트 끝값을 상한으로 제한한다`() {
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        val songFrames = 6L * PIPELINE_SAMPLE_RATE // 6초 곡
+        val corrupted = listOf(ChordSegment(0L, Long.MAX_VALUE, cId))
+
+        // totalFrames(6초) + 10초 여유 = 최대 16초(120 BPM 기준 8마디)로 제한되어 폭주하지 않는다.
+        val measures = ChordAlignment.buildMeasures(corrupted, songFrames, grid = null)
+        assertEquals(8, measures.size)
+        assertEquals(16L * PIPELINE_SAMPLE_RATE, measures.last().endFrame)
+
+        // 메타데이터·WAV 길이 소폭 차이(예: 1초)는 그대로 보존한다.
+        val slightDrift = listOf(ChordSegment(0L, 7L * PIPELINE_SAMPLE_RATE, cId))
+        val driftMeasures = ChordAlignment.buildMeasures(slightDrift, songFrames, grid = null)
+        assertEquals(7L * PIPELINE_SAMPLE_RATE, driftMeasures.last().endFrame)
     }
 }

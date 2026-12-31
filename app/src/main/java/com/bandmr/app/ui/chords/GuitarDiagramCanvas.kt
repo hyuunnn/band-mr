@@ -7,8 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -100,10 +100,12 @@ internal fun HorizontalFretboardCard(
                 else -> null
             }
             if (keyLabel != null || capoLabel != null || recommendedCapoChip != null) {
-                Row(
+                val hasRightMeta = capoLabel != null || recommendedCapoChip != null
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = if (keyLabel != null) Arrangement.SpaceBetween else Arrangement.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (keyLabel != null) {
                         Text(
@@ -112,24 +114,31 @@ internal fun HorizontalFretboardCard(
                             color = primaryColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
-                    if (capoLabel != null) {
-                        Text(
-                            text = capoLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = mutedColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (hasRightMeta) Modifier.padding(end = 6.dp) else Modifier,
                         )
                     }
-                    recommendedCapoChip?.invoke()
+                    if (hasRightMeta) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (capoLabel != null) {
+                                Text(
+                                    text = capoLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = mutedColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
+                            recommendedCapoChip?.invoke()
+                        }
+                    }
                 }
             }
 
+            // 박마다 바뀌는 남은 박 수 카운트다운은 시맨틱 설명에서 빼 TalkBack이 매 박마다 노드를 재독하지 않게 한다.
             val fretboardDescription = buildString {
                 append(
                     when {
@@ -140,7 +149,6 @@ internal fun HorizontalFretboardCard(
                 )
                 if (nextChordName != null) {
                     append(", 다음 $nextChordName")
-                    if (beatsUntilNext != null) append(" ${beatsUntilNext}박 후")
                 }
             }
             Column(
@@ -156,11 +164,12 @@ internal fun HorizontalFretboardCard(
                     .clearAndSetSemantics { contentDescription = fretboardDescription },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // 현재 코드(대형) + 다음 코드 예고 칩
-                Row(
+                // 현재 코드(대형) + 다음 코드 예고 칩 (좁은 폭·큰 글씨에서는 자연스럽게 다음 줄로 래핑)
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = chordName,
@@ -172,7 +181,7 @@ internal fun HorizontalFretboardCard(
                         color = textColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        modifier = if (nextChordName != null) Modifier.padding(end = 8.dp) else Modifier,
                     )
 
                     if (nextChordName != null) {
@@ -189,6 +198,8 @@ internal fun HorizontalFretboardCard(
                                 color = if (urgent) MaterialTheme.colorScheme.onPrimaryContainer else mutedColor,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -481,12 +492,15 @@ internal fun HorizontalFretboardCard(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = if (voicingCount > 1) "지판 탭 · 보이싱 ${voicingIndex + 1}/$voicingCount" else "기타 운지",
                         style = MaterialTheme.typography.labelSmall,
                         color = mutedColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     val count = beatsInBar.coerceIn(1, 12)
                     Row(
