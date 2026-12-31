@@ -149,7 +149,6 @@ object ChordAlignment {
                     found = true
                     break@outer
                 }
-                if (beatsUntil >= 32) break@outer
             }
         }
         return LiveChordSnapshot(

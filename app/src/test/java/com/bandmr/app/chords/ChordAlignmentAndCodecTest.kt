@@ -450,6 +450,29 @@ class ChordAlignmentAndCodecTest {
     }
 
     @Test
+    fun `32박 넘게 같은 코드가 이어져도 다음 코드 전환을 예고한다`() {
+        val beat = PIPELINE_SAMPLE_RATE / 2L // 0.5s (120 BPM)
+        val bar = beat * 4L
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        val gId = ChordSymbol(7, ChordQuality.MAJ).btcId
+        val total = bar * 11L // C 10마디(40박) + G 1마디
+        val measures = ChordAlignment.buildMeasures(
+            segments = listOf(
+                ChordSegment(0L, bar * 10L, cId),
+                ChordSegment(bar * 10L, total, gId),
+            ),
+            totalFrames = total,
+            grid = BeatGrid.manual(120.0, 0L),
+        )
+        assertEquals(11, measures.size)
+        val snap = ChordAlignment.snapshotForSlot(measures, measureIndex = 0, slotIndex = 0)
+        assertNotNull(snap)
+        assertEquals(cId, snap!!.currentChordId)
+        assertEquals(gId, snap.nextChordId)
+        assertEquals(40, snap.beatsUntilNext)
+    }
+
+    @Test
     fun `buildMeasures는 곡 길이를 크게 넘는 손상 세그먼트 끝값을 상한으로 제한한다`() {
         val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
         val songFrames = 6L * PIPELINE_SAMPLE_RATE // 6초 곡

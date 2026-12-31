@@ -554,6 +554,11 @@ fun ChordChartScreen(
     val showBpmNotice = (rhythmLoaded && !hasBpmAnalysis) || measuringBpmThisSong
     val preparingAudio = preparingSongId == songId
     val prepareAudioFailed = prepareFailedSongId == songId
+    val chordActionAvailable = !analyzingThisSong &&
+        !measuringBpmThisSong &&
+        !otherTaskRunning &&
+        modelState != ModelState.Checking &&
+        modelState !is ModelState.Downloading
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compactHeight = maxHeight < 600.dp
@@ -563,15 +568,16 @@ fun ChordChartScreen(
             (maxWidth.value - 32f).coerceAtLeast(0f)
         }
         val gridColumns = chordGridColumns(gridWidthDp, density.fontScale)
-        val layoutKey = Triple(landscapeSplit, gridColumns, maxHeight)
-        var lastLayoutKey by remember(songId) { mutableStateOf<Triple<Boolean, Int, Dp>?>(null) }
+        // 글꼴 배율·열 수·높이가 바뀌면(회전·설정 왕복·Activity 재생성 포함) 저장된 스크롤을 다시 검증한다.
+        val layoutKey = "${landscapeSplit}|$gridColumns|${maxHeight.value}|${density.fontScale}"
+        var lastLayoutKey by rememberSaveable(songId) { mutableStateOf("") }
 
         LaunchedEffect(hasChords, activeMeasureIndex, playing, layoutKey, bottomMarginPx) {
             if (!hasChords || activeMeasureIndex < 0) {
                 wasPlayingForScroll = playing
                 return@LaunchedEffect
             }
-            val layoutChanged = lastLayoutKey != null && lastLayoutKey != layoutKey
+            val layoutChanged = lastLayoutKey.isNotEmpty() && lastLayoutKey != layoutKey
             lastLayoutKey = layoutKey
 
             fun resolveTarget(): Int {
@@ -647,6 +653,7 @@ fun ChordChartScreen(
                 analyzeProgress = analyzeProgress,
                 visibleChordMissing = visibleChordMissing,
                 chordStatus = chordStatus,
+                retryEnabled = chordActionAvailable,
                 onMeasureBpm = ::startBpmMeasure,
                 onCancelTask = { SeparationService.cancel(Locator.context) },
                 onRetryChords = ::startAnalysis,
@@ -774,11 +781,7 @@ fun ChordChartScreen(
                 capo = localCapo,
                 hasChords = hasChords,
                 analyzing = analyzingThisSong,
-                reanalyzeEnabled = hasChords &&
-                    !otherTaskRunning &&
-                    !measuringBpmThisSong &&
-                    modelState != ModelState.Checking &&
-                    modelState !is ModelState.Downloading,
+                reanalyzeEnabled = hasChords && chordActionAvailable,
                 onBack = if (landscapeSplit) onBack else null,
                 onPlayPause = {
                     if (ctrl.currentSongId() == songId) ctrl.playPause()
@@ -824,6 +827,7 @@ private fun ChordStatusBanners(
     analyzeProgress: Float,
     visibleChordMissing: ChordStatus.ModelUnavailable?,
     chordStatus: ChordStatus?,
+    retryEnabled: Boolean,
     onMeasureBpm: () -> Unit,
     onCancelTask: () -> Unit,
     onRetryChords: () -> Unit,
@@ -859,6 +863,7 @@ private fun ChordStatusBanners(
         ErrorNoticeCard(
             message = chordStatus.message,
             onRetry = onRetryChords,
+            enabled = retryEnabled,
         )
     }
 }
@@ -1021,7 +1026,7 @@ private fun ModelMissingCard(model: ChordModel, onOpenSettings: () -> Unit) {
 }
 
 @Composable
-private fun ErrorNoticeCard(message: String, onRetry: () -> Unit) {
+private fun ErrorNoticeCard(message: String, onRetry: () -> Unit, enabled: Boolean = true) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.small,
@@ -1034,7 +1039,7 @@ private fun ErrorNoticeCard(message: String, onRetry: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = onRetry) { Text("재시도") }
+            TextButton(onClick = onRetry, enabled = enabled) { Text("재시도") }
         }
     }
 }
