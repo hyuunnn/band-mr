@@ -5,7 +5,7 @@
 ```bash
 python3 -m venv /tmp/bandmr-model-venv
 source /tmp/bandmr-model-venv/bin/activate
-python -m pip install torch torchaudio demucs onnx onnxruntime onnxscript pyyaml
+python -m pip install torch torchaudio demucs onnx onnxruntime onnxscript pyyaml librosa scipy numpy
 
 cd tools
 python export_demucs_onnx.py ./exported htdemucs

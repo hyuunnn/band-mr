@@ -406,6 +406,7 @@ def verify(btc_dir: str, onnx_path: str, sd: dict, mean: float, std: float) -> N
     log(f"  첫 16프레임 예측: {sample_chords}")
 
     assert corr > 0.995, f"로짓 상관계수 부족: {corr}"
+    assert rel_rms < 0.1, f"로짓 상대 RMS 오차 과대: {rel_rms}"
     assert agree > 0.95, f"170종 일치율 부족: {agree}"
 
 

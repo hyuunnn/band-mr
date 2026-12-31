@@ -232,8 +232,11 @@ fun ChordChartScreen(
     var editedSpeed by remember(songId) { mutableStateOf(initialLive?.speed) }
 
     // 프로세스 복원 등으로 코드 악보 화면에 바로 진입해도 AI OFF 보컬 제거 강도를 동기화한다.
+    // 이미 라이브 값이 적용된 경우(플레이어에서 변경 직후 진입) 늦게 커밋된 저장값으로 덮지 않는다.
     LaunchedEffect(Unit) {
-        ctrl.setVocalStrength(Locator.settings.vocalStrength.first())
+        if (ctrl.liveVocalStrength() == null) {
+            ctrl.setVocalStrength(Locator.settings.vocalStrength.first())
+        }
     }
 
     // 알림 종료·백그라운드 분리 완료·AI 모드 전환·이탈 복귀 시 현재 편집값을 유지하며 엔진을 동기화한다.

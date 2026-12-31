@@ -199,8 +199,9 @@ fun PlayerScreen(
     val prepareFailedSongId by ctrl.prepareFailedSongId.collectAsState()
     // 저장된 보컬 제거 강도 로드 후 컨트롤러에 반영
     LaunchedEffect(Unit) {
-        vocalStrength = Locator.settings.vocalStrength.first()
-        ctrl.setVocalStrength(vocalStrength)
+        vocalStrength = ctrl.liveVocalStrength() ?: Locator.settings.vocalStrength.first().also {
+            ctrl.setVocalStrength(it)
+        }
     }
 
     LaunchedEffect(songId, song?.uri, prepareFailedSongId) {

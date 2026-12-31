@@ -409,6 +409,7 @@ class PlayerController(private val context: Context) {
     /** 현재 배속 (알림 미디어 카드의 진행바 추정에 쓰임) */
     val currentSpeed: Float get() = lastSpeed
     private var vocalStrength = 1f
+    private var vocalStrengthInitialized = false
     private var lastLoopStartMs: Long? = null
     private var lastLoopEndMs: Long? = null
 
@@ -549,8 +550,12 @@ class PlayerController(private val context: Context) {
     /** AI OFF 보컬 제거 강도 0..1 (설정에서 로드/변경 시 호출) */
     fun setVocalStrength(v: Float) {
         vocalStrength = v
+        vocalStrengthInitialized = true
         source?.vocalStrength = v
     }
+
+    /** 아직 한 번도 적용되지 않았으면 null. 화면 진입 시 늦게 커밋된 DataStore 값으로 라이브 값을 덮지 않게 한다. */
+    internal fun liveVocalStrength(): Float? = vocalStrength.takeIf { vocalStrengthInitialized }
 
     /** 현재 로드된 곡의 세션 전용 솔로·기억 볼륨 상태(화면 이탈 후 재진입 시 유지). */
     internal data class SessionStemMix(
