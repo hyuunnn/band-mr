@@ -1,6 +1,7 @@
 package com.bandmr.app.ui.chords
 
 import android.Manifest
+import android.content.res.Configuration
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -57,6 +58,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -114,6 +116,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
+internal fun isChordLandscapeSplit(config: Configuration): Boolean =
+    config.screenWidthDp > config.screenHeightDp && config.screenWidthDp >= 520
+
 /**
  * 전용 실시간 코드 악보·기타 운지표 화면 (`chords/{songId}`).
  *
@@ -125,10 +130,10 @@ import kotlin.math.roundToInt
 @Composable
 fun ChordChartScreen(
     songId: Long,
-    landscapeSplit: Boolean = false,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val landscapeSplit = isChordLandscapeSplit(LocalConfiguration.current)
     val songs = remember(songId) { Locator.songDao.observe(songId) }
     val songState = rememberPlayerSongState(songId, songs)
     val song = (songState as? PlayerSongState.Ready)?.song

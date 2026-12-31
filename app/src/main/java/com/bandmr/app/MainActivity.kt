@@ -36,6 +36,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +53,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.bandmr.app.data.AppDesign
 import com.bandmr.app.ui.chords.ChordChartScreen
+import com.bandmr.app.ui.chords.isChordLandscapeSplit
 import com.bandmr.app.ui.components.BrandMark
 import com.bandmr.app.ui.components.DesignPicker
 import com.bandmr.app.ui.library.LibraryScreen
@@ -146,9 +148,11 @@ private fun BandMrNav(
     }
 
     val config = LocalConfiguration.current
-    val chordLandscapeSplit = config.screenWidthDp > config.screenHeightDp &&
-        config.screenWidthDp >= 520
-    val hideTopBar = route.startsWith("chords/") && chordLandscapeSplit
+    val hideTopBar = route.startsWith("chords/") && isChordLandscapeSplit(config)
+    // NavHost 빌더 람다가 바뀌는 상태(화면 방향·공유 텍스트)를 직접 캡처하면
+    // 그래프가 재생성되어 백스택이 라이브러리로 초기화된다.
+    val sharedTextState = rememberUpdatedState(sharedText)
+    val onSharedTextConsumedState = rememberUpdatedState(onSharedTextConsumed)
 
     // 코드 악보↔튜너 크로스페이드 전환 시 서로의 onDispose가 keepScreenOn을 덮어쓰지 않도록
     // 현재 라우트 기준으로 한 곳에서만 화면 꺼짐 방지를 관리한다.
@@ -205,8 +209,8 @@ private fun BandMrNav(
         ) {
             composable("library") {
                 LibraryScreen(
-                    sharedText = sharedText,
-                    onSharedTextConsumed = onSharedTextConsumed,
+                    sharedText = sharedTextState.value,
+                    onSharedTextConsumed = { onSharedTextConsumedState.value() },
                     onOpenSong = { id -> nav.navigate("player/$id") { launchSingleTop = true } },
                 )
             }
@@ -228,7 +232,6 @@ private fun BandMrNav(
                 val songId = entry.arguments?.getLong("songId") ?: 0L
                 ChordChartScreen(
                     songId = songId,
-                    landscapeSplit = chordLandscapeSplit,
                     onBack = { nav.navigateUp() },
                     onOpenSettings = { nav.navigate("settings") { launchSingleTop = true } },
                 )
