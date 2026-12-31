@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
 import androidx.core.app.ServiceCompat
@@ -46,6 +47,7 @@ class SeparationService : Service() {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val wakeLockLock = Any()
     private val notificationLock = Any()
+    private val notificationThrottle = NotificationThrottle(NOTIFY_MIN_INTERVAL_MS)
     private var destroyed = false
     private var notificationsStopped = false
     private var wakeLock: PowerManager.WakeLock? = null
@@ -357,15 +359,20 @@ class SeparationService : Service() {
     }
 
     private fun startInForeground(title: String, text: String) {
-        ServiceCompat.startForeground(
-            this, NOTIF_ID, buildNotification(title, text, 0, indeterminate = true),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-        )
+        synchronized(notificationLock) {
+            // 서비스 인스턴스가 재사용돼도 새 작업의 첫 진행 알림이 이전 작업 시각에 막히지 않게 한다.
+            notificationThrottle.reset()
+            ServiceCompat.startForeground(
+                this, NOTIF_ID, buildNotification(title, text, 0, indeterminate = true),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        }
     }
 
     private fun updateNotification(title: String, text: String, pct: Int, indeterminate: Boolean = false) {
         synchronized(notificationLock) {
             if (notificationsStopped) return
+            if (!notificationThrottle.shouldEmit(title, text, pct, SystemClock.elapsedRealtime())) return
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(NOTIF_ID, buildNotification(title, text, pct, indeterminate))
         }
@@ -410,6 +417,8 @@ class SeparationService : Service() {
         private const val TEMPO_TITLE = "BPM 측정 중"
         private const val CHORDS_TITLE = "코드 분석 중"
         private const val WAKELOCK_MS = 60 * 60 * 1000L
+        /** 패키지 알림 한도(5회/초) 아래로 충분한 여유를 두면서 진행률은 부드럽게 보이는 간격. */
+        private const val NOTIFY_MIN_INTERVAL_MS = 500L
 
         fun start(context: Context, songId: Long) {
             val intent = Intent(context, SeparationService::class.java)
