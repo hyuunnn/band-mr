@@ -322,6 +322,20 @@ fun ChordChartScreen(
                     Text("곡 정보를 불러오는 중…")
                 }
             }
+            // 가로 모드에서는 상단바를 숨기므로 로딩 중에도 돌아갈 방법을 둔다.
+            if (landscapeSplit && songState != PlayerSongState.Missing) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "뒤로",
+                    )
+                }
+            }
         }
         return
     }
@@ -460,18 +474,42 @@ fun ChordChartScreen(
         ChordAlignment.buildMeasures(segments, totalFrames, beatGrid)
     }
 
-    val localSpeed = editedSpeed ?: PlaybackSpeed.snap(s.speed)
+    // 연타 콜백이 리컴포지션 전 값으로 계산되지 않도록 최신 상태를 직접 읽는다.
+    fun currentSpeed(): Float = editedSpeed ?: PlaybackSpeed.snap(s.speed)
+    val localSpeed = currentSpeed()
 
     var editedCapo by remember(songId) { mutableStateOf<Int?>(null) }
-    val localCapo = editedCapo ?: (savedChords?.capo ?: 0).coerceIn(0, 11)
+    fun currentCapo(): Int = editedCapo ?: (savedChords?.capo ?: 0).coerceIn(0, 11)
+    val localCapo = currentCapo()
     val hasChords = savedChords != null && measures.isNotEmpty()
     fun updateCapo(next: Int) {
         val clamped = next.coerceIn(0, 11)
-        if (clamped == localCapo) return
+        if (clamped == currentCapo()) return
         editedCapo = clamped
         if (hasChords) {
             Locator.appScope.launch {
                 Locator.chordAnalysis.saveCapo(songId, clamped)
+            }
+        }
+    }
+    fun stepSpeed(deltaSteps: Int) {
+        val current = currentSpeed()
+        val next = PlaybackSpeed.step(current, deltaSteps)
+        if (next != current) {
+            editedSpeed = next
+            if (ctrl.currentSongId() == songId) ctrl.setSpeed(next)
+            Locator.appScope.launch {
+                speedMutex.withLock { Locator.songDao.updateSpeed(songId, next) }
+            }
+        }
+    }
+    fun resetSpeed() {
+        val current = currentSpeed()
+        if (current != PlaybackSpeed.DEFAULT) {
+            editedSpeed = PlaybackSpeed.DEFAULT
+            if (ctrl.currentSongId() == songId) ctrl.setSpeed(PlaybackSpeed.DEFAULT)
+            Locator.appScope.launch {
+                speedMutex.withLock { Locator.songDao.updateSpeed(songId, PlaybackSpeed.DEFAULT) }
             }
         }
     }
@@ -789,26 +827,10 @@ fun ChordChartScreen(
                 onPlayPause = {
                     if (ctrl.currentSongId() == songId) ctrl.playPause()
                 },
-                onStepSpeed = { deltaSteps ->
-                    val next = PlaybackSpeed.step(localSpeed, deltaSteps)
-                    if (next != localSpeed) {
-                        editedSpeed = next
-                        if (ctrl.currentSongId() == songId) ctrl.setSpeed(next)
-                        Locator.appScope.launch {
-                            speedMutex.withLock { Locator.songDao.updateSpeed(songId, next) }
-                        }
-                    }
-                },
-                onResetSpeed = {
-                    if (localSpeed != PlaybackSpeed.DEFAULT) {
-                        editedSpeed = PlaybackSpeed.DEFAULT
-                        if (ctrl.currentSongId() == songId) ctrl.setSpeed(PlaybackSpeed.DEFAULT)
-                        Locator.appScope.launch {
-                            speedMutex.withLock { Locator.songDao.updateSpeed(songId, PlaybackSpeed.DEFAULT) }
-                        }
-                    }
-                },
-                onStepCapo = { delta -> updateCapo(localCapo + delta) },
+                onStepSpeed = { deltaSteps -> stepSpeed(deltaSteps) },
+                onResetSpeed = { resetSpeed() },
+                onStepCapo = { delta -> updateCapo(currentCapo() + delta) },
+                onResetCapo = { updateCapo(0) },
                 onReanalyze = ::startAnalysis,
                 onCancelAnalyze = { SeparationService.cancel(Locator.context) },
             )
@@ -1413,6 +1435,7 @@ private fun ChordMiniControlBar(
     onStepSpeed: (Int) -> Unit,
     onResetSpeed: () -> Unit,
     onStepCapo: (Int) -> Unit,
+    onResetCapo: () -> Unit,
     onReanalyze: () -> Unit,
     onCancelAnalyze: () -> Unit,
 ) {
@@ -1486,7 +1509,7 @@ private fun ChordMiniControlBar(
                     centerDescription = if (capo > 0) "카포 $capo, 0으로 초기화" else "카포 $capo",
                     plusDescription = "카포 한 프렛 올리기",
                     onMinus = { onStepCapo(-1) },
-                    onCenterClick = { onStepCapo(-capo) },
+                    onCenterClick = onResetCapo,
                     onPlus = { onStepCapo(1) },
                     modifier = Modifier.weight(1f),
                 )
