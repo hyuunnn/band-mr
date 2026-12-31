@@ -92,15 +92,11 @@ internal fun HorizontalFretboardCard(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            // 상단 메타: 곡 키(좌) + 카포 실음·추천 카포 칩(우, '다음 ~박' 바로 위)
-            val capoLabel = when {
-                capo > 0 && soundingChordName != null && recommendedCapoChip != null -> "실음 $soundingChordName"
-                capo > 0 && soundingChordName != null -> "카포 $capo · 실음 $soundingChordName"
-                capo > 0 -> "카포 $capo"
-                else -> null
-            }
-            if (keyLabel != null || capoLabel != null || recommendedCapoChip != null) {
-                val hasRightMeta = capoLabel != null || recommendedCapoChip != null
+            // 상단 메타: 곡 키(좌) + 실음 코드·추천 카포 칩(우, '다음 ~박' 바로 위).
+            // 현재 카포 값은 하단 스테퍼와 지판의 CAPO 표시로 충분하므로 여기서 반복하지 않는다.
+            val soundingLabel = soundingChordLabel(capo, soundingChordName)
+            if (keyLabel != null || soundingLabel != null || recommendedCapoChip != null) {
+                val hasRightMeta = soundingLabel != null || recommendedCapoChip != null
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = if (keyLabel != null) Arrangement.SpaceBetween else Arrangement.End,
@@ -122,9 +118,9 @@ internal fun HorizontalFretboardCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            if (capoLabel != null) {
+                            if (soundingLabel != null) {
                                 Text(
-                                    text = capoLabel,
+                                    text = soundingLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = mutedColor,
                                     maxLines = 1,
@@ -532,6 +528,13 @@ internal fun HorizontalFretboardCard(
         }
     }
 }
+
+/**
+ * 카포 적용 중 모양 코드와 구분되는 실음 코드 표기.
+ * 카포 0이면 모양 코드가 곧 실음 코드이므로 표기하지 않고, 카포 값 자체도 하단·지판에 이미 보이므로 반복하지 않는다.
+ */
+internal fun soundingChordLabel(capo: Int, soundingChordName: String?): String? =
+    if (capo > 0 && soundingChordName != null) "실음 $soundingChordName" else null
 
 /**
  * 카포가 걸려 있으면 카포 프렛부터(카포 앞 불필요한 프렛 제외) [VISIBLE_FRETS] 창에 일관되게 표시하고,
