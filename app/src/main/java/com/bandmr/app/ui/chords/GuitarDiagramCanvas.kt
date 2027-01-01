@@ -27,13 +27,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -57,8 +60,6 @@ internal fun HorizontalFretboardCard(
     chordName: String,
     keyLabel: String?,
     soundingChordName: String?,
-    nextChordName: String?,
-    beatsUntilNext: Int?,
     beatInBar: Int,
     beatsInBar: Int,
     slotProgress: () -> Float,
@@ -67,7 +68,7 @@ internal fun HorizontalFretboardCard(
     voicingIndex: Int,
     voicingCount: Int,
     onCycleVoicing: () -> Unit,
-    recommendedCapoChip: (@Composable () -> Unit)? = null,
+    recommendedCapo: Int? = null,
     fretboardHeight: Dp = 160.dp,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
@@ -79,8 +80,10 @@ internal fun HorizontalFretboardCard(
     val lineColor = MaterialTheme.colorScheme.outlineVariant
     val boardBg = MaterialTheme.colorScheme.surfaceContainerLow
     val textMeasurer = rememberTextMeasurer(cacheSize = 64)
+    val chordTitleHeight = with(LocalDensity.current) {
+        (if (compact) 34.sp else 40.sp).toDp()
+    }
 
-    val hasRecommendedCapo = recommendedCapoChip != null
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
@@ -90,51 +93,43 @@ internal fun HorizontalFretboardCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(
-                    start = 14.dp,
-                    end = 14.dp,
-                    top = if (hasRecommendedCapo) 0.dp else 10.dp,
-                    bottom = 10.dp,
-                ),
-            verticalArrangement = Arrangement.spacedBy(if (hasRecommendedCapo) 0.dp else 5.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            // 상단 메타: 곡 키(좌) + 실음 코드·추천 카포 칩(우, '다음 ~박' 바로 위).
+            // 상단 메타: 곡 키(좌, 추천 카포는 버튼 없이 같은 글자로 덧붙임) + 실음 코드(우).
             // 현재 카포 값은 하단 스테퍼와 지판의 CAPO 표시로 충분하므로 여기서 반복하지 않는다.
+            val keyText = keyHeaderLabel(keyLabel, recommendedCapo)
             val soundingLabel = soundingChordLabel(capo, soundingChordName)
-            if (keyLabel != null || soundingLabel != null || recommendedCapoChip != null) {
-                val hasRightMeta = soundingLabel != null || recommendedCapoChip != null
+            if (keyText != null || soundingLabel != null) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (keyLabel != null) Arrangement.SpaceBetween else Arrangement.End,
+                    horizontalArrangement = if (keyText != null) Arrangement.SpaceBetween else Arrangement.End,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (keyLabel != null) {
+                    if (keyText != null) {
                         Text(
-                            text = "키 $keyLabel",
+                            text = keyText,
                             style = MaterialTheme.typography.labelMedium,
                             color = primaryColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = if (hasRightMeta) Modifier.padding(end = 6.dp) else Modifier,
+                            modifier = if (soundingLabel != null) Modifier.padding(end = 6.dp) else Modifier,
                         )
                     }
-                    if (hasRightMeta) {
+                    if (soundingLabel != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            if (soundingLabel != null) {
-                                Text(
-                                    text = soundingLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = mutedColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                            }
-                            recommendedCapoChip?.invoke()
+                            Text(
+                                text = soundingLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = mutedColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
                         }
                     }
                 }
@@ -149,9 +144,6 @@ internal fun HorizontalFretboardCard(
                         else -> "$chordName 가로 기타 지판"
                     },
                 )
-                if (nextChordName != null) {
-                    append(", 다음 $nextChordName")
-                }
             }
             Column(
                 modifier = Modifier
@@ -166,45 +158,31 @@ internal fun HorizontalFretboardCard(
                     .clearAndSetSemantics { contentDescription = fretboardDescription },
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // 현재 코드(대형) + 다음 코드 예고 칩 (좁은 폭·큰 글씨에서는 자연스럽게 다음 줄로 래핑)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
+                // 현재 코드(대형). ♭/♯ 글꼴 폴백 메트릭 차이로 줄 높이가 달라지지 않게 고정 높이 상자에 둔다.
+                // 다음 코드는 아래 마디 그리드에서 확인한다.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(chordTitleHeight),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
                     Text(
                         text = chordName,
+                        modifier = Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.headlineMedium.copy(
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = if (compact) 23.sp else 28.sp,
                             lineHeight = if (compact) 27.sp else 32.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            lineHeightStyle = LineHeightStyle(
+                                alignment = LineHeightStyle.Alignment.Center,
+                                trim = LineHeightStyle.Trim.Both,
+                            ),
                         ),
                         color = textColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = if (nextChordName != null) Modifier.padding(end = 8.dp) else Modifier,
                     )
-
-                    if (nextChordName != null) {
-                        val urgent = beatsUntilNext != null && beatsUntilNext <= 2
-                        Surface(
-                            shape = MaterialTheme.shapes.extraSmall,
-                            color = if (urgent) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Text(
-                                text = if (beatsUntilNext != null) "다음 $nextChordName · ${beatsUntilNext}박"
-                                else "다음 $nextChordName",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (urgent) MaterialTheme.colorScheme.onPrimaryContainer else mutedColor,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
                 }
 
                 // 중앙: 가로 6현 기타 지판 Canvas
@@ -526,7 +504,6 @@ internal fun HorizontalFretboardCard(
             LinearProgressIndicator(
                 progress = slotProgress,
                 modifier = Modifier
-                    .padding(top = if (hasRecommendedCapo) 5.dp else 0.dp)
                     .fillMaxWidth()
                     .height(3.dp)
                     .clip(CircleShape)
@@ -534,6 +511,14 @@ internal fun HorizontalFretboardCard(
             )
         }
     }
+}
+
+/** 곡 키 표기. 추천 카포는 별도 버튼 없이 키 뒤에 같은 글자로 덧붙여 표시한다. */
+internal fun keyHeaderLabel(keyLabel: String?, recommendedCapo: Int?): String? = when {
+    keyLabel != null && recommendedCapo != null -> "키 $keyLabel · 추천 카포 $recommendedCapo"
+    keyLabel != null -> "키 $keyLabel"
+    recommendedCapo != null -> "추천 카포 $recommendedCapo"
+    else -> null
 }
 
 /**

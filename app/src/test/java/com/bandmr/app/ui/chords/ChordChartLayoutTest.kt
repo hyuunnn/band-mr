@@ -61,6 +61,14 @@ class ChordChartLayoutTest {
     }
 
     @Test
+    fun `상단 키 표기는 추천 카포를 버튼 없이 키 뒤 글자로 덧붙인다`() {
+        assertEquals("키 F♯ Major · 추천 카포 6", keyHeaderLabel("F♯ Major", 6))
+        assertEquals("키 C Major", keyHeaderLabel("C Major", null))
+        assertEquals("추천 카포 5", keyHeaderLabel(null, 5))
+        assertNull(keyHeaderLabel(null, null))
+    }
+
+    @Test
     fun `상단 실음 코드 표기는 카포 적용 중에만 코드만 보여주고 카포 값을 반복하지 않는다`() {
         assertEquals("실음 G♯m7", soundingChordLabel(capo = 6, soundingChordName = "G♯m7"))
         assertEquals("실음 F♯sus4", soundingChordLabel(capo = 1, soundingChordName = "F♯sus4"))

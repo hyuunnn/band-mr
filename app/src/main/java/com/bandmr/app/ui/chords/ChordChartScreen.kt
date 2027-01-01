@@ -384,7 +384,7 @@ fun ChordChartScreen(
         }
     }
 
-    // 60fps에서는 힙 할당 없는 슬롯 인덱스만 추적하고, 다음 코드 예고(lookahead)는 박이 바뀔 때만 계산한다.
+    // 60fps에서는 힙 할당 없는 슬롯 인덱스만 추적하고, 현재 박 스냅샷은 박이 바뀔 때만 계산한다.
     val activeSlotPacked by remember(measures) {
         derivedStateOf {
             ChordAlignment.locateSlotPacked(measures, audibleFrameState.longValue)
@@ -540,7 +540,6 @@ fun ChordChartScreen(
                 preferFlatsSounding = preferFlatsSounding,
                 capoRecommendation = capoRecommendation,
                 voicingSelections = voicingSelections,
-                onCapoChange = ::updateCapo,
                 fretboardHeight = fretboardHeight,
                 compact = compact,
             )
