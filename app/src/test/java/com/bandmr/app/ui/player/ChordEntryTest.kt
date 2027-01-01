@@ -1,5 +1,8 @@
 package com.bandmr.app.ui.player
 
+import com.bandmr.app.chords.ChordCommit
+import com.bandmr.app.chords.ChordModel
+import com.bandmr.app.data.SongChords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -108,13 +111,75 @@ class ChordEntryTest {
     }
 
     @Test
-    fun `분석 저장 후 Room 방출 전까지는 완료 대기로 보고 중복 분석 시작을 막는다`() {
-        // 저장 성공(에포크 증가)했지만 새 song_chords 행이 아직 관찰되지 않은 짧은 구간
-        assertTrue(isChordCommitPending(completedEpoch = 1L, chordsLoaded = true, analyzed = false))
-        // 아직 코드 행을 불러오지 못한 상태는 로딩 안내에 맡긴다
-        assertFalse(isChordCommitPending(completedEpoch = 1L, chordsLoaded = false, analyzed = false))
-        // 분석 전이거나 이미 새 행이 도착해 분석 완료가 관찰된 경우
-        assertFalse(isChordCommitPending(completedEpoch = 0L, chordsLoaded = true, analyzed = false))
-        assertFalse(isChordCommitPending(completedEpoch = 1L, chordsLoaded = true, analyzed = true))
+    fun `분석 결과 저장 중에는 취소 버튼 대신 완료 대기 동작을 고른다`() {
+        assertEquals(
+            ChordEntryAction.Completing,
+            chordEntryAction(
+                chordsLoaded = true,
+                analyzing = false,
+                checkingModel = false,
+                downloadingModel = false,
+                missingModel = false,
+                hasError = false,
+                analyzed = true,
+                committing = true,
+            ),
+        )
+        // 아직 분석 중이면 완료 대기보다 취소를 우선한다
+        assertEquals(
+            ChordEntryAction.Cancel,
+            chordEntryAction(
+                chordsLoaded = true,
+                analyzing = true,
+                checkingModel = false,
+                downloadingModel = false,
+                missingModel = false,
+                hasError = false,
+                analyzed = true,
+                committing = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `분석 저장 후 Room 방출 전까지는 첫 분석과 재분석 모두 완료 대기로 본다`() {
+        val blob = byteArrayOf(1, 2, 3)
+        val commit = ChordCommit(
+            segmentsBlob = blob,
+            keyTonic = 0,
+            keyIsMinor = false,
+            analyzedModel = ChordModel.BTC_LARGE.id,
+        )
+        fun saved(
+            segmentsBlob: ByteArray = blob,
+            keyTonic: Int? = 0,
+            keyIsMinor: Boolean = false,
+            analyzedModel: String = ChordModel.BTC_LARGE.id,
+            capo: Int = 0,
+        ) = SongChords(
+            songId = 1L,
+            segmentsBlob = segmentsBlob,
+            keyTonic = keyTonic,
+            keyIsMinor = keyIsMinor,
+            analyzedModel = analyzedModel,
+            capo = capo,
+        )
+
+        // 커밋 전이거나 아직 코드 행을 불러오지 못한 상태는 로딩/기본 상태에 맡긴다
+        assertFalse(isChordCommitPending(commit = null, chordsLoaded = true, saved = null))
+        assertFalse(isChordCommitPending(commit = commit, chordsLoaded = false, saved = null))
+        // 첫 분석: 저장 완료 후 새 행이 아직 관찰되지 않은 짧은 구간
+        assertTrue(isChordCommitPending(commit = commit, chordsLoaded = true, saved = null))
+        // 새 행이 도착하면 대기 해제(카포 값은 분석 결과와 무관)
+        assertFalse(isChordCommitPending(commit = commit, chordsLoaded = true, saved = saved(capo = 4)))
+        // 재분석: 기존 행과 새 커밋이 다르면 Room 방출 전까지 계속 대기
+        val old = saved(segmentsBlob = byteArrayOf(9, 9), keyTonic = 2, keyIsMinor = true, analyzedModel = "old")
+        assertTrue(isChordCommitPending(commit = commit, chordsLoaded = true, saved = old))
+        assertFalse(isChordCommitPending(commit = commit, chordsLoaded = true, saved = saved()))
+        // 코드·키·모델 중 하나라도 다르면 새 행이 아직 반영되지 않은 것으로 본다
+        assertTrue(isChordCommitPending(commit, true, saved(segmentsBlob = byteArrayOf(9, 9))))
+        assertTrue(isChordCommitPending(commit, true, saved(keyTonic = 5)))
+        assertTrue(isChordCommitPending(commit, true, saved(keyIsMinor = true)))
+        assertTrue(isChordCommitPending(commit, true, saved(analyzedModel = "other")))
     }
 }

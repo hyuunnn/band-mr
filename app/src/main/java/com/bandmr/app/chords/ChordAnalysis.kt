@@ -8,6 +8,7 @@ import com.bandmr.app.audio.MixCache
 import com.bandmr.app.data.AppDatabase
 import com.bandmr.app.data.ChordSegmentsCodec
 import com.bandmr.app.data.Song
+import com.bandmr.app.data.SongChords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -25,6 +26,21 @@ internal sealed interface ChordStatus {
     data class Failed(val message: String) : ChordStatus
 }
 
+/** 마지막으로 DB에 저장한 코드 분석 결과. Room이 새 행을 방출하기 전 중복 분석을 막는 데 쓴다. */
+internal class ChordCommit(
+    val segmentsBlob: ByteArray,
+    val keyTonic: Int?,
+    val keyIsMinor: Boolean,
+    val analyzedModel: String,
+) {
+    fun matches(saved: SongChords?): Boolean =
+        saved != null &&
+            saved.analyzedModel == analyzedModel &&
+            saved.keyTonic == keyTonic &&
+            saved.keyIsMinor == keyIsMinor &&
+            saved.segmentsBlob.contentEquals(segmentsBlob)
+}
+
 /** 곡별 원곡 코드·조성을 사전 1회 분석해 Room DB(`song_chords`)에 캐싱한다. */
 internal class ChordAnalysis(
     private val context: Context,
@@ -35,11 +51,11 @@ internal class ChordAnalysis(
     val status = mutableStatus.asStateFlow()
 
     /**
-     * 곡별 분석 저장 성공 회수. DB 커밋 직후 상태만 먼저 지워지고 Room 방출이 늦게 와도
-     * 화면이 완료 전환을 구분해 중복 분석 시작을 막을 수 있게 한다.
+     * 곡별 마지막 커밋 결과. Room의 새 행이 도착하기 전에도 화면이 저장 완료 전환을 구분해
+     * 중복 분석 시작을 막을 수 있게 한다.
      */
-    private val mutableCompletedEpoch = MutableStateFlow<Map<Long, Long>>(emptyMap())
-    val completedEpoch = mutableCompletedEpoch.asStateFlow()
+    private val mutableLastCommit = MutableStateFlow<Map<Long, ChordCommit>>(emptyMap())
+    val lastCommit = mutableLastCommit.asStateFlow()
     private val writeMutex = Mutex()
 
     fun reportFailure(songId: Long, message: String) {
@@ -85,16 +101,19 @@ internal class ChordAnalysis(
             if (result == null) {
                 failure = ChordStatus.Failed("곡에서 코드를 추출하지 못했어요.")
             } else {
+                val keyTonic = result.key?.tonic
+                val keyIsMinor = result.key?.isMinor ?: false
                 val blob = ChordSegmentsCodec.encode(result.segments)
                 writeMutex.withLock {
                     dao.upsertAnalysis(
                         songId = songId,
                         segmentsBlob = blob,
-                        keyTonic = result.key?.tonic,
-                        keyIsMinor = result.key?.isMinor ?: false,
+                        keyTonic = keyTonic,
+                        keyIsMinor = keyIsMinor,
                         analyzedModel = model.id,
                     )
-                    mutableCompletedEpoch.update { it + (songId to ((it[songId] ?: 0L) + 1L)) }
+                    val commit = ChordCommit(blob, keyTonic, keyIsMinor, model.id)
+                    mutableLastCommit.update { it + (songId to commit) }
                 }
             }
         } catch (cancelled: CancellationException) {

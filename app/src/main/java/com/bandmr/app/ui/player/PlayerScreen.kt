@@ -82,9 +82,11 @@ import com.bandmr.app.audio.PlaybackSkip
 import com.bandmr.app.audio.PlaybackSpeed
 import com.bandmr.app.audio.PlayerController
 import com.bandmr.app.audio.WaveformPeaks
+import com.bandmr.app.chords.ChordCommit
 import com.bandmr.app.chords.ChordModel
 import com.bandmr.app.chords.ChordStatus
 import com.bandmr.app.data.AppDesign
+import com.bandmr.app.data.SongChords
 import com.bandmr.app.data.Stem
 import com.bandmr.app.data.StemMixState
 import com.bandmr.app.export.Exporter
@@ -135,14 +137,6 @@ fun PlayerScreen(
     }.collectAsState(initial = null)
     val savedChords = savedChordsState?.value
     val chordsLoaded = savedChordsState != null
-    val chordStatus by remember(songId) {
-        Locator.chordAnalysis.status.map { it[songId] }.distinctUntilChanged()
-    }.collectAsState(initial = Locator.chordAnalysis.status.value[songId])
-    val chordCompletedEpoch by remember(songId) {
-        Locator.chordAnalysis.completedEpoch.map { it[songId] ?: 0L }.distinctUntilChanged()
-    }.collectAsState(initial = Locator.chordAnalysis.completedEpoch.value[songId] ?: 0L)
-    val chordModelStates by Locator.chordModels.states.collectAsState()
-    val chordModelState = chordModelStates[ChordModel.BTC_LARGE]
     val songState = rememberPlayerSongState(songId, songs)
     val song = (songState as? PlayerSongState.Ready)?.song
     val ctrl = remember { Locator.playerController }
@@ -211,20 +205,6 @@ fun PlayerScreen(
         // 권한 창이 떠 있는 동안 재생을 끝낸 경우에는 서비스를 다시 띄우지 않는다.
         if (granted && ctrl.isPlaying.value) PlaybackService.start(Locator.context)
     }
-    val chordAnalyzeNotifPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) {
-        SeparationService.analyzeChords(Locator.context, songId)
-    }
-
-    // 모델 설치는 완료(Ready)됐을 때만 이전 미설치 오류를 지운다. 확인·다운로드 중에는 오류를 보존하고
-    // 안내만 숨겨, 다운로드가 취소·실패하면 미설치 안내가 다시 나타나게 한다.
-    LaunchedEffect(songId, chordModelState, chordStatus) {
-        if (shouldClearModelUnavailableError(chordModelState) && chordStatus is ChordStatus.ModelUnavailable) {
-            Locator.chordAnalysis.clearError(songId)
-        }
-    }
-
     val preparingSongId by ctrl.preparingSongId.collectAsState()
     val prepareFailedSongId by ctrl.prepareFailedSongId.collectAsState()
     // 저장된 보컬 제거 강도 로드 후 컨트롤러에 반영
@@ -351,29 +331,6 @@ fun PlayerScreen(
         runningSep.task == SepTask.CHORDS -> "코드 분석 중…"
         else -> "다른 곡 분리 중…"
     }
-    val chordAnalyzed = chordsLoaded && savedChords != null
-    val chordCommitPending = isChordCommitPending(
-        completedEpoch = chordCompletedEpoch,
-        chordsLoaded = chordsLoaded,
-        analyzed = chordAnalyzed,
-    )
-    val chordAnalyzing = (runningSep?.task == SepTask.CHORDS && runningSep.songId == songId) ||
-        chordStatus is ChordStatus.Analyzing ||
-        chordCommitPending
-    val chordAnalyzeProgress = when {
-        runningSep?.task == SepTask.CHORDS && runningSep.songId == songId -> runningSep.progress
-        chordStatus is ChordStatus.Analyzing -> (chordStatus as ChordStatus.Analyzing).progress
-        chordCommitPending -> 1f
-        else -> 0f
-    }
-    val chordOtherTaskLabel = when {
-        runningSep == null || chordAnalyzing -> null
-        runningSep.task == SepTask.SEPARATION ->
-            if (runningSep.songId == songId) "스템 분리 중…" else "다른 곡 분리 중…"
-        runningSep.task == SepTask.TEMPO -> "BPM 측정 중…"
-        else -> "다른 곡 코드 분석 중…"
-    }
-    val chordModelUnavailable = visibleChordModelError(chordStatus, chordModelState)
     val sepProgress = runningSep.takeIf { running }
     val loadedDurationMs by ctrl.durationMs.collectAsState()
     var confirmReseparation by remember(songId, selectedTier, s.separatedTier, aiOn, running, otherRunning) {
@@ -396,17 +353,6 @@ fun PlayerScreen(
         }
         // 재생은 그대로 둔다. 열린 스템 리더는 교체 뒤에도 유효하고, 완료 시 ensureLoaded가 위치를 유지하며 다시 연다.
         notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
-
-    fun startChordAnalysis() {
-        if (chordAnalyzing || runningSep != null) return
-        if (chordModelState == ModelState.Checking || chordModelState is ModelState.Downloading) return
-        if (!Locator.chordModels.reconcileDownloadState(ChordModel.BTC_LARGE)) {
-            Locator.chordAnalysis.reportUnavailable(songId, ChordModel.BTC_LARGE)
-            return
-        }
-        Locator.chordAnalysis.clearError(songId)
-        chordAnalyzeNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     fun persistStemLevels(packed: Long = stemMix.levelsPacked) {
@@ -637,19 +583,13 @@ fun PlayerScreen(
             status = exportStatus,
         )
 
-        ChordChartEntryButton(
+        ChordChartSection(
+            songId = songId,
             keyLabel = savedChords?.musicalKey()?.displayWithTranspose(semitones),
-            analyzed = chordAnalyzed,
+            savedChords = savedChords,
             chordsLoaded = chordsLoaded,
-            analyzing = chordAnalyzing,
-            analyzeProgress = chordAnalyzeProgress,
-            modelState = chordModelState,
-            modelUnavailable = chordModelUnavailable != null,
-            errorMessage = (chordStatus as? ChordStatus.Failed)?.message,
-            otherTaskLabel = chordOtherTaskLabel,
+            runningSep = runningSep,
             onOpenChords = onOpenChords,
-            onStartAnalysis = ::startChordAnalysis,
-            onCancelAnalysis = { SeparationService.cancel(Locator.context) },
             onOpenSettings = onOpenSettings,
         )
         }
@@ -1438,19 +1378,19 @@ private fun ExportCard(
     }
 }
 
-private data class SavedChordsEntry(val value: com.bandmr.app.data.SongChords?)
+private data class SavedChordsEntry(val value: SongChords?)
 
-internal enum class ChordEntryAction { None, Cancel, Settings, Retry, Analyze, Reanalyze }
+internal enum class ChordEntryAction { None, Cancel, Completing, Settings, Retry, Analyze, Reanalyze }
 
 /**
  * 분석 저장은 끝났지만 Room의 새 `song_chords` 방출이 아직 도착하지 않은 짧은 구간.
- * 이때 카드가 "분석"으로 되돌아가 중복 분석을 시작하지 않도록 완료 대기로 취급한다.
+ * 첫 분석과 재분석 모두에서 카드가 중복 분석을 시작하지 않도록 완료 대기로 취급한다.
  */
 internal fun isChordCommitPending(
-    completedEpoch: Long,
+    commit: ChordCommit?,
     chordsLoaded: Boolean,
-    analyzed: Boolean,
-): Boolean = completedEpoch > 0L && chordsLoaded && !analyzed
+    saved: SongChords?,
+): Boolean = chordsLoaded && commit != null && !commit.matches(saved)
 
 internal fun chordEntryAction(
     chordsLoaded: Boolean,
@@ -1460,8 +1400,10 @@ internal fun chordEntryAction(
     missingModel: Boolean,
     hasError: Boolean,
     analyzed: Boolean,
+    committing: Boolean = false,
 ): ChordEntryAction = when {
     analyzing -> ChordEntryAction.Cancel
+    committing -> ChordEntryAction.Completing
     !chordsLoaded || checkingModel -> ChordEntryAction.None
     downloadingModel || missingModel -> ChordEntryAction.Settings
     hasError -> ChordEntryAction.Retry
@@ -1470,11 +1412,98 @@ internal fun chordEntryAction(
 }
 
 @Composable
+private fun ChordChartSection(
+    songId: Long,
+    keyLabel: String?,
+    savedChords: SongChords?,
+    chordsLoaded: Boolean,
+    runningSep: SepState.Running?,
+    onOpenChords: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val chordAnalyzeNotifPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        SeparationService.analyzeChords(Locator.context, songId)
+    }
+
+    val chordStatuses by Locator.chordAnalysis.status.collectAsState()
+    val chordStatus = chordStatuses[songId]
+    val chordCommits by Locator.chordAnalysis.lastCommit.collectAsState()
+    val chordCommit = chordCommits[songId]
+    val chordModelStates by Locator.chordModels.states.collectAsState()
+    val chordModelState = chordModelStates[ChordModel.BTC_LARGE]
+
+    val analyzed = chordsLoaded && savedChords != null
+    val chordCommitPending = isChordCommitPending(
+        commit = chordCommit,
+        chordsLoaded = chordsLoaded,
+        saved = savedChords,
+    )
+    val chordAnalyzing = (runningSep?.task == SepTask.CHORDS && runningSep.songId == songId) ||
+        chordStatus is ChordStatus.Analyzing
+    val chordInProgress = chordAnalyzing || chordCommitPending
+    val chordAnalyzeProgress = when {
+        runningSep?.task == SepTask.CHORDS && runningSep.songId == songId -> runningSep.progress
+        chordStatus is ChordStatus.Analyzing -> chordStatus.progress
+        chordCommitPending -> 1f
+        else -> 0f
+    }
+    val chordOtherTaskLabel = when {
+        runningSep == null || chordInProgress -> null
+        runningSep.task == SepTask.SEPARATION ->
+            if (runningSep.songId == songId) "스템 분리 중…" else "다른 곡 분리 중…"
+        runningSep.task == SepTask.TEMPO -> "BPM 측정 중…"
+        else -> "다른 곡 코드 분석 중…"
+    }
+    val chordModelUnavailable = visibleChordModelError(chordStatus, chordModelState)
+    val clearModelUnavailable = shouldClearModelUnavailableError(chordModelState) &&
+        chordStatus is ChordStatus.ModelUnavailable
+    // 모델 설치는 완료(Ready)됐을 때만 이전 미설치 오류를 지운다. 확인·다운로드 중에는 오류를 보존하고
+    // 안내만 숨겨, 다운로드가 취소·실패하면 미설치 안내가 다시 나타나게 한다.
+    LaunchedEffect(songId, clearModelUnavailable) {
+        if (clearModelUnavailable) Locator.chordAnalysis.clearError(songId)
+    }
+
+    fun startChordAnalysis() {
+        if (chordInProgress || runningSep != null) return
+        val currentModelState = Locator.chordModels.states.value[ChordModel.BTC_LARGE]
+        if (currentModelState == ModelState.Checking ||
+            currentModelState is ModelState.Downloading
+        ) return
+        if (!Locator.chordModels.reconcileDownloadState(ChordModel.BTC_LARGE)) {
+            Locator.chordAnalysis.reportUnavailable(songId, ChordModel.BTC_LARGE)
+            return
+        }
+        Locator.chordAnalysis.clearError(songId)
+        chordAnalyzeNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    ChordChartEntryButton(
+        keyLabel = keyLabel,
+        analyzed = analyzed,
+        chordsLoaded = chordsLoaded,
+        analyzing = chordAnalyzing,
+        committing = chordCommitPending,
+        analyzeProgress = chordAnalyzeProgress,
+        modelState = chordModelState,
+        modelUnavailable = chordModelUnavailable != null,
+        errorMessage = (chordStatus as? ChordStatus.Failed)?.message,
+        otherTaskLabel = chordOtherTaskLabel,
+        onOpenChords = onOpenChords,
+        onStartAnalysis = ::startChordAnalysis,
+        onCancelAnalysis = { SeparationService.cancel(Locator.context) },
+        onOpenSettings = onOpenSettings,
+    )
+}
+
+@Composable
 private fun ChordChartEntryButton(
     keyLabel: String?,
     analyzed: Boolean,
     chordsLoaded: Boolean,
     analyzing: Boolean,
+    committing: Boolean,
     analyzeProgress: Float,
     modelState: ModelState?,
     modelUnavailable: Boolean,
@@ -1493,15 +1522,18 @@ private fun ChordChartEntryButton(
     val action = chordEntryAction(
         chordsLoaded = chordsLoaded,
         analyzing = analyzing,
+        committing = committing,
         checkingModel = checkingModel,
         downloadingModel = downloading != null,
         missingModel = missingModel,
         hasError = errorMessage != null,
         analyzed = analyzed,
     )
-    val actionEnabled = modelState == ModelState.Ready && !missingModel && !analyzing && otherTaskLabel == null
+    val actionEnabled = modelState == ModelState.Ready && !missingModel &&
+        !analyzing && !committing && otherTaskLabel == null
     val subtitle = when {
         analyzing -> "코드를 분석하고 있어요… ${(analyzeProgress * 100).roundToInt()}%"
+        committing -> "분석 결과를 저장하고 있어요…"
         !chordsLoaded -> "코드 악보 정보를 불러오는 중…"
         checkingModel -> "코드 분석 모델을 확인하고 있어요…"
         downloading != null -> "코드 분석 모델 다운로드 중… ${(downloading.progress * 100).roundToInt()}%"
@@ -1520,7 +1552,7 @@ private fun ChordChartEntryButton(
         analyzed -> "재생에 맞춰 실시간 코드·기타 운지표 보기"
         else -> "곡의 코드를 1회 분석해 두고 박자에 맞춰 따라 치기"
     }
-    val highlighted = analyzed || analyzing
+    val highlighted = analyzed || analyzing || committing
     val actionPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
     Surface(
         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
@@ -1563,6 +1595,7 @@ private fun ChordChartEntryButton(
                             modifier = Modifier.heightIn(min = 48.dp),
                             contentPadding = actionPadding,
                         ) { Text("취소") }
+                        ChordEntryAction.Completing -> Unit
                         ChordEntryAction.Settings -> TextButton(
                             onClick = onOpenSettings,
                             modifier = Modifier.heightIn(min = 48.dp),
@@ -1597,7 +1630,7 @@ private fun ChordChartEntryButton(
                     }
                 }
             }
-            if (analyzing) {
+            if (analyzing || committing) {
                 if (analyzeProgress > 0f) {
                     LinearProgressIndicator(progress = { analyzeProgress }, modifier = Modifier.fillMaxWidth())
                 } else {
