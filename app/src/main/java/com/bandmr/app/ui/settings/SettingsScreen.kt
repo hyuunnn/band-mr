@@ -63,6 +63,8 @@ import com.bandmr.app.ui.components.SectionHeading
 import com.bandmr.app.ui.components.StatusBadge
 import com.bandmr.app.ui.components.StudioPanel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -77,8 +79,9 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     val modelStates by Locator.modelManager.states.collectAsState()
     val beatStates by Locator.beatModels.states.collectAsState()
     val chordStates by Locator.chordModels.states.collectAsState()
-    val sepState by SepBus.state.collectAsState()
-    val runningTask = (sepState as? SepState.Running)?.task
+    val runningTask by remember {
+        SepBus.state.map { (it as? SepState.Running)?.task }.distinctUntilChanged()
+    }.collectAsState(initial = null)
     val sepRunning = runningTask == SepTask.SEPARATION
     val bpmRunning = runningTask == SepTask.TEMPO
     val chordRunning = runningTask == SepTask.CHORDS

@@ -149,7 +149,15 @@ fun PlayerScreen(
 
     val aiOn by Locator.aiEnabledState.collectAsState()
     val selectedTierId by Locator.settings.modelTier.collectAsState(initial = Tier.DEMUCS_6.id)
-    val sepState by SepBus.state.collectAsState()
+    // 진행률 갱신으로 화면 전체가 재구성되지 않도록 작업과 곡, 오류 여부만 관찰한다.
+    val runningSepInfo by remember {
+        SepBus.state.map { state ->
+            (state as? SepState.Running)?.let { it.songId to it.task }
+        }.distinctUntilChanged()
+    }.collectAsState(initial = null)
+    val sepError by remember {
+        SepBus.state.map { it as? SepState.Error }.distinctUntilChanged()
+    }.collectAsState(initial = null)
 
     // 알림 '종료'로 해제된 엔진도 현재 편집값으로 다시 준비한다.
     val releaseEpoch by ctrl.releaseEpoch.collectAsState()
@@ -322,16 +330,16 @@ fun PlayerScreen(
             }
         }
     }
-    val runningSep = sepState as? SepState.Running
-    val running = runningSep?.songId == songId && runningSep.task == SepTask.SEPARATION
-    val otherRunning = runningSep != null && !running
+    val runningSongId = runningSepInfo?.first
+    val runningTask = runningSepInfo?.second
+    val running = runningSongId == songId && runningTask == SepTask.SEPARATION
+    val otherRunning = runningSepInfo != null && !running
     val busyLabel = when {
-        runningSep == null || running -> null
-        runningSep.task == SepTask.TEMPO -> "BPM 측정 중…"
-        runningSep.task == SepTask.CHORDS -> "코드 분석 중…"
+        runningSepInfo == null || running -> null
+        runningTask == SepTask.TEMPO -> "BPM 측정 중…"
+        runningTask == SepTask.CHORDS -> "코드 분석 중…"
         else -> "다른 곡 분리 중…"
     }
-    val sepProgress = runningSep.takeIf { running }
     val loadedDurationMs by ctrl.durationMs.collectAsState()
     var confirmReseparation by remember(songId, selectedTier, s.separatedTier, aiOn, running, otherRunning) {
         mutableStateOf(false)
@@ -476,6 +484,7 @@ fun PlayerScreen(
 
         if (selectedTab == 0) {
             ModeCard(
+                songId = songId,
                 aiOn = aiOn,
                 separated = separated,
                 separatedLabel = separatedLabel,
@@ -486,9 +495,7 @@ fun PlayerScreen(
                 running = running,
                 otherRunning = otherRunning,
                 busyLabel = busyLabel,
-                stage = sepProgress?.stage,
-                progress = sepProgress?.progress,
-                error = visibleSeparationError(sepState, songId, selectedTier, selectedModelState),
+                error = visibleSeparationError(sepError ?: SepState.Idle, songId, selectedTier, selectedModelState),
                 onToggleAi = { enabled -> Locator.appScope.launch { Locator.settings.setAiEnabled(enabled) } },
                 onStartSeparation = {
                     if (separated) confirmReseparation = true else startSeparation()
@@ -588,7 +595,8 @@ fun PlayerScreen(
             keyLabel = savedChords?.musicalKey()?.displayWithTranspose(semitones),
             savedChords = savedChords,
             chordsLoaded = chordsLoaded,
-            runningSep = runningSep,
+            runningSongId = runningSongId,
+            runningTask = runningTask,
             onOpenChords = onOpenChords,
             onOpenSettings = onOpenSettings,
         )
@@ -867,6 +875,7 @@ private const val SCRUB_SEEK_INTERVAL_MS = 100L
 
 @Composable
 private fun ModeCard(
+    songId: Long,
     aiOn: Boolean,
     separated: Boolean,
     separatedLabel: String?,
@@ -877,8 +886,6 @@ private fun ModeCard(
     running: Boolean,
     otherRunning: Boolean,
     busyLabel: String?,
-    stage: String?,
-    progress: Float?,
     error: String?,
     onToggleAi: (Boolean) -> Unit,
     onStartSeparation: () -> Unit,
@@ -911,11 +918,7 @@ private fun ModeCard(
             }
         }
         if (aiOn && running) {
-            LinearProgressIndicator(progress = { progress ?: 0f }, modifier = Modifier.fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stage ?: "분리를 준비하고 있어요…", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = onCancelSeparation) { Text("취소") }
-            }
+            SeparationProgressSection(songId = songId, onCancel = onCancelSeparation)
         } else if (aiOn && !separated) {
             Text("$selectedLabel · 처음 한 번만 분리하면 돼요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = onStartSeparation, enabled = !otherRunning && !modelBusy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = MaterialTheme.shapes.small) {
@@ -943,6 +946,22 @@ private fun ModeCard(
         if (aiOn) error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun SeparationProgressSection(songId: Long, onCancel: () -> Unit) {
+    val progress by remember(songId) {
+        SepBus.state.map { state ->
+            (state as? SepState.Running)
+                ?.takeIf { it.songId == songId && it.task == SepTask.SEPARATION }
+                ?.let { it.stage to it.progress }
+        }.distinctUntilChanged()
+    }.collectAsState(initial = null)
+    LinearProgressIndicator(progress = { progress?.second ?: 0f }, modifier = Modifier.fillMaxWidth())
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(progress?.first ?: "분리를 준비하고 있어요…", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = onCancel) { Text("취소") }
     }
 }
 
@@ -1417,7 +1436,8 @@ private fun ChordChartSection(
     keyLabel: String?,
     savedChords: SongChords?,
     chordsLoaded: Boolean,
-    runningSep: SepState.Running?,
+    runningSongId: Long?,
+    runningTask: SepTask?,
     onOpenChords: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -1427,10 +1447,19 @@ private fun ChordChartSection(
         SeparationService.analyzeChords(Locator.context, songId)
     }
 
-    val chordStatuses by Locator.chordAnalysis.status.collectAsState()
-    val chordStatus = chordStatuses[songId]
-    val chordCommits by Locator.chordAnalysis.lastCommit.collectAsState()
-    val chordCommit = chordCommits[songId]
+    val chordStatus = remember(songId) {
+        Locator.chordAnalysis.status.map { it[songId] }.distinctUntilChanged()
+    }.collectAsState(initial = null).value
+    val chordCommit = remember(songId) {
+        Locator.chordAnalysis.lastCommit.map { it[songId] }.distinctUntilChanged()
+    }.collectAsState(initial = null).value
+    val chordSepProgress = remember(songId) {
+        SepBus.state.map { state ->
+            (state as? SepState.Running)
+                ?.takeIf { it.songId == songId && it.task == SepTask.CHORDS }
+                ?.progress
+        }.distinctUntilChanged()
+    }.collectAsState(initial = null).value
     val chordModelStates by Locator.chordModels.states.collectAsState()
     val chordModelState = chordModelStates[ChordModel.BTC_LARGE]
 
@@ -1440,20 +1469,20 @@ private fun ChordChartSection(
         chordsLoaded = chordsLoaded,
         saved = savedChords,
     )
-    val chordAnalyzing = (runningSep?.task == SepTask.CHORDS && runningSep.songId == songId) ||
-        chordStatus is ChordStatus.Analyzing
+    val chordRunning = runningTask == SepTask.CHORDS && runningSongId == songId
+    val chordAnalyzing = chordRunning || chordStatus is ChordStatus.Analyzing
     val chordInProgress = chordAnalyzing || chordCommitPending
     val chordAnalyzeProgress = when {
-        runningSep?.task == SepTask.CHORDS && runningSep.songId == songId -> runningSep.progress
+        chordRunning -> chordSepProgress ?: 0f
         chordStatus is ChordStatus.Analyzing -> chordStatus.progress
         chordCommitPending -> 1f
         else -> 0f
     }
     val chordOtherTaskLabel = when {
-        runningSep == null || chordInProgress -> null
-        runningSep.task == SepTask.SEPARATION ->
-            if (runningSep.songId == songId) "스템 분리 중…" else "다른 곡 분리 중…"
-        runningSep.task == SepTask.TEMPO -> "BPM 측정 중…"
+        runningTask == null || chordInProgress -> null
+        runningTask == SepTask.SEPARATION ->
+            if (runningSongId == songId) "스템 분리 중…" else "다른 곡 분리 중…"
+        runningTask == SepTask.TEMPO -> "BPM 측정 중…"
         else -> "다른 곡 코드 분석 중…"
     }
     val chordModelUnavailable = visibleChordModelError(chordStatus, chordModelState)
@@ -1466,7 +1495,7 @@ private fun ChordChartSection(
     }
 
     fun startChordAnalysis() {
-        if (chordInProgress || runningSep != null) return
+        if (chordInProgress || runningTask != null) return
         val currentModelState = Locator.chordModels.states.value[ChordModel.BTC_LARGE]
         if (currentModelState == ModelState.Checking ||
             currentModelState is ModelState.Downloading
