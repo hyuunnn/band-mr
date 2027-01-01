@@ -361,7 +361,8 @@ object GuitarVoicings {
         val templates = MOVABLE_SHAPES[chord.quality].orEmpty()
         val generated = templates.mapNotNull { shape ->
             val rawFret = PitchNames.normalize(chord.root - shape.rootStringPitch)
-            // 0프렛이 이미 오픈 코드 사전에 있으면 12프렛이 아닌 바레/하이포지션(12) 대신 1..11 위주로 구성
+            // rawFret == 0: 오픈 코드 사전에 이미 같은 코드가 있으면 이 이동식 템플릿은 건너뛰고(12프렛 중복 방지),
+            // 없을 때만 12프렛으로 생성한다. 그 외에는 rawFret(1..11)을 루트 프렛으로 쓴다.
             val fret = if (rawFret == 0) {
                 if (result.isEmpty()) 12 else return@mapNotNull null
             } else {

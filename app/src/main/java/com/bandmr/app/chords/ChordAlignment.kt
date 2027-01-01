@@ -10,7 +10,10 @@ data class ChordBeatSlot(
     val startFrame: Long,
     val endFrame: Long,
     val chordId: Int,
-    /** 직전 슬롯과 같은 코드가 이어지는지 (악보에서 `.`으로 축약 표시). */
+    /**
+     * 같은 마디 안에서 직전 박과 같은 코드가 이어지는지(마디 첫 박은 항상 false).
+     * 악보에서는 코드 이름을 한 번만 쓰고 이어지는 박 수만큼 칸을 합쳐 표시한다.
+     */
     val continuation: Boolean,
 )
 

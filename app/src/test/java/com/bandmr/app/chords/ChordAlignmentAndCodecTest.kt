@@ -118,7 +118,7 @@ class ChordAlignmentAndCodecTest {
         val logits = FloatArray(frames * numClasses) { -5f }
 
         // 0..4: C
-        // 5..6: 2프레임 G 튐(이동평균을 통과해 runs.size >= 3 RLE 분기에 진입한 뒤 MIN_SEGMENT_FRAMES=3 미만으로 흡수되어야 함)
+        // 5..6: 2프레임 G 튐(이동평균을 통과해 MIN_SEGMENT_FRAMES=3 미만인 2프레임 런으로 남았다가 인접 C 구간에 흡수되어야 함)
         // 7..11: C
         // 12..15: 4프레임 Am(>= MIN_SEGMENT_FRAMES → 유지되어야 함)
         // 16..19: 4프레임 UNKNOWN_CHORD_ID(168) → NO_CHORD_ID(169)로 정규화되어야 함
