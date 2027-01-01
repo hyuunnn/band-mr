@@ -11,6 +11,7 @@ import com.bandmr.app.data.Song
 import com.bandmr.app.data.SongChords
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -105,15 +106,19 @@ internal class ChordAnalysis(
                 val keyIsMinor = result.key?.isMinor ?: false
                 val blob = ChordSegmentsCodec.encode(result.segments)
                 writeMutex.withLock {
-                    dao.upsertAnalysis(
-                        songId = songId,
-                        segmentsBlob = blob,
-                        keyTonic = keyTonic,
-                        keyIsMinor = keyIsMinor,
-                        analyzedModel = model.id,
-                    )
-                    val commit = ChordCommit(blob, keyTonic, keyIsMinor, model.id)
-                    mutableLastCommit.update { it + (songId to commit) }
+                    currentCoroutineContext().ensureActive()
+                    // DB 행과 마지막 커밋 표시가 취소로 갈라지지 않게 짧은 확정 구간만 보호한다.
+                    withContext(NonCancellable) {
+                        dao.upsertAnalysis(
+                            songId = songId,
+                            segmentsBlob = blob,
+                            keyTonic = keyTonic,
+                            keyIsMinor = keyIsMinor,
+                            analyzedModel = model.id,
+                        )
+                        val commit = ChordCommit(blob, keyTonic, keyIsMinor, model.id)
+                        mutableLastCommit.update { it + (songId to commit) }
+                    }
                 }
             }
         } catch (cancelled: CancellationException) {

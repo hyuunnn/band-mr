@@ -151,7 +151,7 @@ class ChordEntryTest {
             analyzedModel = ChordModel.BTC_LARGE.id,
         )
         fun saved(
-            segmentsBlob: ByteArray = blob,
+            segmentsBlob: ByteArray = blob.copyOf(),
             keyTonic: Int? = 0,
             keyIsMinor: Boolean = false,
             analyzedModel: String = ChordModel.BTC_LARGE.id,
@@ -179,6 +179,7 @@ class ChordEntryTest {
         // 코드·키·모델 중 하나라도 다르면 새 행이 아직 반영되지 않은 것으로 본다
         assertTrue(isChordCommitPending(commit, true, saved(segmentsBlob = byteArrayOf(9, 9))))
         assertTrue(isChordCommitPending(commit, true, saved(keyTonic = 5)))
+        assertTrue(isChordCommitPending(commit, true, saved(keyTonic = null)))
         assertTrue(isChordCommitPending(commit, true, saved(keyIsMinor = true)))
         assertTrue(isChordCommitPending(commit, true, saved(analyzedModel = "other")))
     }
