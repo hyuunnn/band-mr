@@ -72,6 +72,18 @@ class ChordChartLayoutTest {
     }
 
     @Test
+    fun `하단 컨트롤은 360dp 이상에서 스텝과 가운데 리셋 48dp를 지키고 좁은 화면에서는 스텝만 줄인다`() {
+        assertEquals(48f, chordControlStepWidthDp(360f, hasBack = false), 0.01f)
+        assertEquals(48f, chordControlStepWidthDp(520f, hasBack = true), 0.01f)
+        assertEquals(38f, chordControlStepWidthDp(320f, hasBack = false), 0.01f)
+
+        val pillWidth360 = (360f - 16f - 8f - 48f) / 2f
+        assertEquals(48f, pillWidth360 - 2f * chordControlStepWidthDp(360f, hasBack = false), 0.01f)
+        val pillWidth320 = (320f - 16f - 8f - 48f) / 2f
+        assertEquals(48f, pillWidth320 - 2f * chordControlStepWidthDp(320f, hasBack = false), 0.01f)
+    }
+
+    @Test
     fun `코드 모델 미설치 오류는 설치 완료일 때만 지우고 확인·다운로드 중에는 보존한다`() {
         assertTrue(shouldClearModelUnavailableError(ModelState.Ready))
         assertFalse(shouldClearModelUnavailableError(ModelState.Checking))

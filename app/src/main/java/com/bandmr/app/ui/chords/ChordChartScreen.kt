@@ -41,7 +41,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -80,8 +79,6 @@ import com.bandmr.app.audio.PlaybackSpeed
 import com.bandmr.app.chords.CapoRecommendation
 import com.bandmr.app.chords.ChordAlignment
 import com.bandmr.app.chords.ChordMeasure
-import com.bandmr.app.chords.ChordModel
-import com.bandmr.app.chords.ChordStatus
 import com.bandmr.app.chords.ChordSymbol
 import com.bandmr.app.chords.GuitarVoicings
 import com.bandmr.app.chords.KeyEstimator
@@ -90,13 +87,6 @@ import com.bandmr.app.chords.MusicalKey
 import com.bandmr.app.data.Stem
 import com.bandmr.app.data.StemMixState
 import com.bandmr.app.playback.PlaybackService
-import com.bandmr.app.rhythm.BeatModel
-import com.bandmr.app.rhythm.RhythmStatus
-import com.bandmr.app.separation.ModelState
-import com.bandmr.app.separation.SepBus
-import com.bandmr.app.separation.SepState
-import com.bandmr.app.separation.SepTask
-import com.bandmr.app.separation.SeparationService
 import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.ui.components.DesignBackdrop
@@ -115,10 +105,21 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.roundToInt
 
 internal fun isChordLandscapeSplit(config: Configuration): Boolean =
     config.screenWidthDp > config.screenHeightDp && config.screenWidthDp >= 520
+
+/**
+ * 하단 한 줄 컨트롤에서 ± 스텝의 폭. 가운데 리셋 영역은 48dp 이상을 지키고,
+ * 좁은 화면(320dp 등)에서만 스텝 폭을 줄인다(360dp 이상은 ±·리셋 모두 48dp).
+ */
+internal fun chordControlStepWidthDp(barWidthDp: Float, hasBack: Boolean): Float {
+    val horizontalPadding = 16f // 8dp × 2
+    val gaps = if (hasBack) 12f else 8f // 4dp × (items - 1)
+    val fixed = horizontalPadding + gaps + 48f + if (hasBack) 48f else 0f // 재생(+뒤로)
+    val pillWidth = ((barWidthDp - fixed) / 2f).coerceAtLeast(0f)
+    return ((pillWidth - 48f) / 2f).coerceIn(24f, 48f)
+}
 
 /** 그리드 가용 폭과 시스템 글꼴 배율에 맞춰 4코드 마디가 겹치지 않도록 1열/2열을 결정한다. */
 internal fun chordGridColumns(gridWidthDp: Float, fontScale: Float): Int {
@@ -168,34 +169,18 @@ internal fun chordAutoScrollTarget(
     return if (viewportEndPx >= twoRowsNeed) prevRowStart else activeRowStart
 }
 
-/** 미설치 오류는 모델 설치가 실제로 끝난 뒤에만 지운다. 확인·다운로드 중에는 취소·실패 시 복원할 수 있게 보존한다. */
-internal fun shouldClearModelUnavailableError(modelState: ModelState?): Boolean =
-    modelState == ModelState.Ready
-
-/** 확인·다운로드·설치 중에는 숨기고, 미설치·실패 상태에서는 남아 있는 미설치 오류 배너를 보여 준다. */
-internal fun visibleChordModelError(
-    status: ChordStatus?,
-    modelState: ModelState?,
-): ChordStatus.ModelUnavailable? =
-    (status as? ChordStatus.ModelUnavailable)?.takeUnless {
-        modelState == ModelState.Ready ||
-            modelState == ModelState.Checking ||
-            modelState is ModelState.Downloading
-    }
-
 /**
  * 전용 실시간 코드 악보·기타 운지표 화면 (`chords/{songId}`).
  *
  * - 진입 시 노래 재생을 유지하고 화면 켜짐(`keepScreenOn`)을 유지한다.
  * - 사전 분석해 DB(`song_chords`)에 저장된 코드 진행을 `QueuedBeatClock` 기반
  *   [com.bandmr.app.audio.PlayerController.audibleFrame]으로 60fps 동기화한다.
- * - BPM 미분석 곡에서는 `BeatAnalyzer`를 자발적으로 실행하지 않고 안내 배너만 띄운다.
+ * - 코드 분석·BPM 측정은 플레이어 화면에서 시작하고, 이 화면에서는 다시 분석/측정을 시작하지 않는다.
  */
 @Composable
 fun ChordChartScreen(
     songId: Long,
     onBack: () -> Unit,
-    onOpenSettings: () -> Unit,
 ) {
     val landscapeSplit = isChordLandscapeSplit(LocalConfiguration.current)
     val songs = remember(songId) { Locator.songDao.observe(songId) }
@@ -211,16 +196,6 @@ fun ChordChartScreen(
     val savedChords = (chordsLoadState as? OptionalLoadState.Loaded)?.value
     val rhythmLoaded = rhythmLoadState is OptionalLoadState.Loaded
     val chordsLoaded = chordsLoadState is OptionalLoadState.Loaded
-    val chordStatus by remember(songId) {
-        Locator.chordAnalysis.status.map { it[songId] }.distinctUntilChanged()
-    }.collectAsState(initial = Locator.chordAnalysis.status.value[songId])
-    val rhythmStatus by remember(songId) {
-        Locator.rhythmAnalysis.status.map { it[songId] }.distinctUntilChanged()
-    }.collectAsState(initial = Locator.rhythmAnalysis.status.value[songId])
-    val selectedBeatModel by Locator.settings.beatModel.collectAsState(initial = BeatModel.SMALL)
-    val beatModelStates by Locator.beatModels.states.collectAsState()
-    val chordModelStates by Locator.chordModels.states.collectAsState()
-    val sepState by SepBus.state.collectAsState()
 
     val ctrl = remember { Locator.playerController }
     val aiOn by Locator.aiEnabledState.collectAsState()
@@ -309,17 +284,6 @@ fun ChordChartScreen(
         }
     }
 
-    val analyzeNotifPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) {
-        SeparationService.analyzeChords(Locator.context, songId)
-    }
-    val bpmNotifPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) {
-        SeparationService.measureTempo(Locator.context, songId)
-    }
-
     val s = song
     if (s == null || !chordsLoaded || !rhythmLoaded) {
         Box(Modifier.fillMaxSize()) {
@@ -355,57 +319,7 @@ fun ChordChartScreen(
         return
     }
 
-    val modelState = chordModelStates[ChordModel.BTC_LARGE]
-    val beatModelState = beatModelStates[selectedBeatModel]
-    val runningSep = sepState as? SepState.Running
-    val analyzingThisSong = (runningSep?.task == SepTask.CHORDS && runningSep.songId == songId) ||
-        chordStatus is ChordStatus.Analyzing
-    val measuringBpmThisSong = (runningSep?.task == SepTask.TEMPO && runningSep.songId == songId) ||
-        rhythmStatus is RhythmStatus.Analyzing
-    val analyzeProgress = when {
-        runningSep?.task == SepTask.CHORDS && runningSep.songId == songId -> runningSep.progress
-        chordStatus is ChordStatus.Analyzing -> (chordStatus as ChordStatus.Analyzing).progress
-        else -> 0f
-    }
-    val otherTaskRunning = runningSep != null && !analyzingThisSong && !measuringBpmThisSong
-
-    fun startAnalysis() {
-        if (analyzingThisSong || measuringBpmThisSong || otherTaskRunning) return
-        if (modelState == ModelState.Checking || modelState is ModelState.Downloading) return
-        if (!Locator.chordModels.isDownloaded(ChordModel.BTC_LARGE)) {
-            Locator.chordAnalysis.reportUnavailable(songId, ChordModel.BTC_LARGE)
-            return
-        }
-        Locator.chordAnalysis.clearError(songId)
-        analyzeNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
-
-    fun startBpmMeasure() {
-        if (analyzingThisSong || measuringBpmThisSong || otherTaskRunning) return
-        if (beatModelState == ModelState.Checking || beatModelState is ModelState.Downloading) return
-        if (!Locator.beatModels.isDownloaded(selectedBeatModel)) {
-            Locator.rhythmAnalysis.reportUnavailable(songId, selectedBeatModel)
-            return
-        }
-        Locator.rhythmAnalysis.clearError(songId)
-        bpmNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
-
-    // 모델 설치는 완료(Ready)됐을 때만 이전 미설치 오류를 지운다. 확인·다운로드 중에는 오류를 보존하고
-    // 배너만 숨겨, 다운로드가 취소·실패하면 미설치 안내가 다시 나타나게 한다.
-    LaunchedEffect(songId, modelState, chordStatus) {
-        if (shouldClearModelUnavailableError(modelState) && chordStatus is ChordStatus.ModelUnavailable) {
-            Locator.chordAnalysis.clearError(songId)
-        }
-    }
-    LaunchedEffect(songId, beatModelState, rhythmStatus) {
-        if (shouldClearModelUnavailableError(beatModelState) && rhythmStatus is RhythmStatus.ModelUnavailable) {
-            Locator.rhythmAnalysis.clearError(songId)
-        }
-    }
-    val visibleChordMissing = visibleChordModelError(chordStatus, modelState)
-
-    // BPM 분석 여부 (자동 분석 또는 수동 BPM 설정). 미분석 시 BeatAnalyzer를 자동 실행하지 않는다.
+    // BPM 분석 여부 (자동 분석 또는 수동 BPM 설정).
     val rhythmKey = ChordBytesKey(savedRhythm?.beatPositions, savedRhythm?.downbeatPositions)
     val detectedGrid = remember(rhythmKey) {
         rhythmKey.first?.let { BeatGrid.fromPositions(it, rhythmKey.second) }
@@ -597,14 +511,9 @@ fun ChordChartScreen(
     val density = LocalDensity.current
     val bottomMarginPx = with(density) { 16.dp.roundToPx() }
 
-    val showBpmNotice = (rhythmLoaded && !hasBpmAnalysis) || measuringBpmThisSong
+    val showBpmNotice = rhythmLoaded && !hasBpmAnalysis
     val preparingAudio = preparingSongId == songId
     val prepareAudioFailed = prepareFailedSongId == songId
-    val chordActionAvailable = !analyzingThisSong &&
-        !measuringBpmThisSong &&
-        !otherTaskRunning &&
-        modelState != ModelState.Checking &&
-        modelState !is ModelState.Downloading
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compactHeight = maxHeight < 600.dp
@@ -690,20 +599,6 @@ fun ChordChartScreen(
                 preparingAudio = preparingAudio,
                 prepareAudioFailed = prepareAudioFailed,
                 showBpmNotice = showBpmNotice,
-                measuringBpm = measuringBpmThisSong,
-                bpmBusy = analyzingThisSong || otherTaskRunning,
-                beatModelState = beatModelState,
-                rhythmStatus = rhythmStatus,
-                selectedBeatModel = selectedBeatModel,
-                analyzingChords = analyzingThisSong,
-                analyzeProgress = analyzeProgress,
-                visibleChordMissing = visibleChordMissing,
-                chordStatus = chordStatus,
-                retryEnabled = chordActionAvailable,
-                onMeasureBpm = ::startBpmMeasure,
-                onCancelTask = { SeparationService.cancel(Locator.context) },
-                onRetryChords = ::startAnalysis,
-                onOpenSettings = onOpenSettings,
             )
         }
         val keyLabel = originalKey?.displayWithTranspose(activeSemitones)
@@ -791,19 +686,7 @@ fun ChordChartScreen(
 
                     if (!hasChords) {
                         Spacer(Modifier.height(8.dp))
-                        EmptyChordsPanel(
-                            modelState = modelState,
-                            analyzing = analyzingThisSong,
-                            otherBusy = measuringBpmThisSong || otherTaskRunning,
-                            busyLabel = when (runningSep?.task) {
-                                SepTask.SEPARATION -> "스템 분리 중…"
-                                SepTask.TEMPO -> "BPM 측정 중…"
-                                SepTask.CHORDS -> "다른 곡 코드 분석 중…"
-                                else -> if (measuringBpmThisSong) "BPM 측정 중…" else null
-                            },
-                            onStartAnalysis = ::startAnalysis,
-                            onOpenSettings = onOpenSettings,
-                        )
+                        EmptyChordsPanel(onBack = onBack)
                     } else {
                         heroSection(compactHeight)
                     }
@@ -820,14 +703,12 @@ fun ChordChartScreen(
                 }
             }
 
-            // 하단: 연주용 미니 컨트롤 (재생/일시정지, 배속, 카포, 다시 분석)
+            // 하단: 연주용 미니 컨트롤 (재생/일시정지, 배속, 카포)
             ChordMiniControlBar(
                 speed = localSpeed,
                 playing = playing,
                 capo = localCapo,
                 hasChords = hasChords,
-                analyzing = analyzingThisSong,
-                reanalyzeEnabled = hasChords && chordActionAvailable,
                 onBack = if (landscapeSplit) onBack else null,
                 onPlayPause = {
                     if (ctrl.currentSongId() == songId) ctrl.playPause()
@@ -836,8 +717,6 @@ fun ChordChartScreen(
                 onResetSpeed = { resetSpeed() },
                 onStepCapo = { delta -> updateCapo(currentCapo() + delta) },
                 onResetCapo = { updateCapo(0) },
-                onReanalyze = ::startAnalysis,
-                onCancelAnalyze = { SeparationService.cancel(Locator.context) },
             )
         }
     }
@@ -848,53 +727,13 @@ private fun ChordStatusBanners(
     preparingAudio: Boolean,
     prepareAudioFailed: Boolean,
     showBpmNotice: Boolean,
-    measuringBpm: Boolean,
-    bpmBusy: Boolean,
-    beatModelState: ModelState?,
-    rhythmStatus: RhythmStatus?,
-    selectedBeatModel: BeatModel,
-    analyzingChords: Boolean,
-    analyzeProgress: Float,
-    visibleChordMissing: ChordStatus.ModelUnavailable?,
-    chordStatus: ChordStatus?,
-    retryEnabled: Boolean,
-    onMeasureBpm: () -> Unit,
-    onCancelTask: () -> Unit,
-    onRetryChords: () -> Unit,
-    onOpenSettings: () -> Unit,
 ) {
     if (preparingAudio || prepareAudioFailed) {
         AudioPrepareBanner(failed = prepareAudioFailed && !preparingAudio)
     }
-    // BPM 미분석 곡: 자동 실행하지 않고 사용자가 눌렀을 때 이 화면에서 바로 BPM을 측정한다.
+    // BPM 미분석 곡: 이 화면에서 측정을 시작하지 않고, 플레이어에서 측정하도록 안내만 한다.
     if (showBpmNotice) {
-        BpmRequiredNotice(
-            measuring = measuringBpm,
-            busy = bpmBusy,
-            beatModelState = beatModelState,
-            rhythmStatus = rhythmStatus,
-            selectedBeatModel = selectedBeatModel,
-            onMeasureBpm = onMeasureBpm,
-            onCancelMeasure = onCancelTask,
-            onOpenSettings = onOpenSettings,
-        )
-    }
-    if (analyzingChords) {
-        AnalyzeProgressCard(
-            progress = analyzeProgress,
-            onCancel = onCancelTask,
-        )
-    } else if (visibleChordMissing != null) {
-        ModelMissingCard(
-            model = visibleChordMissing.model,
-            onOpenSettings = onOpenSettings,
-        )
-    } else if (chordStatus is ChordStatus.Failed) {
-        ErrorNoticeCard(
-            message = chordStatus.message,
-            onRetry = onRetryChords,
-            enabled = retryEnabled,
-        )
+        BpmMissingNotice()
     }
 }
 
@@ -928,208 +767,36 @@ private fun AudioPrepareBanner(failed: Boolean) {
 }
 
 @Composable
-private fun BpmRequiredNotice(
-    measuring: Boolean,
-    busy: Boolean,
-    beatModelState: ModelState?,
-    rhythmStatus: RhythmStatus?,
-    selectedBeatModel: BeatModel,
-    onMeasureBpm: () -> Unit,
-    onCancelMeasure: () -> Unit,
-    onOpenSettings: () -> Unit,
-) {
-    val downloadingModel = beatModelState is ModelState.Downloading
-    val checkingModel = beatModelState == ModelState.Checking
-    val missingModel = beatModelState != ModelState.Ready &&
-        !checkingModel &&
-        !downloadingModel && (
-            rhythmStatus is RhythmStatus.ModelUnavailable ||
-                beatModelState == ModelState.NotDownloaded ||
-                beatModelState is ModelState.Failed
-            )
-    val failedMessage = (rhythmStatus as? RhythmStatus.Failed)?.message
-    val showFailure = !measuring && !missingModel && !downloadingModel && !checkingModel && failedMessage != null
-
+private fun BpmMissingNotice() {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.small,
-        color = if (showFailure) MaterialTheme.colorScheme.errorContainer
-        else MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = if (showFailure) MaterialTheme.colorScheme.onErrorContainer
-        else MaterialTheme.colorScheme.onSecondaryContainer,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = when {
-                        measuring -> "${selectedBeatModel.label}로 BPM과 박자를 측정하고 있어요…"
-                        missingModel -> "BPM 모델(${selectedBeatModel.label})을 다운로드하면 여기서 바로 BPM을 측정해 마디에 맞출 수 있어요."
-                        beatModelState is ModelState.Downloading ->
-                            "BPM 모델 다운로드 중… ${(beatModelState.progress * 100).roundToInt()}%"
-                        checkingModel -> "BPM 모델을 확인하고 있어요…"
-                        showFailure -> failedMessage
-                        else -> "BPM 분석이 안 된 곡이에요. BPM을 측정하면 마디·박에 맞춰 정확히 표시돼요."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
-                )
-                when {
-                    measuring -> TextButton(onClick = onCancelMeasure) { Text("취소") }
-                    missingModel -> TextButton(onClick = onOpenSettings) { Text("설정") }
-                    else -> TextButton(
-                        onClick = onMeasureBpm,
-                        enabled = !busy && !checkingModel && !downloadingModel,
-                    ) { Text("BPM 측정") }
-                }
-            }
-            if (measuring) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            } else if (beatModelState is ModelState.Downloading) {
-                LinearProgressIndicator(
-                    progress = { beatModelState.progress },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AnalyzeProgressCard(progress: Float, onCancel: () -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    "코드와 원곡 키를 분석하고 있어요… ${(progress * 100).roundToInt()}%",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onCancel) { Text("취소") }
-            }
-            if (progress > 0f) {
-                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-            } else {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModelMissingCard(model: ChordModel, onOpenSettings: () -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                "설정에서 '${model.label}'(약 ${model.approxSizeMb} MB) 모델을 다운로드해 주세요.",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onOpenSettings) { Text("설정") }
-        }
-    }
-}
-
-@Composable
-private fun ErrorNoticeCard(message: String, onRetry: () -> Unit, enabled: Boolean = true) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-            TextButton(onClick = onRetry, enabled = enabled) { Text("재시도") }
-        }
-    }
-}
-
-@Composable
-private fun EmptyChordsPanel(
-    modelState: ModelState?,
-    analyzing: Boolean,
-    otherBusy: Boolean,
-    busyLabel: String?,
-    onStartAnalysis: () -> Unit,
-    onOpenSettings: () -> Unit,
-) {
-    StudioPanel {
-        StatusBadge("1회 분석 · 오프라인 저장", active = true)
-        Text("이 곡의 코드를 먼저 분석해 둘까요?", style = MaterialTheme.typography.titleMedium)
         Text(
-            "곡 전체 코드 진행과 원곡 키를 한 번 분석해 저장해 두면, 재생할 때마다 박자에 맞춰 실시간으로 코드와 기타 운지표를 보여 드려요.",
+            "BPM이 분석되지 않은 곡이에요. 플레이어의 메트로놈에서 BPM을 측정하면 마디·박에 맞춰 정확히 표시돼요.",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun EmptyChordsPanel(onBack: () -> Unit) {
+    StudioPanel {
+        StatusBadge("코드 악보 없음", active = false)
+        Text("이 곡의 코드 악보가 아직 없어요", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "플레이어 화면에서 코드를 먼저 분석한 뒤 다시 열어 주세요.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        when (modelState) {
-            ModelState.NotDownloaded, is ModelState.Failed -> {
-                Text(
-                    "코드 분석 모델(${ChordModel.BTC_LARGE.label}, 약 ${ChordModel.BTC_LARGE.approxSizeMb} MB)이 아직 설치되지 않았어요.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Button(
-                    onClick = onOpenSettings,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Text("설정에서 모델 다운로드")
-                }
-            }
-            ModelState.Checking -> {
-                Text("코드 분석 모델을 확인하고 있어요…", style = MaterialTheme.typography.bodySmall)
-            }
-            is ModelState.Downloading -> {
-                Text(
-                    "코드 분석 모델 다운로드 중… ${(modelState.progress * 100).roundToInt()}%",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                LinearProgressIndicator(progress = { modelState.progress }, modifier = Modifier.fillMaxWidth())
-            }
-            else -> {
-                Button(
-                    onClick = onStartAnalysis,
-                    enabled = !analyzing && !otherBusy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Text(
-                        when {
-                            analyzing -> "코드 분석 중…"
-                            busyLabel != null -> busyLabel
-                            else -> "코드 분석 시작"
-                        },
-                    )
-                }
-            }
+        Button(
+            onClick = onBack,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) {
+            Text("플레이어로 돌아가기")
         }
     }
 }
@@ -1433,16 +1100,12 @@ private fun ChordMiniControlBar(
     playing: Boolean,
     capo: Int,
     hasChords: Boolean,
-    analyzing: Boolean,
-    reanalyzeEnabled: Boolean,
     onBack: (() -> Unit)? = null,
     onPlayPause: () -> Unit,
     onStepSpeed: (Int) -> Unit,
     onResetSpeed: () -> Unit,
     onStepCapo: (Int) -> Unit,
     onResetCapo: () -> Unit,
-    onReanalyze: () -> Unit,
-    onCancelAnalyze: () -> Unit,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1451,103 +1114,77 @@ private fun ChordMiniControlBar(
     ) {
         Column(Modifier.fillMaxWidth()) {
             HorizontalDivider()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (onBack != null) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.size(44.dp),
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val stepWidth = chordControlStepWidthDp(maxWidth.value, hasBack = onBack != null).dp
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (onBack != null) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "뒤로",
+                            )
+                        }
+                    }
+                    // 재생 / 일시정지
+                    FilledIconButton(
+                        onClick = onPlayPause,
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "뒤로",
+                            painter = painterResource(
+                                if (playing) R.drawable.ic_pause else R.drawable.ic_play,
+                            ),
+                            contentDescription = if (playing) "일시정지" else "재생",
                         )
                     }
-                }
-                // 재생 / 일시정지
-                FilledIconButton(
-                    onClick = onPlayPause,
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(
-                            if (playing) R.drawable.ic_pause else R.drawable.ic_play,
-                        ),
-                        contentDescription = if (playing) "일시정지" else "재생",
+
+                    // 배속 조절
+                    val speedLabel = PlaybackSpeed.formatMultiplier(speed)
+                    MiniStepperPill(
+                        label = speedLabel,
+                        enabled = true,
+                        minusEnabled = PlaybackSpeed.step(speed, -1) != speed,
+                        plusEnabled = PlaybackSpeed.step(speed, 1) != speed,
+                        centerEnabled = !PlaybackSpeed.isDefault(speed),
+                        minusDescription = "배속 느리게",
+                        centerDescription = if (PlaybackSpeed.isDefault(speed)) {
+                            "배속 $speedLabel"
+                        } else {
+                            "배속 $speedLabel, 원곡 속도로 초기화"
+                        },
+                        plusDescription = "배속 빠르게",
+                        onMinus = { onStepSpeed(-1) },
+                        onCenterClick = onResetSpeed,
+                        onPlus = { onStepSpeed(1) },
+                        stepWidth = stepWidth,
+                        modifier = Modifier.weight(1f),
                     )
-                }
 
-                // 배속 조절
-                val speedLabel = PlaybackSpeed.formatMultiplier(speed)
-                MiniStepperPill(
-                    label = speedLabel,
-                    enabled = true,
-                    minusEnabled = PlaybackSpeed.step(speed, -1) != speed,
-                    plusEnabled = PlaybackSpeed.step(speed, 1) != speed,
-                    centerEnabled = !PlaybackSpeed.isDefault(speed),
-                    minusDescription = "배속 느리게",
-                    centerDescription = if (PlaybackSpeed.isDefault(speed)) {
-                        "배속 $speedLabel"
-                    } else {
-                        "배속 $speedLabel, 원곡 속도로 초기화"
-                    },
-                    plusDescription = "배속 빠르게",
-                    onMinus = { onStepSpeed(-1) },
-                    onCenterClick = onResetSpeed,
-                    onPlus = { onStepSpeed(1) },
-                    modifier = Modifier.weight(1f),
-                )
-
-                // 카포 조절
-                MiniStepperPill(
-                    label = "카포 $capo",
-                    enabled = hasChords,
-                    minusEnabled = hasChords && capo > 0,
-                    plusEnabled = hasChords && capo < 11,
-                    centerEnabled = hasChords && capo > 0,
-                    minusDescription = "카포 한 프렛 내리기",
-                    centerDescription = if (capo > 0) "카포 $capo, 0으로 초기화" else "카포 $capo",
-                    plusDescription = "카포 한 프렛 올리기",
-                    onMinus = { onStepCapo(-1) },
-                    onCenterClick = onResetCapo,
-                    onPlus = { onStepCapo(1) },
-                    modifier = Modifier.weight(1f),
-                )
-
-                // 다시 분석 / 취소 버튼
-                val actionEnabled = analyzing || reanalyzeEnabled
-                Surface(
-                    onClick = if (analyzing) onCancelAnalyze else onReanalyze,
-                    enabled = actionEnabled,
-                    modifier = Modifier.height(44.dp),
-                    shape = MaterialTheme.shapes.small,
-                    color = if (analyzing) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    contentColor = if (analyzing) {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = if (actionEnabled) 1f else 0.38f)
-                    },
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = if (analyzing) "취소" else "다시 분석",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
+                    // 카포 조절
+                    MiniStepperPill(
+                        label = "카포 $capo",
+                        enabled = hasChords,
+                        minusEnabled = hasChords && capo > 0,
+                        plusEnabled = hasChords && capo < 11,
+                        centerEnabled = hasChords && capo > 0,
+                        minusDescription = "카포 한 프렛 내리기",
+                        centerDescription = if (capo > 0) "카포 $capo, 0으로 초기화" else "카포 $capo",
+                        plusDescription = "카포 한 프렛 올리기",
+                        onMinus = { onStepCapo(-1) },
+                        onCenterClick = onResetCapo,
+                        onPlus = { onStepCapo(1) },
+                        stepWidth = stepWidth,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
@@ -1567,6 +1204,7 @@ private fun MiniStepperPill(
     onMinus: () -> Unit,
     onCenterClick: () -> Unit,
     onPlus: () -> Unit,
+    stepWidth: Dp,
     modifier: Modifier = Modifier,
 ) {
     val activeColor = MaterialTheme.colorScheme.onSurface
@@ -1577,65 +1215,62 @@ private fun MiniStepperPill(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = if (enabled) activeColor else disabledColor,
     ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val stepWidth = (maxWidth * 0.30f).coerceIn(28.dp, 44.dp)
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(stepWidth)
+                    .fillMaxHeight()
+                    .semantics { contentDescription = minusDescription }
+                    .clickable(enabled = minusEnabled, role = Role.Button, onClick = onMinus),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(stepWidth)
-                        .fillMaxHeight()
-                        .semantics { contentDescription = minusDescription }
-                        .clickable(enabled = minusEnabled, role = Role.Button, onClick = onMinus),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "−",
-                        modifier = Modifier.clearAndSetSemantics {},
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (minusEnabled) activeColor else disabledColor,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .semantics { contentDescription = centerDescription }
-                        .clickable(enabled = centerEnabled, role = Role.Button, onClick = onCenterClick),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        label,
-                        modifier = Modifier.clearAndSetSemantics {},
-                        style = MaterialTheme.typography.labelMedium,
-                        autoSize = TextAutoSize.StepBased(
-                            minFontSize = 9.sp,
-                            maxFontSize = MaterialTheme.typography.labelMedium.fontSize,
-                            stepSize = 0.5.sp,
-                        ),
-                        color = if (enabled) activeColor else disabledColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .width(stepWidth)
-                        .fillMaxHeight()
-                        .semantics { contentDescription = plusDescription }
-                        .clickable(enabled = plusEnabled, role = Role.Button, onClick = onPlus),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "+",
-                        modifier = Modifier.clearAndSetSemantics {},
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (plusEnabled) activeColor else disabledColor,
-                    )
-                }
+                Text(
+                    "−",
+                    modifier = Modifier.clearAndSetSemantics {},
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (minusEnabled) activeColor else disabledColor,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .semantics { contentDescription = centerDescription }
+                    .clickable(enabled = centerEnabled, role = Role.Button, onClick = onCenterClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    modifier = Modifier.clearAndSetSemantics {},
+                    style = MaterialTheme.typography.labelMedium,
+                    autoSize = TextAutoSize.StepBased(
+                        minFontSize = 9.sp,
+                        maxFontSize = MaterialTheme.typography.labelMedium.fontSize,
+                        stepSize = 0.5.sp,
+                    ),
+                    color = if (enabled) activeColor else disabledColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(stepWidth)
+                    .fillMaxHeight()
+                    .semantics { contentDescription = plusDescription }
+                    .clickable(enabled = plusEnabled, role = Role.Button, onClick = onPlus),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "+",
+                    modifier = Modifier.clearAndSetSemantics {},
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (plusEnabled) activeColor else disabledColor,
+                )
             }
         }
     }

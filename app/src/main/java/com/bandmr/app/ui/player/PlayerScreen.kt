@@ -82,6 +82,8 @@ import com.bandmr.app.audio.PlaybackSkip
 import com.bandmr.app.audio.PlaybackSpeed
 import com.bandmr.app.audio.PlayerController
 import com.bandmr.app.audio.WaveformPeaks
+import com.bandmr.app.chords.ChordModel
+import com.bandmr.app.chords.ChordStatus
 import com.bandmr.app.data.AppDesign
 import com.bandmr.app.data.Stem
 import com.bandmr.app.data.StemMixState
@@ -97,6 +99,8 @@ import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.StemLayout
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.separation.missingSeparationModelMessage
+import com.bandmr.app.ui.chords.shouldClearModelUnavailableError
+import com.bandmr.app.ui.chords.visibleChordModelError
 import com.bandmr.app.ui.components.DesignBackdrop
 import com.bandmr.app.ui.components.PlayerHeading
 import com.bandmr.app.ui.components.SectionHeading
@@ -123,9 +127,19 @@ fun PlayerScreen(
     songId: Long,
     onLibrary: () -> Unit,
     onOpenChords: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
 ) {
     val songs = remember(songId) { Locator.songDao.observe(songId) }
-    val savedChords by remember(songId) { Locator.songChordsDao.observe(songId) }.collectAsState(initial = null)
+    val savedChordsState by remember(songId) {
+        Locator.songChordsDao.observe(songId).map { SavedChordsEntry(it) }
+    }.collectAsState(initial = null)
+    val savedChords = savedChordsState?.value
+    val chordsLoaded = savedChordsState != null
+    val chordStatus by remember(songId) {
+        Locator.chordAnalysis.status.map { it[songId] }.distinctUntilChanged()
+    }.collectAsState(initial = Locator.chordAnalysis.status.value[songId])
+    val chordModelStates by Locator.chordModels.states.collectAsState()
+    val chordModelState = chordModelStates[ChordModel.BTC_LARGE]
     val songState = rememberPlayerSongState(songId, songs)
     val song = (songState as? PlayerSongState.Ready)?.song
     val ctrl = remember { Locator.playerController }
@@ -193,6 +207,19 @@ fun PlayerScreen(
     ) { granted ->
         // 권한 창이 떠 있는 동안 재생을 끝낸 경우에는 서비스를 다시 띄우지 않는다.
         if (granted && ctrl.isPlaying.value) PlaybackService.start(Locator.context)
+    }
+    val chordAnalyzeNotifPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        SeparationService.analyzeChords(Locator.context, songId)
+    }
+
+    // 모델 설치는 완료(Ready)됐을 때만 이전 미설치 오류를 지운다. 확인·다운로드 중에는 오류를 보존하고
+    // 안내만 숨겨, 다운로드가 취소·실패하면 미설치 안내가 다시 나타나게 한다.
+    LaunchedEffect(songId, chordModelState, chordStatus) {
+        if (shouldClearModelUnavailableError(chordModelState) && chordStatus is ChordStatus.ModelUnavailable) {
+            Locator.chordAnalysis.clearError(songId)
+        }
     }
 
     val preparingSongId by ctrl.preparingSongId.collectAsState()
@@ -321,6 +348,21 @@ fun PlayerScreen(
         runningSep.task == SepTask.CHORDS -> "코드 분석 중…"
         else -> "다른 곡 분리 중…"
     }
+    val chordAnalyzing = (runningSep?.task == SepTask.CHORDS && runningSep.songId == songId) ||
+        chordStatus is ChordStatus.Analyzing
+    val chordAnalyzeProgress = when {
+        runningSep?.task == SepTask.CHORDS && runningSep.songId == songId -> runningSep.progress
+        chordStatus is ChordStatus.Analyzing -> (chordStatus as ChordStatus.Analyzing).progress
+        else -> 0f
+    }
+    val chordOtherTaskLabel = when {
+        runningSep == null || chordAnalyzing -> null
+        runningSep.task == SepTask.SEPARATION ->
+            if (runningSep.songId == songId) "스템 분리 중…" else "다른 곡 분리 중…"
+        runningSep.task == SepTask.TEMPO -> "BPM 측정 중…"
+        else -> "다른 곡 코드 분석 중…"
+    }
+    val chordModelUnavailable = visibleChordModelError(chordStatus, chordModelState)
     val sepProgress = runningSep.takeIf { running }
     val loadedDurationMs by ctrl.durationMs.collectAsState()
     var confirmReseparation by remember(songId, selectedTier, s.separatedTier, aiOn, running, otherRunning) {
@@ -343,6 +385,17 @@ fun PlayerScreen(
         }
         // 재생은 그대로 둔다. 열린 스템 리더는 교체 뒤에도 유효하고, 완료 시 ensureLoaded가 위치를 유지하며 다시 연다.
         notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    fun startChordAnalysis() {
+        if (chordAnalyzing || runningSep != null) return
+        if (chordModelState == ModelState.Checking || chordModelState is ModelState.Downloading) return
+        if (!Locator.chordModels.isDownloaded(ChordModel.BTC_LARGE)) {
+            Locator.chordAnalysis.reportUnavailable(songId, ChordModel.BTC_LARGE)
+            return
+        }
+        Locator.chordAnalysis.clearError(songId)
+        chordAnalyzeNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     fun persistStemLevels(packed: Long = stemMix.levelsPacked) {
@@ -575,9 +628,18 @@ fun PlayerScreen(
 
         ChordChartEntryButton(
             keyLabel = savedChords?.musicalKey()?.displayWithTranspose(semitones),
-            analyzed = savedChords != null,
-            analyzing = runningSep?.task == SepTask.CHORDS && runningSep.songId == songId,
-            onClick = onOpenChords,
+            analyzed = chordsLoaded && savedChords != null,
+            chordsLoaded = chordsLoaded,
+            analyzing = chordAnalyzing,
+            analyzeProgress = chordAnalyzeProgress,
+            modelState = chordModelState,
+            modelUnavailable = chordModelUnavailable != null,
+            errorMessage = (chordStatus as? ChordStatus.Failed)?.message,
+            otherTaskLabel = chordOtherTaskLabel,
+            onOpenChords = onOpenChords,
+            onStartAnalysis = ::startChordAnalysis,
+            onCancelAnalysis = { SeparationService.cancel(Locator.context) },
+            onOpenSettings = onOpenSettings,
         )
         }
     }
@@ -1365,54 +1427,164 @@ private fun ExportCard(
     }
 }
 
+private data class SavedChordsEntry(val value: com.bandmr.app.data.SongChords?)
+
+internal enum class ChordEntryAction { None, Cancel, Settings, Retry, Analyze, Reanalyze }
+
+internal fun chordEntryAction(
+    chordsLoaded: Boolean,
+    analyzing: Boolean,
+    checkingModel: Boolean,
+    downloadingModel: Boolean,
+    missingModel: Boolean,
+    hasError: Boolean,
+    analyzed: Boolean,
+): ChordEntryAction = when {
+    analyzing -> ChordEntryAction.Cancel
+    !chordsLoaded || checkingModel -> ChordEntryAction.None
+    downloadingModel || missingModel -> ChordEntryAction.Settings
+    hasError -> ChordEntryAction.Retry
+    analyzed -> ChordEntryAction.Reanalyze
+    else -> ChordEntryAction.Analyze
+}
+
 @Composable
 private fun ChordChartEntryButton(
     keyLabel: String?,
     analyzed: Boolean,
+    chordsLoaded: Boolean,
     analyzing: Boolean,
-    onClick: () -> Unit,
+    analyzeProgress: Float,
+    modelState: ModelState?,
+    modelUnavailable: Boolean,
+    errorMessage: String?,
+    otherTaskLabel: String?,
+    onOpenChords: () -> Unit,
+    onStartAnalysis: () -> Unit,
+    onCancelAnalysis: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
+    val downloading = modelState as? ModelState.Downloading
+    val checkingModel = modelState == ModelState.Checking
+    val missingModel = modelUnavailable ||
+        modelState == ModelState.NotDownloaded ||
+        modelState is ModelState.Failed
+    val action = chordEntryAction(
+        chordsLoaded = chordsLoaded,
+        analyzing = analyzing,
+        checkingModel = checkingModel,
+        downloadingModel = downloading != null,
+        missingModel = missingModel,
+        hasError = errorMessage != null,
+        analyzed = analyzed,
+    )
+    val actionEnabled = modelState == ModelState.Ready && !missingModel && !analyzing && otherTaskLabel == null
+    val subtitle = when {
+        analyzing -> "코드를 분석하고 있어요… ${(analyzeProgress * 100).roundToInt()}%"
+        !chordsLoaded -> "코드 악보 정보를 불러오는 중…"
+        checkingModel -> "코드 분석 모델을 확인하고 있어요…"
+        downloading != null -> "코드 분석 모델 다운로드 중… ${(downloading.progress * 100).roundToInt()}%"
+        missingModel -> if (analyzed) {
+            "코드 분석 모델이 설치되지 않았어요 · 이전 악보는 볼 수 있어요"
+        } else {
+            "코드 분석 모델을 먼저 다운로드해 주세요"
+        }
+        errorMessage != null -> if (analyzed) {
+            "$errorMessage · 이전 악보는 유지됩니다"
+        } else {
+            errorMessage
+        }
+        otherTaskLabel != null -> otherTaskLabel
+        analyzed && keyLabel != null -> "키 $keyLabel · 재생에 맞춰 실시간 코드·운지표 보기"
+        analyzed -> "재생에 맞춰 실시간 코드·기타 운지표 보기"
+        else -> "곡의 코드를 1회 분석해 두고 박자에 맞춰 따라 치기"
+    }
+    val highlighted = analyzed || analyzing
+    val actionPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
     Surface(
-        onClick = onClick,
         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         shape = MaterialTheme.shapes.small,
-        color = if (analyzed) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         else MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(
             1.dp,
-            if (analyzed) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
             else MaterialTheme.colorScheme.outlineVariant,
         ),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "코드 악보",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = when {
-                        analyzing -> "코드를 분석하고 있어요…"
-                        analyzed && keyLabel != null -> "키 $keyLabel · 재생에 맞춰 실시간 코드·운지표 보기"
-                        analyzed -> "재생에 맞춰 실시간 코드·기타 운지표 보기"
-                        else -> "곡의 코드를 1회 분석해 두고 박자에 맞춰 따라 치기"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "코드 악보",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    when (action) {
+                        ChordEntryAction.Cancel -> TextButton(
+                            onClick = onCancelAnalysis,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = actionPadding,
+                        ) { Text("취소") }
+                        ChordEntryAction.Settings -> TextButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = actionPadding,
+                        ) { Text("설정") }
+                        ChordEntryAction.Retry -> TextButton(
+                            onClick = onStartAnalysis,
+                            enabled = actionEnabled,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = actionPadding,
+                        ) { Text("재시도") }
+                        ChordEntryAction.Analyze -> TextButton(
+                            onClick = onStartAnalysis,
+                            enabled = actionEnabled,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = actionPadding,
+                        ) { Text("분석") }
+                        ChordEntryAction.Reanalyze -> TextButton(
+                            onClick = onStartAnalysis,
+                            enabled = actionEnabled,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = actionPadding,
+                        ) { Text("다시 분석") }
+                        ChordEntryAction.None -> Unit
+                    }
+                    if (analyzed) {
+                        TextButton(
+                            onClick = onOpenChords,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = actionPadding,
+                        ) { Text("열기") }
+                    }
+                }
             }
-            Text(
-                text = if (analyzed || analyzing) "열기" else "분석",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            if (analyzing) {
+                if (analyzeProgress > 0f) {
+                    LinearProgressIndicator(progress = { analyzeProgress }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            } else if (downloading != null) {
+                LinearProgressIndicator(progress = { downloading.progress }, modifier = Modifier.fillMaxWidth())
+            }
         }
     }
 }

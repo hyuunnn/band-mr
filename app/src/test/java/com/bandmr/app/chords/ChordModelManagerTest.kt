@@ -74,4 +74,23 @@ class ChordModelManagerTest {
         } catch (_: ChordModelUnavailable) {
         }
     }
+
+    @Test
+    fun `Ready 상태에서 파일이 사라지면 isDownloaded가 미설치 상태로 되돌린다`() = runTest {
+        val files = tmp.newFolder()
+        val manager = ChordModelManager(
+            files,
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ -> partial.writeText("btc-onnx-bytes") },
+        )
+        runCurrent()
+        manager.download(ChordModel.BTC_LARGE)
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+
+        manager.modelFile(ChordModel.BTC_LARGE).delete()
+        assertFalse(manager.isDownloaded(ChordModel.BTC_LARGE))
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
+    }
 }

@@ -223,6 +223,7 @@ private fun BandMrNav(
                     songId = songId,
                     onLibrary = { nav.popBackStack("library", inclusive = false) },
                     onOpenChords = { nav.navigate("chords/$songId") { launchSingleTop = true } },
+                    onOpenSettings = { nav.navigate("settings") { launchSingleTop = true } },
                 )
             }
             composable(
@@ -233,7 +234,6 @@ private fun BandMrNav(
                 ChordChartScreen(
                     songId = songId,
                     onBack = { nav.navigateUp() },
-                    onOpenSettings = { nav.navigate("settings") { launchSingleTop = true } },
                 )
             }
             composable("tuner") {
