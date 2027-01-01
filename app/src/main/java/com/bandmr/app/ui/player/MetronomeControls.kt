@@ -232,7 +232,7 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
         }
     }
 
-    LaunchedEffect(songId, rhythmLoaded, grid, enabled, count, volume, subdivision, completedEpoch) {
+    LaunchedEffect(songId, rhythmLoaded, grid, enabled, count, volume, subdivision) {
         if (!rhythmLoaded) return@LaunchedEffect
         player.setMetronome(
             songId,
