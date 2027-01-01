@@ -87,6 +87,10 @@ import com.bandmr.app.chords.MusicalKey
 import com.bandmr.app.data.Stem
 import com.bandmr.app.data.StemMixState
 import com.bandmr.app.playback.PlaybackService
+import com.bandmr.app.rhythm.RhythmStatus
+import com.bandmr.app.separation.SepBus
+import com.bandmr.app.separation.SepState
+import com.bandmr.app.separation.SepTask
 import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.ui.components.DesignBackdrop
@@ -119,6 +123,18 @@ internal fun chordControlStepWidthDp(barWidthDp: Float, hasBack: Boolean): Float
     val fixed = horizontalPadding + gaps + 48f + if (hasBack) 48f else 0f // 재생(+뒤로)
     val pillWidth = ((barWidthDp - fixed) / 2f).coerceAtLeast(0f)
     return ((pillWidth - 48f) / 2f).coerceIn(24f, 48f)
+}
+
+internal enum class ChordBpmNotice { None, Measuring, Missing }
+
+internal fun chordBpmNotice(
+    hasBpmAnalysis: Boolean,
+    rhythmLoaded: Boolean,
+    measuring: Boolean,
+): ChordBpmNotice = when {
+    measuring -> ChordBpmNotice.Measuring
+    rhythmLoaded && !hasBpmAnalysis -> ChordBpmNotice.Missing
+    else -> ChordBpmNotice.None
 }
 
 /** 그리드 가용 폭과 시스템 글꼴 배율에 맞춰 4코드 마디가 겹치지 않도록 1열/2열을 결정한다. */
@@ -196,6 +212,18 @@ fun ChordChartScreen(
     val savedChords = (chordsLoadState as? OptionalLoadState.Loaded)?.value
     val rhythmLoaded = rhythmLoadState is OptionalLoadState.Loaded
     val chordsLoaded = chordsLoadState is OptionalLoadState.Loaded
+    val rhythmStatus by remember(songId) {
+        Locator.rhythmAnalysis.status.map { it[songId] }.distinctUntilChanged()
+    }.collectAsState(initial = Locator.rhythmAnalysis.status.value[songId])
+    val tempoRunning by remember(songId) {
+        SepBus.state.map { state ->
+            (state as? SepState.Running)?.let { it.task == SepTask.TEMPO && it.songId == songId } == true
+        }.distinctUntilChanged()
+    }.collectAsState(
+        initial = (SepBus.state.value as? SepState.Running)?.let {
+            it.task == SepTask.TEMPO && it.songId == songId
+        } == true,
+    )
 
     val ctrl = remember { Locator.playerController }
     val aiOn by Locator.aiEnabledState.collectAsState()
@@ -511,7 +539,13 @@ fun ChordChartScreen(
     val density = LocalDensity.current
     val bottomMarginPx = with(density) { 16.dp.roundToPx() }
 
-    val showBpmNotice = rhythmLoaded && !hasBpmAnalysis
+    // 측정 성공 시 Analyzing/SepBus가 먼저 끝나고 Room Flow 방출이 늦게 도착할 수 있으므로,
+    // 완료 에포크가 증가했는데 아직 BPM 결과가 관찰되지 않으면 측정 중으로 유지해 미분석 배너 깜빡임을 막는다.
+    val bpmCommitPending = rhythmCompletedEpoch > 0L && !hasBpmAnalysis
+    val measuringBpmThisSong = tempoRunning ||
+        rhythmStatus is RhythmStatus.Analyzing ||
+        bpmCommitPending
+    val bpmNotice = chordBpmNotice(hasBpmAnalysis, rhythmLoaded, measuringBpmThisSong)
     val preparingAudio = preparingSongId == songId
     val prepareAudioFailed = prepareFailedSongId == songId
 
@@ -598,7 +632,7 @@ fun ChordChartScreen(
             ChordStatusBanners(
                 preparingAudio = preparingAudio,
                 prepareAudioFailed = prepareAudioFailed,
-                showBpmNotice = showBpmNotice,
+                bpmNotice = bpmNotice,
             )
         }
         val keyLabel = originalKey?.displayWithTranspose(activeSemitones)
@@ -726,14 +760,16 @@ fun ChordChartScreen(
 private fun ChordStatusBanners(
     preparingAudio: Boolean,
     prepareAudioFailed: Boolean,
-    showBpmNotice: Boolean,
+    bpmNotice: ChordBpmNotice,
 ) {
     if (preparingAudio || prepareAudioFailed) {
         AudioPrepareBanner(failed = prepareAudioFailed && !preparingAudio)
     }
-    // BPM 미분석 곡: 이 화면에서 측정을 시작하지 않고, 플레이어에서 측정하도록 안내만 한다.
-    if (showBpmNotice) {
-        BpmMissingNotice()
+    // BPM 측정은 플레이어에서 시작하고, 이 화면에서는 진행/미분석 상태만 읽기 전용으로 안내한다.
+    when (bpmNotice) {
+        ChordBpmNotice.Measuring -> BpmMeasuringNotice()
+        ChordBpmNotice.Missing -> BpmMissingNotice()
+        ChordBpmNotice.None -> Unit
     }
 }
 
@@ -779,6 +815,27 @@ private fun BpmMissingNotice() {
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         )
+    }
+}
+
+@Composable
+private fun BpmMeasuringNotice() {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                "BPM과 박자를 측정하고 있어요. 끝나면 마디·박에 맞춰 자동으로 표시돼요.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
     }
 }
 

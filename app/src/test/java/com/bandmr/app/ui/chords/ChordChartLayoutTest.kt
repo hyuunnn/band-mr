@@ -84,6 +84,16 @@ class ChordChartLayoutTest {
     }
 
     @Test
+    fun `BPM 안내는 측정 중이면 측정 중 상태를, 로딩 후 미분석이면 미분석 안내를 보여 준다`() {
+        assertEquals(ChordBpmNotice.None, chordBpmNotice(hasBpmAnalysis = true, rhythmLoaded = true, measuring = false))
+        assertEquals(ChordBpmNotice.None, chordBpmNotice(hasBpmAnalysis = false, rhythmLoaded = false, measuring = false))
+        assertEquals(ChordBpmNotice.Missing, chordBpmNotice(hasBpmAnalysis = false, rhythmLoaded = true, measuring = false))
+        assertEquals(ChordBpmNotice.Measuring, chordBpmNotice(hasBpmAnalysis = false, rhythmLoaded = true, measuring = true))
+        assertEquals(ChordBpmNotice.Measuring, chordBpmNotice(hasBpmAnalysis = true, rhythmLoaded = true, measuring = true))
+        assertEquals(ChordBpmNotice.Measuring, chordBpmNotice(hasBpmAnalysis = false, rhythmLoaded = false, measuring = true))
+    }
+
+    @Test
     fun `코드 모델 미설치 오류는 설치 완료일 때만 지우고 확인·다운로드 중에는 보존한다`() {
         assertTrue(shouldClearModelUnavailableError(ModelState.Ready))
         assertFalse(shouldClearModelUnavailableError(ModelState.Checking))
