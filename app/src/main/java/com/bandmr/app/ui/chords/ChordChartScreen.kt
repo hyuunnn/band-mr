@@ -168,6 +168,21 @@ internal fun chordAutoScrollTarget(
     return if (viewportEndPx >= twoRowsNeed) prevRowStart else activeRowStart
 }
 
+/** 미설치 오류는 모델 설치가 실제로 끝난 뒤에만 지운다. 확인·다운로드 중에는 취소·실패 시 복원할 수 있게 보존한다. */
+internal fun shouldClearModelUnavailableError(modelState: ModelState?): Boolean =
+    modelState == ModelState.Ready
+
+/** 확인·다운로드·설치 중에는 숨기고, 미설치·실패 상태에서는 남아 있는 미설치 오류 배너를 보여 준다. */
+internal fun visibleChordModelError(
+    status: ChordStatus?,
+    modelState: ModelState?,
+): ChordStatus.ModelUnavailable? =
+    (status as? ChordStatus.ModelUnavailable)?.takeUnless {
+        modelState == ModelState.Ready ||
+            modelState == ModelState.Checking ||
+            modelState is ModelState.Downloading
+    }
+
 /**
  * 전용 실시간 코드 악보·기타 운지표 화면 (`chords/{songId}`).
  *
@@ -376,29 +391,19 @@ fun ChordChartScreen(
         bpmNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    // 모델 확인·다운로드 중이거나 설치가 끝나면 이전 미설치 오류 배너를 즉시 정리한다.
+    // 모델 설치는 완료(Ready)됐을 때만 이전 미설치 오류를 지운다. 확인·다운로드 중에는 오류를 보존하고
+    // 배너만 숨겨, 다운로드가 취소·실패하면 미설치 안내가 다시 나타나게 한다.
     LaunchedEffect(songId, modelState, chordStatus) {
-        val resolved = modelState == ModelState.Ready ||
-            modelState == ModelState.Checking ||
-            modelState is ModelState.Downloading
-        if (resolved && chordStatus is ChordStatus.ModelUnavailable) {
+        if (shouldClearModelUnavailableError(modelState) && chordStatus is ChordStatus.ModelUnavailable) {
             Locator.chordAnalysis.clearError(songId)
         }
     }
     LaunchedEffect(songId, beatModelState, rhythmStatus) {
-        val resolved = beatModelState == ModelState.Ready ||
-            beatModelState == ModelState.Checking ||
-            beatModelState is ModelState.Downloading
-        if (resolved && rhythmStatus is RhythmStatus.ModelUnavailable) {
+        if (shouldClearModelUnavailableError(beatModelState) && rhythmStatus is RhythmStatus.ModelUnavailable) {
             Locator.rhythmAnalysis.clearError(songId)
         }
     }
-    val visibleChordMissing = (chordStatus as? ChordStatus.ModelUnavailable)
-        ?.takeUnless {
-            modelState == ModelState.Ready ||
-                modelState == ModelState.Checking ||
-                modelState is ModelState.Downloading
-        }
+    val visibleChordMissing = visibleChordModelError(chordStatus, modelState)
 
     // BPM 분석 여부 (자동 분석 또는 수동 BPM 설정). 미분석 시 BeatAnalyzer를 자동 실행하지 않는다.
     val rhythmKey = ChordBytesKey(savedRhythm?.beatPositions, savedRhythm?.downbeatPositions)

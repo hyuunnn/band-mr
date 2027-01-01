@@ -1,5 +1,8 @@
 package com.bandmr.app.ui.chords
 
+import com.bandmr.app.chords.ChordModel
+import com.bandmr.app.chords.ChordStatus
+import com.bandmr.app.separation.ModelState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -66,5 +69,29 @@ class ChordChartLayoutTest {
         // 코드 없음(N.C.) 구간이나 미입력이면 표기하지 않는다.
         assertNull(soundingChordLabel(capo = 6, soundingChordName = null))
         assertNull(soundingChordLabel(capo = 0, soundingChordName = null))
+    }
+
+    @Test
+    fun `코드 모델 미설치 오류는 설치 완료일 때만 지우고 확인·다운로드 중에는 보존한다`() {
+        assertTrue(shouldClearModelUnavailableError(ModelState.Ready))
+        assertFalse(shouldClearModelUnavailableError(ModelState.Checking))
+        assertFalse(shouldClearModelUnavailableError(ModelState.Downloading(0.4f)))
+        assertFalse(shouldClearModelUnavailableError(ModelState.NotDownloaded))
+        assertFalse(shouldClearModelUnavailableError(ModelState.Failed("다운로드 실패")))
+        assertFalse(shouldClearModelUnavailableError(null))
+    }
+
+    @Test
+    fun `코드 모델 미설치 배너는 다운로드 취소·실패 시 다시 보이고 확인·다운로드·설치 중에는 숨긴다`() {
+        val missing = ChordStatus.ModelUnavailable(ChordModel.BTC_LARGE)
+        assertEquals(missing, visibleChordModelError(missing, ModelState.NotDownloaded))
+        assertEquals(missing, visibleChordModelError(missing, ModelState.Failed("네트워크 오류")))
+        assertEquals(missing, visibleChordModelError(missing, null))
+        assertNull(visibleChordModelError(missing, ModelState.Checking))
+        assertNull(visibleChordModelError(missing, ModelState.Downloading(0.4f)))
+        assertNull(visibleChordModelError(missing, ModelState.Ready))
+        assertNull(visibleChordModelError(ChordStatus.Failed("분석 실패"), ModelState.NotDownloaded))
+        assertNull(visibleChordModelError(ChordStatus.Analyzing(ChordModel.BTC_LARGE, 0.5f), ModelState.NotDownloaded))
+        assertNull(visibleChordModelError(null, ModelState.NotDownloaded))
     }
 }
