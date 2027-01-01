@@ -17,6 +17,8 @@ import com.bandmr.app.export.ExportTasks
 import com.bandmr.app.export.cleanUpStaleExports
 import com.bandmr.app.io.CacheStorage
 import com.bandmr.app.io.SourceFiles
+import com.bandmr.app.chords.ChordAnalysis
+import com.bandmr.app.chords.ChordModelManager
 import com.bandmr.app.rhythm.BeatModelManager
 import com.bandmr.app.rhythm.RhythmAnalysis
 import com.bandmr.app.separation.HexagonRuntime
@@ -75,9 +77,10 @@ class BandMrApp : Application() {
                 gpuCrashedLastTime(gpuAttemptMarkerFile(this@BandMrApp.filesDir)) {
                     Locator.settings.setGpuAcceleration(false)
                 }
-                // 구 모델 정리·이전과 BPM 모델 핀 검증을 화면 진입 여부와 무관하게 시작 IO에서 기동한다.
+                // 구 모델 정리·이전과 BPM·코드 모델 핀 검증을 화면 진입 여부와 무관하게 시작 IO에서 기동한다.
                 Locator.modelManager
                 Locator.beatModels
+                Locator.chordModels
                 cleanUpInterruptedLocalImports(this@BandMrApp)
                 cleanUpStaleExports(cacheDir, processStartMs)
                 val songs = Locator.songDao.getAllOnce()
@@ -142,6 +145,7 @@ object Locator {
 
     val database: AppDatabase by lazy { AppDatabase.build(appContext) }
     val songDao get() = database.songDao()
+    val songChordsDao get() = database.songChordsDao()
 
     /**
      * 첫 목록은 화면을 그리기 전에 읽고, 이후에는 화면 수명과 무관하게 Room 변경을 반영한다.
@@ -186,6 +190,8 @@ object Locator {
     val playerController: PlayerController by lazy { PlayerController(appContext) }
     internal val beatModels by lazy { BeatModelManager(appContext, appScope) }
     internal val rhythmAnalysis by lazy { RhythmAnalysis(appContext, database, settings, beatModels) }
+    internal val chordModels by lazy { ChordModelManager(appContext, appScope) }
+    internal val chordAnalysis by lazy { ChordAnalysis(appContext, database, chordModels) }
     val exporter: Exporter by lazy { Exporter(appContext) }
     val exportTasks by lazy { ExportTasks(appScope) }
     val localImports by lazy {

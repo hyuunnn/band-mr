@@ -58,10 +58,22 @@ class PlayerController(private val context: Context) {
     private var currentSong: Song? = null
     private var rhythmSongId: Long? = null
     private var lastMetronome: MetronomeSettings? = null
+    private var lastMetronomeEpoch: Long = -1L
 
-    internal fun setMetronome(songId: Long, settings: MetronomeSettings) {
+    internal fun metronomeFor(songId: Long): MetronomeSettings? =
+        lastMetronome.takeIf { rhythmSongId == songId }
+
+    internal fun metronomeEpochFor(songId: Long): Long =
+        if (rhythmSongId == songId && lastMetronome != null) lastMetronomeEpoch else -1L
+
+    internal fun setMetronome(
+        songId: Long,
+        settings: MetronomeSettings,
+        completedEpoch: Long = lastMetronomeEpoch.takeIf { rhythmSongId == songId } ?: 0L,
+    ) {
         rhythmSongId = songId
         lastMetronome = settings
+        lastMetronomeEpoch = completedEpoch
         if (currentSong?.id == songId) eachEngine { it.metronome = settings }
     }
 
@@ -397,6 +409,7 @@ class PlayerController(private val context: Context) {
     /** 현재 배속 (알림 미디어 카드의 진행바 추정에 쓰임) */
     val currentSpeed: Float get() = lastSpeed
     private var vocalStrength = 1f
+    private var vocalStrengthInitialized = false
     private var lastLoopStartMs: Long? = null
     private var lastLoopEndMs: Long? = null
 
@@ -537,14 +550,26 @@ class PlayerController(private val context: Context) {
     /** AI OFF 보컬 제거 강도 0..1 (설정에서 로드/변경 시 호출) */
     fun setVocalStrength(v: Float) {
         vocalStrength = v
+        vocalStrengthInitialized = true
         source?.vocalStrength = v
     }
+
+    /** 아직 한 번도 적용되지 않았으면 null. 화면 진입 시 늦게 커밋된 DataStore 값으로 라이브 값을 덮지 않게 한다. */
+    internal fun liveVocalStrength(): Float? = vocalStrength.takeIf { vocalStrengthInitialized }
 
     /** 현재 로드된 곡의 세션 전용 솔로·기억 볼륨 상태(화면 이탈 후 재진입 시 유지). */
     internal data class SessionStemMix(
         val songId: Long,
         val soloMask: Int,
         val rememberedLevelsPacked: Long,
+    )
+
+    /** 현재 컨트롤러에 적용 중인 곡별 재생 파라미터(비동기 DB 저장 전 화면 전환 시 구값 되돌림 방지). */
+    internal data class LivePlaybackParams(
+        val semitones: Int,
+        val speed: Float,
+        val loopStartMs: Long?,
+        val loopEndMs: Long?,
     )
 
     @Volatile
@@ -557,6 +582,28 @@ class PlayerController(private val context: Context) {
         sessionStemMix = SessionStemMix(songId, soloMask, rememberedLevelsPacked)
     }
 
+    internal fun liveParamsFor(songId: Long): LivePlaybackParams? =
+        if (currentSong?.id == songId) {
+            LivePlaybackParams(
+                semitones = lastSemitones,
+                speed = lastSpeed,
+                loopStartMs = lastLoopStartMs,
+                loopEndMs = lastLoopEndMs,
+            )
+        } else {
+            null
+        }
+
+    internal fun isLoadedOrPreparingFor(song: Song, aiOn: Boolean): Boolean =
+        (active != null || preparingSongId.value == song.id) && !shouldReloadEngine(
+            currentSong?.id,
+            aiMode,
+            currentSong?.separatedTier,
+            currentSong?.stemsDir,
+            song,
+            aiOn && song.isSeparated,
+        )
+
     /** 현재 로드된 곡 id (곡 삭제 시 재생 중 여부 판별용) */
     fun currentSongId(): Long? = currentSong?.id
 
@@ -565,8 +612,32 @@ class PlayerController(private val context: Context) {
         if (currentSong?.id == songId) nowPlayingTitle.value = title
     }
 
-    /** 지금 들리는 곡 위치(프레임). 귀로 맞춘 박을 기록할 때는 [positionMs] 대신 이 값을 쓴다. */
+    /** 지금 들리는 곡 위치(프레임). 귀로 맞춘 박을 기록하거나 코드 악보 동기화에 쓴다. */
     internal fun audibleFrame(): Long = active?.audibleFrame() ?: msToFrames(positionMs())
+
+    internal fun audibleFrame(songId: Long): Long =
+        if (currentSong?.id == songId) audibleFrame() else 0L
+
+    internal fun seekToFrame(frame: Long) {
+        val engine = active
+        if (engine != null) {
+            engine.seekToFrame(
+                clampSeekFrame(frame, lastLoopStartMs, lastLoopEndMs, engine.durationFrames),
+            )
+        } else {
+            val songId = currentSong?.id ?: return
+            val safeFrame = frame.coerceAtLeast(0L)
+            val msCeil = (safeFrame * 1000L + PIPELINE_SAMPLE_RATE - 1L) / PIPELINE_SAMPLE_RATE
+            val targetMs = PlaybackLoop.clampSeek(msCeil, lastLoopStartMs, lastLoopEndMs, knownDurationMs())
+            pendingResume(
+                songId,
+                pendingPlayback.value,
+                targetMs,
+                withCountIn = pendingCountInAfterSeek(pendingResumeSongId, songId, pendingCountIn),
+            )
+        }
+        seekEpoch.value += 1
+    }
 
     fun positionMs(): Long =
         active?.let { framesToMs(it.positionFrames()) }
@@ -631,6 +702,28 @@ class PlayerController(private val context: Context) {
          */
         internal fun startPositionMs(songChanged: Boolean, currentPosMs: Long): Long =
             if (songChanged) 0L else currentPosMs
+
+        /**
+         * 엔진이 활성 상태일 때 프레임 단위 시크 대상을 곡 길이·A-B 구간 안으로 직접 가둔다.
+         * ms 올림/내림 왕복으로 루프 시작점 앞이나 곡 끝 1ms 안쪽에서 프레임이 어긋나는 문제를 막는다.
+         */
+        internal fun clampSeekFrame(
+            frame: Long,
+            loopStartMs: Long?,
+            loopEndMs: Long?,
+            totalFrames: Long,
+        ): Long {
+            val maxFrame = totalFrames.coerceAtLeast(0L)
+            val clamped = frame.coerceIn(0L, maxFrame)
+            if (loopStartMs != null && loopEndMs != null && PlaybackLoop.isArmed(loopStartMs, loopEndMs)) {
+                val startFrame = loopStartMs * PIPELINE_SAMPLE_RATE / 1000L
+                val endFrame = minOf(loopEndMs * PIPELINE_SAMPLE_RATE / 1000L, maxFrame)
+                if (PlaybackLoop.startsInside(startFrame, maxFrame) && endFrame > startFrame) {
+                    return clamped.coerceIn(startFrame, endFrame)
+                }
+            }
+            return clamped
+        }
 
         /**
          * 엔진을 다시 열 때 카운트인을 살릴지 결정한다.

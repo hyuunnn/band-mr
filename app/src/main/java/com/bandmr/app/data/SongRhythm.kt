@@ -70,6 +70,9 @@ interface SongRhythmDao {
     @Query("SELECT * FROM song_rhythm WHERE songId = :songId")
     fun observe(songId: Long): Flow<SongRhythm?>
 
+    @Query("SELECT * FROM song_rhythm WHERE songId = :songId")
+    suspend fun get(songId: Long): SongRhythm?
+
     // 곡이 아직 있을 때만 만들고, 분석과 화면 조작이 겹쳐도 기존 설정을 보존한다.
     @Query("""
         INSERT OR IGNORE INTO song_rhythm (songId, clickEnabled, countInBeats, clickVolume, subdivision)

@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.net.toUri
 import androidx.core.app.ServiceCompat
@@ -46,6 +47,7 @@ class SeparationService : Service() {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val wakeLockLock = Any()
     private val notificationLock = Any()
+    private val notificationThrottle = NotificationThrottle(NOTIFY_MIN_INTERVAL_MS)
     private var destroyed = false
     private var notificationsStopped = false
     private var wakeLock: PowerManager.WakeLock? = null
@@ -63,12 +65,21 @@ class SeparationService : Service() {
             }
             else -> {
                 val songId = intent?.getLongExtra(EXTRA_SONG_ID, -1L) ?: -1L
-                val measureOnly = intent?.action == ACTION_MEASURE_TEMPO
+                val task = when (intent?.action) {
+                    ACTION_MEASURE_TEMPO -> SepTask.TEMPO
+                    ACTION_ANALYZE_CHORDS -> SepTask.CHORDS
+                    else -> SepTask.SEPARATION
+                }
+                val notifTitle = when (task) {
+                    SepTask.TEMPO -> TEMPO_TITLE
+                    SepTask.CHORDS -> CHORDS_TITLE
+                    SepTask.SEPARATION -> SEPARATION_TITLE
+                }
                 // startForegroundService로 들어오므로 바로 종료할 때도 먼저 startForeground를 호출한다.
                 if (songId <= 0) {
                     if (job?.isActive != true) {
                         createChannel()
-                        startInForeground(if (measureOnly) TEMPO_TITLE else SEPARATION_TITLE, "준비 중…")
+                        startInForeground(notifTitle, "준비 중…")
                         stopSelf(startId)
                     }
                     return START_NOT_STICKY
@@ -77,7 +88,7 @@ class SeparationService : Service() {
                 if (job?.isActive == true) return START_NOT_STICKY
 
                 createChannel()
-                startInForeground(if (measureOnly) TEMPO_TITLE else SEPARATION_TITLE, "준비 중…")
+                startInForeground(notifTitle, "준비 중…")
                 // 취소된 이전 작업이 아직 ONNX 추론 중일 수 있다. 세션이 수 GB를 쓰므로
                 // 겹쳐 돌면 안 된다 — 이전 작업을 끝까지 기다린 뒤 시작한다.
                 // LAZY로 만들어 job 대입을 먼저 끝내야 run()이 자기 Job을 확실히 본다.
@@ -87,7 +98,11 @@ class SeparationService : Service() {
                         it.cancel()
                         it.join()
                     }
-                    if (measureOnly) measureTempo(songId) else run(songId)
+                    when (task) {
+                        SepTask.TEMPO -> measureTempo(songId)
+                        SepTask.CHORDS -> analyzeChords(songId)
+                        SepTask.SEPARATION -> run(songId)
+                    }
                 }
                 job = next
                 // 시작 전·previous.join() 대기 중·완료/취소 어느 지점에서 끝나도 Main 스레드에서
@@ -175,6 +190,7 @@ class SeparationService : Service() {
                     checkCancelled = { decodeContext.ensureActive() },
                 )
                 decodeContext.ensureActive()
+                if (!Locator.modelManager.isDownloaded(tier)) throw SeparationModelUnavailable(tier)
 
                 partDir.deleteRecursively()
                 val onProgress: (Float, String) -> Unit = { p, stage ->
@@ -235,6 +251,16 @@ class SeparationService : Service() {
                 self?.ensureActive()
                 throw t
             }
+            if (t is SeparationModelUnavailable) {
+                setState(
+                    SepState.Error(
+                        songId,
+                        missingSeparationModelMessage(t.tier),
+                        missingModelTier = t.tier,
+                    ),
+                )
+                return
+            }
             // prepare는 기존 파일을 재사용한다. 입력이 손상된 경우에만 다음 시도에서 다시 디코딩한다.
             if (t is InvalidInputWavException) MixCache.delete(this, songId)
             setState(SepState.Error(songId, t.message ?: "분리 중 오류가 발생했습니다"))
@@ -256,6 +282,38 @@ class SeparationService : Service() {
             throw e
         } catch (t: Throwable) {
             Locator.rhythmAnalysis.reportFailure(songId, t.message ?: "BPM 측정 중 오류가 발생했습니다")
+        } finally {
+            val restoredError = separationError?.takeUnless { err ->
+                err.missingModelTier?.let { Locator.modelManager.isDownloaded(it) } == true
+            }
+            setState(restoredError ?: SepState.Idle)
+            releaseWakeLock()
+        }
+    }
+
+    private suspend fun analyzeChords(songId: Long) {
+        // 코드 분석은 분리 시도가 아니다. 끝나면 직전 분리의 오류 표시를 되돌려 놓는다.
+        val separationError = SepBus.state.value as? SepState.Error
+        val self = currentCoroutineContext()[Job]
+        try {
+            acquireWakeLock()
+            setState(SepState.Running(songId, "코드 분석 중…", 0f, SepTask.CHORDS), CHORDS_TITLE, indeterminate = true)
+            Locator.startupCleanup.await()
+            val song = Locator.songDao.get(songId) ?: error("곡을 찾을 수 없습니다")
+            Locator.chordAnalysis.analyze(song) { progress ->
+                if (self?.isActive == true) {
+                    acquireWakeLock()
+                    setState(
+                        SepState.Running(songId, "코드 분석 중… ${(progress * 100).toInt()}%", progress, SepTask.CHORDS),
+                        CHORDS_TITLE,
+                        indeterminate = false,
+                    )
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Locator.chordAnalysis.reportFailure(songId, t.message ?: "코드 분석 중 오류가 발생했습니다")
         } finally {
             val restoredError = separationError?.takeUnless { err ->
                 err.missingModelTier?.let { Locator.modelManager.isDownloaded(it) } == true
@@ -301,15 +359,20 @@ class SeparationService : Service() {
     }
 
     private fun startInForeground(title: String, text: String) {
-        ServiceCompat.startForeground(
-            this, NOTIF_ID, buildNotification(title, text, 0, indeterminate = true),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-        )
+        synchronized(notificationLock) {
+            // 서비스 인스턴스가 재사용돼도 새 작업의 첫 진행 알림이 이전 작업 시각에 막히지 않게 한다.
+            notificationThrottle.reset()
+            ServiceCompat.startForeground(
+                this, NOTIF_ID, buildNotification(title, text, 0, indeterminate = true),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        }
     }
 
     private fun updateNotification(title: String, text: String, pct: Int, indeterminate: Boolean = false) {
         synchronized(notificationLock) {
             if (notificationsStopped) return
+            if (!notificationThrottle.shouldEmit(title, text, pct, SystemClock.elapsedRealtime())) return
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(NOTIF_ID, buildNotification(title, text, pct, indeterminate))
         }
@@ -349,9 +412,13 @@ class SeparationService : Service() {
         private const val EXTRA_SONG_ID = "song_id"
         private const val ACTION_CANCEL = "cancel"
         private const val ACTION_MEASURE_TEMPO = "measure_tempo"
+        private const val ACTION_ANALYZE_CHORDS = "analyze_chords"
         private const val SEPARATION_TITLE = "스템 분리 중"
         private const val TEMPO_TITLE = "BPM 측정 중"
+        private const val CHORDS_TITLE = "코드 분석 중"
         private const val WAKELOCK_MS = 60 * 60 * 1000L
+        /** 패키지 알림 한도(5회/초) 아래로 충분한 여유를 두면서 진행률은 부드럽게 보이는 간격. */
+        private const val NOTIFY_MIN_INTERVAL_MS = 500L
 
         fun start(context: Context, songId: Long) {
             val intent = Intent(context, SeparationService::class.java)
@@ -361,6 +428,12 @@ class SeparationService : Service() {
 
         fun measureTempo(context: Context, songId: Long) {
             val intent = Intent(context, SeparationService::class.java).setAction(ACTION_MEASURE_TEMPO)
+                .putExtra(EXTRA_SONG_ID, songId)
+            context.startForegroundService(intent)
+        }
+
+        fun analyzeChords(context: Context, songId: Long) {
+            val intent = Intent(context, SeparationService::class.java).setAction(ACTION_ANALYZE_CHORDS)
                 .putExtra(EXTRA_SONG_ID, songId)
             context.startForegroundService(intent)
         }

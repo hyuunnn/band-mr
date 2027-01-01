@@ -30,6 +30,7 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 | `io/` | FilePromote, CacheStorage, SourceFiles |
 | `separation/` | 모델 관리(`ModelManager`, `ModelDownload`), MixCache 입력 분리, Hexagon 런타임 추출(`HexagonRuntime`), StemFiles, SeparationCommit, SepBus |
 | `rhythm/` | Beat This! 모델 관리(`BeatModelManager`), 박자 분석(`BeatAnalyzer`, `RhythmAnalysis`) |
+| `chords/` | BTC 170종 코드 모델 관리(`ChordModelManager`), 코드 분석(`ChordAnalyzer`, `ChordAnalysis`), 코드 이론·키 추정·카포 추천(`ChordTheory`, `KeyEstimator`), 6현 기타 운지표(`GuitarVoicings`), 마디 정렬(`ChordAlignment`) |
 | `tuner/` | FFT 가속 MPM 피치 검출(`PitchDetector`), 음정·프리셋·커스텀 직렬화(`TunerTheory`), 스무딩·정음 홀드(`TunerSmoother`), 기준음 재생(`ReferenceTonePlayer`), `TunerEngine` |
 | `playback/` | PlaybackService, MediaSession·알림, SkipButton 공통 정의 |
 | `export/` | 믹스·스템 WAV 저장, writeMixWav |
@@ -177,14 +178,15 @@ export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
 - 곡 이름 변경은 `renameSong`으로 한다. 로드된 곡이면 `PlayerController.renameCurrent`로 알림·잠금화면 제목도 바꾼다(엔진을 다시 열지 않는 `ensureLoaded`는 제목을 갱신하지 않는다).
 - 볼륨 기준은 `stemGainsPacked`. AI ON 게인과 AI OFF 체크·muteMask는 `Stem` 변환 함수로 파생한다. DB의 muteMask 컬럼은 v4 스키마 유지용이며 읽거나 쓰지 않는다.
 - AI 분리 믹서의 원터치 Mute(기억 볼륨)·복수 Solo는 DB 스키마를 늘리지 않고 `StemMixState`와 `PlayerController` 세션 상태(`SessionStemMix`)로 관리한다. 실제 재생·내보내기 게인은 `effectiveLevelsPacked`로 파생하고, AI OFF·4스템 전환에서는 숨겨진 스템 솔로가 전체를 음소거하지 않도록 `activeSoloMask`·`pruneSolo`로 거른다. 4스템 믹서의 초기화 버튼 활성화는 화면에 보이는 스템 기준으로 판정한다.
-- 배포된 릴리스의 DB는 v4(v0.1.20 이하), v7(v0.1.21~v0.1.31), v8(v0.1.32 이상)이며, 현재 스키마는 v8이다(4→5 `song_rhythm`, 5→6 `analyzedModel`, 6→7 `downbeatPositions`, 7→8 `subdivision`). 스키마를 바꾸면 8→9부터 마이그레이션을 추가하고 기존 단계는 지우거나 합치지 않는다. `fallbackToDestructiveMigration`이 걸려 있어 누락하면 사용자 라이브러리가 지워진다.
+- 배포된 릴리스의 DB는 v4(v0.1.20 이하), v7(v0.1.21~v0.1.31), v8(v0.1.32~v0.1.39)이며, 현재 스키마는 v9이다(4→5 `song_rhythm`, 5→6 `analyzedModel`, 6→7 `downbeatPositions`, 7→8 `subdivision`, 8→9 `song_chords`). 스키마를 바꾸면 9→10부터 마이그레이션을 추가하고 기존 단계는 지우거나 합치지 않는다. `fallbackToDestructiveMigration`이 걸려 있어 누락하면 사용자 라이브러리가 지워진다.
 - 믹스 내보내기는 전체 곡·원곡 템포. 볼륨·키만 적용하고 배속·A-B는 제외한다. 피치는 `PitchShifter.renderTo`를 공유한다. 스템 개별 내보내기는 분리 WAV를 그대로 복사한다.
 - 저장 문서 MIME은 `Exporter.WAV_MIME`(`audio/x-wav`)을 쓴다. `audio/wav`는 `.wav`와 연결되지 않아 같은 이름 저장 시 `….wav (1)`이 되고 오디오로 인식되지 않는다.
 - `writeMixWav`는 저장마다 고유 임시 WAV를 쓰며, close·취소 확인 후 목적지로 복사한다.
 - 스템 개별 저장은 열기·복사·close 실패 시 현재 문서만 삭제하고 앞서 완료한 파일은 보존한다. 성공 개수는 close 후 올린다. 입력 스템은 저장 시작 때 모두 열어, 저장 중 재분리가 확정돼도 한 분리 결과만 저장한다.
 - `ModelConfig.stemOrder`는 `Tier.stemOrder`와 일치시킨다. 모델 규격·경로는 ModelCatalog/Tier를 기준으로 한다.
-- 모델 재업로드 시 `ModelCatalog.kt`·`BeatModels.kt`의 SHA-256 핀을 갱신한다. [라이선스 고지](THIRD_PARTY_NOTICES.md)는 유지한다.
-- BPM 모델(`small0`, `final0`, 공용 `logmel.onnx`)도 APK에 번들하지 않고 `model-v4`에서 SHA-256 검증으로 내려받는다. 공용 `logmel.onnx`는 첫 BPM 모델 다운로드 시 함께 받아 공유하고, 마지막 BPM 모델 삭제 시 함께 지운다.
+- 모델 재업로드 시 `ModelCatalog.kt`·`BeatModels.kt`·`ChordModels.kt`의 SHA-256 핀을 갱신한다. [라이선스 고지](THIRD_PARTY_NOTICES.md)는 유지한다.
+- BPM 모델(`small0`, `final0`, 공용 `logmel.onnx`)과 코드 분석 모델(`chordmini_btc_170.onnx`)도 APK에 번들하지 않고 `model-v4`에서 SHA-256 검증으로 내려받는다. 공용 `logmel.onnx`는 첫 BPM 모델 다운로드 시 함께 받아 공유하고, 마지막 BPM 모델 삭제 시 함께 지운다.
+- 코드 분석은 재생 중 실시간 추론하지 않고 `SeparationService.analyzeChords`(`SepTask.CHORDS`)로 1회 사전 분석해 `song_chords`에 캐싱한다. 분석·재분석은 플레이어 화면의 코드 악보 카드에서 시작하고, 전용 코드 악보 화면(`chords/{songId}`) 안에서는 분석·BPM 측정을 시작하지 않는다. 전용 화면은 재생을 유지한 채 `keepScreenOn`과 `PlayerController.audibleFrame`(`QueuedBeatClock.displayAt`)으로 60fps 동기화한다. BPM 미분석 곡에서는 자발적으로 `BeatAnalyzer`를 실행하지 않으며, 코드 악보 화면에는 플레이어의 메트로놈에서 측정하라는 안내만 표시한다. 곡 제목은 생략하고 조성(키)은 지판 카드 상단에 표시하며, 하단 미니 컨트롤에 재생·배속·카포 버튼을 둔다. 가로 회전(`width > height && width >= 520dp`) 시에는 상단 앱바를 숨기고 좌(가로 6현 지판)·우(마디 그리드) 2단 연주 화면으로 전환하며, 하단 미니 컨트롤 왼쪽에 뒤로가기 버튼을 둔다.
 - 모델을 추가하면 고지에 가중치 출처·라이선스와 학습 데이터 조건을 적는다. 코드가 MIT여도 가중치는 따로 확인한다(Demucs 가중치는 연구용, MoisesDB는 비상업).
 - 기존 모델의 핀 검증은 IO에서 수행하고, 검증 전에는 분리에 공개하지 않는다. 다운로드 완료는 그동안의 수동 모델 선택을 덮지 않는다.
 - 다른 모델의 다운로드 버튼 잠금은 `ModelState.Downloading`도 확인해 설정 화면 재진입 후에도 유지한다.

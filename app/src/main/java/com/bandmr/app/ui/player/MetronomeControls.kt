@@ -234,7 +234,11 @@ internal fun rememberRhythmControlState(songId: Long, player: PlayerController):
 
     LaunchedEffect(songId, rhythmLoaded, grid, enabled, count, volume, subdivision) {
         if (!rhythmLoaded) return@LaunchedEffect
-        player.setMetronome(songId, MetronomeSettings(grid, enabled, count, volume, subdivision))
+        player.setMetronome(
+            songId,
+            MetronomeSettings(grid, enabled, count, volume, subdivision),
+            completedEpoch = completedEpoch,
+        )
     }
 
     if (editingTempo) {
@@ -688,6 +692,8 @@ private fun TempoDialog(
                                     "${selectedBeatModel.label} 모델을 다운로드하고 있어요 · ${(beatModelDownloading.progress * 100).toInt()}%"
                                 runningSepTask == SepTask.SEPARATION ->
                                     "AI 분리가 끝나면 측정할 수 있어요"
+                                runningSepTask == SepTask.CHORDS ->
+                                    "코드 분석이 끝나면 측정할 수 있어요"
                                 sepRunning ->
                                     "다른 곡의 BPM을 측정하고 있어요"
                                 detected != null && analyzedModel != null && analyzedModel != selectedBeatModel ->

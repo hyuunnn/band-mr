@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.bandmr.app.Locator
 import com.bandmr.app.R
 import com.bandmr.app.audio.MixCache
+import com.bandmr.app.chords.ChordModel
 import com.bandmr.app.data.GpuMethod
 import com.bandmr.app.io.CacheStorage
 import com.bandmr.app.rhythm.BeatModel
@@ -62,6 +63,8 @@ import com.bandmr.app.ui.components.SectionHeading
 import com.bandmr.app.ui.components.StatusBadge
 import com.bandmr.app.ui.components.StudioPanel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -75,10 +78,19 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     val currentBeatModel by Locator.settings.beatModel.collectAsState(initial = BeatModel.SMALL)
     val modelStates by Locator.modelManager.states.collectAsState()
     val beatStates by Locator.beatModels.states.collectAsState()
+    val chordStates by Locator.chordModels.states.collectAsState()
+    val runningTask by remember {
+        SepBus.state.map { (it as? SepState.Running)?.task }.distinctUntilChanged()
+    }.collectAsState(initial = null)
+    val sepRunning = runningTask == SepTask.SEPARATION
+    val bpmRunning = runningTask == SepTask.TEMPO
+    val chordRunning = runningTask == SepTask.CHORDS
     var busyTier by remember { mutableStateOf<String?>(null) }
     var busyBeatModel by remember { mutableStateOf<BeatModel?>(null) }
+    var busyChordModel by remember { mutableStateOf<ChordModel?>(null) }
     var pendingDelete by remember { mutableStateOf<Tier?>(null) }
     var pendingDeleteBeat by remember { mutableStateOf<BeatModel?>(null) }
+    var pendingDeleteChord by remember { mutableStateOf<ChordModel?>(null) }
 
     Box(Modifier.fillMaxSize()) {
         DesignBackdrop()
@@ -91,7 +103,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
         ) {
         Text("나에게 맞는 사운드", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "분리·BPM 모델을 선택하고 저장공간을 관리하세요.",
+            "분리·BPM·코드 모델을 선택하고 저장공간을 관리하세요.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -124,6 +136,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                     },
                     onCancelDownload = { Locator.modelManager.cancelDownload(tier) },
                     onDelete = { pendingDelete = tier },
+                    deleteBlockedLabel = if (sepRunning) "스템 분리 중" else null,
                 )
             }
         }
@@ -186,13 +199,45 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                     },
                     onCancelDownload = { Locator.beatModels.cancelDownload(model) },
                     onDelete = { pendingDeleteBeat = model },
+                    deleteBlockedLabel = if (bpmRunning) "BPM 측정 중" else null,
+                )
+            }
+        }
+
+        SectionHeading(
+            "코드 분석 모델",
+            "한 번 받으면 오프라인에서도 곡의 코드 진행과 원곡 키를 분석해 실시간 악보로 볼 수 있어요.",
+            Modifier.padding(top = 8.dp),
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ChordModel.entries.forEach { model ->
+                ModelOptionCard(
+                    label = model.label,
+                    sizeLabel = "약 ${model.approxSizeMb} MB",
+                    description = model.description,
+                    state = chordStates[model],
+                    selected = false,
+                    selectable = false,
+                    busy = busyChordModel != null || chordStates.values.any { it is ModelState.Downloading },
+                    onSelect = {},
+                    onDownload = {
+                        busyChordModel = model
+                        Locator.appScope.launch {
+                            runCatching { Locator.chordModels.download(model) }
+                            busyChordModel = null
+                        }
+                    },
+                    onCancelDownload = { Locator.chordModels.cancelDownload(model) },
+                    onDelete = { pendingDeleteChord = model },
+                    deleteBlockedLabel = if (chordRunning) "코드 분석 중" else null,
                 )
             }
         }
 
         StorageSection()
 
-        SectionHeading("오픈소스 라이선스", "앱과 분리·BPM 모델에 쓰인 오픈소스와 이용 조건을 확인하세요.", Modifier.padding(top = 20.dp))
+        SectionHeading("오픈소스 라이선스", "앱과 분리·BPM·코드 모델에 쓰인 오픈소스와 이용 조건을 확인하세요.", Modifier.padding(top = 20.dp))
         OutlinedButton(
             onClick = onOpenLicenses,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -215,7 +260,9 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
             onDismiss = { pendingDelete = null },
             onConfirm = {
                 pendingDelete = null
-                Locator.appScope.launch { Locator.modelManager.delete(tier) }
+                if (!sepRunning) {
+                    Locator.appScope.launch { Locator.modelManager.delete(tier) }
+                }
             },
         )
     }
@@ -234,7 +281,24 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
             onDismiss = { pendingDeleteBeat = null },
             onConfirm = {
                 pendingDeleteBeat = null
-                Locator.appScope.launch { Locator.beatModels.delete(model) }
+                if (!bpmRunning) {
+                    Locator.appScope.launch { Locator.beatModels.delete(model) }
+                }
+            },
+        )
+    }
+
+    pendingDeleteChord?.let { model ->
+        ConfirmModelDeleteDialog(
+            label = model.label,
+            keptNotice = "이 모델로 다시 코드를 분석하려면 약 ${model.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
+                "이미 분석해 저장한 곡별 코드 악보는 유지됩니다.",
+            onDismiss = { pendingDeleteChord = null },
+            onConfirm = {
+                pendingDeleteChord = null
+                if (!chordRunning) {
+                    Locator.appScope.launch { Locator.chordModels.delete(model) }
+                }
             },
         )
     }
@@ -352,20 +416,34 @@ private fun ModelOptionCard(
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     onDelete: () -> Unit,
+    deleteBlockedLabel: String? = null,
+    selectable: Boolean = true,
 ) {
     val ready = state is ModelState.Ready
-    StudioPanel(highlighted = selected) {
+    val highlighted = if (selectable) selected else ready
+    StudioPanel(highlighted = highlighted) {
+        val headerModifier = if (selectable) {
+            Modifier.fillMaxWidth().selectable(selected = selected, enabled = ready, role = Role.RadioButton, onClick = onSelect)
+        } else {
+            Modifier.fillMaxWidth()
+        }
         Row(
-            Modifier.fillMaxWidth().selectable(selected = selected, enabled = ready, role = Role.RadioButton, onClick = onSelect),
+            headerModifier,
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            RadioButton(selected = selected, onClick = null, enabled = ready)
+            if (selectable) {
+                RadioButton(selected = selected, onClick = null, enabled = ready)
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(label, style = MaterialTheme.typography.titleMedium)
                 Text(sizeLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (selected) StatusBadge(if (ready) "사용 중" else "선택됨", active = true)
+            if (selectable && selected) {
+                StatusBadge(if (ready) "사용 중" else "선택됨", active = true)
+            } else if (!selectable && ready) {
+                StatusBadge("사용 중", active = true)
+            }
         }
         Text(
             description,
@@ -390,18 +468,19 @@ private fun ModelOptionCard(
                 }
             }
             ModelState.Ready -> {
+                val canDelete = !busy && deleteBlockedLabel == null
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "다운로드 완료",
+                        if (deleteBlockedLabel != null) "다운로드 완료 · $deleteBlockedLabel" else "다운로드 완료",
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                    IconButton(enabled = !busy, onClick = onDelete) {
+                    IconButton(enabled = canDelete, onClick = onDelete) {
                         Icon(
                             Icons.Default.Delete,
                             contentDescription = "$label 모델 삭제",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (busy) 0.38f else 1f),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (canDelete) 1f else 0.38f),
                             modifier = Modifier.size(20.dp),
                         )
                     }

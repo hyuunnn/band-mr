@@ -1,0 +1,127 @@
+package com.bandmr.app.ui.chords
+
+import com.bandmr.app.chords.ChordModel
+import com.bandmr.app.chords.ChordStatus
+import com.bandmr.app.separation.ModelState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChordChartLayoutTest {
+
+    @Test
+    fun `그리드 열 수는 좁은 폭이나 큰 글꼴 배율에서 1열로 전환하고 일반 화면은 2열을 유지한다`() {
+        // 일반 360dp 세로 (그리드 328dp)
+        assertEquals(2, chordGridColumns(gridWidthDp = 328f, fontScale = 1.0f))
+        assertEquals(2, chordGridColumns(gridWidthDp = 328f, fontScale = 1.15f))
+        assertEquals(1, chordGridColumns(gridWidthDp = 328f, fontScale = 1.5f))
+
+        // 좁은 320dp 세로 (그리드 288dp)
+        assertEquals(2, chordGridColumns(gridWidthDp = 288f, fontScale = 1.0f))
+        assertEquals(1, chordGridColumns(gridWidthDp = 288f, fontScale = 1.2f))
+
+        // 520dp 가로 분할 (우측 그리드 ~252dp) -> 1열
+        assertEquals(1, chordGridColumns(gridWidthDp = 252f, fontScale = 1.0f))
+
+        // 780dp 와이드 가로 분할 (우측 그리드 ~387dp) -> 기본 2열, 1.5x에서 1열
+        assertEquals(2, chordGridColumns(gridWidthDp = 387f, fontScale = 1.0f))
+        assertEquals(1, chordGridColumns(gridWidthDp = 387f, fontScale = 1.5f))
+    }
+
+    @Test
+    fun `충분한 뷰포트에서는 직전 행을 문맥으로 두고 좁은 뷰포트에서는 활성 마디 행을 최상단에 맞춘다`() {
+        val rowH = 62
+        val gap = 8
+        val margin = 16
+
+        // 여유 있는 세로 뷰포트(350px >= 2*62 + 8 + 16 = 148px): 5번 마디(3행) -> 2행 시작(2번)으로 정렬
+        assertEquals(2, chordAutoScrollTarget(5, columns = 2, viewportEndPx = 350, rowHeightPx = rowH, rowSpacingPx = gap, bottomMarginPx = margin))
+        // 정렬 후 5번 마디 위치: offset = 62 + 8 = 70, bottom = 132 <= 350 - 16
+        assertTrue(isMeasureComfortablyVisible(itemTopPx = 70, itemHeightPx = rowH, viewportEndPx = 350, bottomMarginPx = margin))
+
+        // 분할화면 좁은 뷰포트(135px < 148px): 5번 마디 -> 자기 행 시작(4번)으로 정렬
+        assertEquals(4, chordAutoScrollTarget(5, columns = 2, viewportEndPx = 135, rowHeightPx = rowH, rowSpacingPx = gap, bottomMarginPx = margin))
+        // 정렬 후 같은 행의 4번·5번 마디 모두 offset = 0, bottom = 62 <= 135 - 16 -> 재스크롤 반복 없음
+        assertTrue(isMeasureComfortablyVisible(itemTopPx = 0, itemHeightPx = rowH, viewportEndPx = 135, bottomMarginPx = margin))
+        // 다음 행(6번 마디)은 offset = 70, bottom = 132 > 135 - 16(119) -> 스크롤 트리거
+        assertFalse(isMeasureComfortablyVisible(itemTopPx = 70, itemHeightPx = rowH, viewportEndPx = 135, bottomMarginPx = margin))
+
+        // 1열 모드에서도 동일하게 동작
+        assertEquals(4, chordAutoScrollTarget(5, columns = 1, viewportEndPx = 350, rowHeightPx = rowH, rowSpacingPx = gap, bottomMarginPx = margin))
+        assertEquals(5, chordAutoScrollTarget(5, columns = 1, viewportEndPx = 135, rowHeightPx = rowH, rowSpacingPx = gap, bottomMarginPx = margin))
+    }
+
+    @Test
+    fun `셀 하나보다 작은 극단 뷰포트에서도 최상단 정렬된 마디는 반복 스크롤하지 않는다`() {
+        assertTrue(isMeasureComfortablyVisible(itemTopPx = 0, itemHeightPx = 62, viewportEndPx = 50, bottomMarginPx = 16))
+        assertFalse(isMeasureComfortablyVisible(itemTopPx = 10, itemHeightPx = 62, viewportEndPx = 50, bottomMarginPx = 16))
+        assertFalse(isMeasureComfortablyVisible(itemTopPx = -4, itemHeightPx = 62, viewportEndPx = 300, bottomMarginPx = 16))
+    }
+
+    @Test
+    fun `상단 키 표기는 추천 카포를 버튼 없이 키 뒤 글자로 덧붙인다`() {
+        assertEquals("키 F♯ Major · 추천 카포 6", keyHeaderLabel("F♯ Major", 6))
+        assertEquals("키 C Major", keyHeaderLabel("C Major", null))
+        assertEquals("추천 카포 5", keyHeaderLabel(null, 5))
+        assertNull(keyHeaderLabel(null, null))
+    }
+
+    @Test
+    fun `상단 실음 코드 표기는 카포 적용 중에만 코드만 보여주고 카포 값을 반복하지 않는다`() {
+        assertEquals("실음 G♯m7", soundingChordLabel(capo = 6, soundingChordName = "G♯m7"))
+        assertEquals("실음 F♯sus4", soundingChordLabel(capo = 1, soundingChordName = "F♯sus4"))
+        // 카포 0이면 모양 코드 = 실음 코드라서 생략한다.
+        assertNull(soundingChordLabel(capo = 0, soundingChordName = "G♯m7"))
+        // 코드 없음(N.C.) 구간이나 미입력이면 표기하지 않는다.
+        assertNull(soundingChordLabel(capo = 6, soundingChordName = null))
+        assertNull(soundingChordLabel(capo = 0, soundingChordName = null))
+    }
+
+    @Test
+    fun `하단 컨트롤은 360dp 이상에서 스텝과 가운데 리셋 48dp를 지키고 좁은 화면에서는 스텝만 줄인다`() {
+        assertEquals(48f, chordControlStepWidthDp(360f, hasBack = false), 0.01f)
+        assertEquals(48f, chordControlStepWidthDp(520f, hasBack = true), 0.01f)
+        assertEquals(38f, chordControlStepWidthDp(320f, hasBack = false), 0.01f)
+
+        val pillWidth360 = (360f - 16f - 8f - 48f) / 2f
+        assertEquals(48f, pillWidth360 - 2f * chordControlStepWidthDp(360f, hasBack = false), 0.01f)
+        val pillWidth320 = (320f - 16f - 8f - 48f) / 2f
+        assertEquals(48f, pillWidth320 - 2f * chordControlStepWidthDp(320f, hasBack = false), 0.01f)
+    }
+
+    @Test
+    fun `BPM 안내는 측정 중이면 측정 중 상태를, 로딩 후 미분석이면 미분석 안내를 보여 준다`() {
+        assertEquals(ChordBpmNotice.None, chordBpmNotice(hasBpmAnalysis = true, rhythmLoaded = true, measuring = false))
+        assertEquals(ChordBpmNotice.None, chordBpmNotice(hasBpmAnalysis = false, rhythmLoaded = false, measuring = false))
+        assertEquals(ChordBpmNotice.Missing, chordBpmNotice(hasBpmAnalysis = false, rhythmLoaded = true, measuring = false))
+        assertEquals(ChordBpmNotice.Measuring, chordBpmNotice(hasBpmAnalysis = false, rhythmLoaded = true, measuring = true))
+        assertEquals(ChordBpmNotice.Measuring, chordBpmNotice(hasBpmAnalysis = true, rhythmLoaded = true, measuring = true))
+        assertEquals(ChordBpmNotice.Measuring, chordBpmNotice(hasBpmAnalysis = false, rhythmLoaded = false, measuring = true))
+    }
+
+    @Test
+    fun `코드 모델 미설치 오류는 설치 완료일 때만 지우고 확인·다운로드 중에는 보존한다`() {
+        assertTrue(shouldClearModelUnavailableError(ModelState.Ready))
+        assertFalse(shouldClearModelUnavailableError(ModelState.Checking))
+        assertFalse(shouldClearModelUnavailableError(ModelState.Downloading(0.4f)))
+        assertFalse(shouldClearModelUnavailableError(ModelState.NotDownloaded))
+        assertFalse(shouldClearModelUnavailableError(ModelState.Failed("다운로드 실패")))
+        assertFalse(shouldClearModelUnavailableError(null))
+    }
+
+    @Test
+    fun `코드 모델 미설치 배너는 다운로드 취소·실패 시 다시 보이고 확인·다운로드·설치 중에는 숨긴다`() {
+        val missing = ChordStatus.ModelUnavailable(ChordModel.BTC_LARGE)
+        assertEquals(missing, visibleChordModelError(missing, ModelState.NotDownloaded))
+        assertEquals(missing, visibleChordModelError(missing, ModelState.Failed("네트워크 오류")))
+        assertEquals(missing, visibleChordModelError(missing, null))
+        assertNull(visibleChordModelError(missing, ModelState.Checking))
+        assertNull(visibleChordModelError(missing, ModelState.Downloading(0.4f)))
+        assertNull(visibleChordModelError(missing, ModelState.Ready))
+        assertNull(visibleChordModelError(ChordStatus.Failed("분석 실패"), ModelState.NotDownloaded))
+        assertNull(visibleChordModelError(ChordStatus.Analyzing(ChordModel.BTC_LARGE, 0.5f), ModelState.NotDownloaded))
+        assertNull(visibleChordModelError(null, ModelState.NotDownloaded))
+    }
+}

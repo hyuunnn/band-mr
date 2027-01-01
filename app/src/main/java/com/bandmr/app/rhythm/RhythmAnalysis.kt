@@ -73,13 +73,16 @@ internal class RhythmAnalysis(
         val songId = song.id
         val dao = database.songRhythmDao()
         var failure: RhythmStatus? = null
+        var model: BeatModel? = null
         try {
-            val model = settings.beatModel.first()
-            mutableStatus.update { it + (songId to RhythmStatus.Analyzing(model)) }
-            val files = models.requireFiles(model)
+            val selectedModel = settings.beatModel.first()
+            model = selectedModel
+            mutableStatus.update { it + (songId to RhythmStatus.Analyzing(selectedModel)) }
+            val files = models.requireFiles(selectedModel)
             val beats = withContext(Dispatchers.IO) {
                 val job = currentCoroutineContext()
                 val wav = MixCache.prepare(context, songId, song.uri.toUri()) { job.ensureActive() }
+                if (!models.isDownloaded(selectedModel)) throw BeatModelUnavailable(selectedModel)
                 BeatAnalyzer(files.frontend, files.detector).analyze(wav) { job.ensureActive() }
             }
             if (beats == null) {
@@ -87,7 +90,7 @@ internal class RhythmAnalysis(
             } else {
                 writeMutex.withLock {
                     dao.ensureSong(songId)
-                    dao.saveAnalysis(songId, beats.positions, beats.downbeats, model.id)
+                    dao.saveAnalysis(songId, beats.positions, beats.downbeats, selectedModel.id)
                     mutableCompletedEpoch.update { it + (songId to ((it[songId] ?: 0L) + 1L)) }
                 }
             }
@@ -101,8 +104,13 @@ internal class RhythmAnalysis(
             failure = RhythmStatus.Failed("오디오 캐시가 손상되어 정리했어요. 다시 측정해 주세요.")
             Log.w("RhythmAnalysis", "손상된 입력 WAV 정리", invalid)
         } catch (error: Exception) {
-            failure = RhythmStatus.Failed("BPM 측정에 실패했어요. 다시 측정하거나 직접 설정할 수 있어요.")
-            Log.w("RhythmAnalysis", "자동 BPM 측정 실패", error)
+            val activeModel = model
+            if (activeModel != null && !models.isDownloaded(activeModel)) {
+                failure = RhythmStatus.ModelUnavailable(activeModel)
+            } else {
+                failure = RhythmStatus.Failed("BPM 측정에 실패했어요. 다시 측정하거나 직접 설정할 수 있어요.")
+                Log.w("RhythmAnalysis", "자동 BPM 측정 실패", error)
+            }
         } finally {
             mutableStatus.update {
                 failure?.let { failed -> it + (songId to failed) } ?: (it - songId)
