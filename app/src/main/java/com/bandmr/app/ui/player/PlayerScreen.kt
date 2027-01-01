@@ -138,6 +138,9 @@ fun PlayerScreen(
     val chordStatus by remember(songId) {
         Locator.chordAnalysis.status.map { it[songId] }.distinctUntilChanged()
     }.collectAsState(initial = Locator.chordAnalysis.status.value[songId])
+    val chordCompletedEpoch by remember(songId) {
+        Locator.chordAnalysis.completedEpoch.map { it[songId] ?: 0L }.distinctUntilChanged()
+    }.collectAsState(initial = Locator.chordAnalysis.completedEpoch.value[songId] ?: 0L)
     val chordModelStates by Locator.chordModels.states.collectAsState()
     val chordModelState = chordModelStates[ChordModel.BTC_LARGE]
     val songState = rememberPlayerSongState(songId, songs)
@@ -348,11 +351,19 @@ fun PlayerScreen(
         runningSep.task == SepTask.CHORDS -> "코드 분석 중…"
         else -> "다른 곡 분리 중…"
     }
+    val chordAnalyzed = chordsLoaded && savedChords != null
+    val chordCommitPending = isChordCommitPending(
+        completedEpoch = chordCompletedEpoch,
+        chordsLoaded = chordsLoaded,
+        analyzed = chordAnalyzed,
+    )
     val chordAnalyzing = (runningSep?.task == SepTask.CHORDS && runningSep.songId == songId) ||
-        chordStatus is ChordStatus.Analyzing
+        chordStatus is ChordStatus.Analyzing ||
+        chordCommitPending
     val chordAnalyzeProgress = when {
         runningSep?.task == SepTask.CHORDS && runningSep.songId == songId -> runningSep.progress
         chordStatus is ChordStatus.Analyzing -> (chordStatus as ChordStatus.Analyzing).progress
+        chordCommitPending -> 1f
         else -> 0f
     }
     val chordOtherTaskLabel = when {
@@ -628,7 +639,7 @@ fun PlayerScreen(
 
         ChordChartEntryButton(
             keyLabel = savedChords?.musicalKey()?.displayWithTranspose(semitones),
-            analyzed = chordsLoaded && savedChords != null,
+            analyzed = chordAnalyzed,
             chordsLoaded = chordsLoaded,
             analyzing = chordAnalyzing,
             analyzeProgress = chordAnalyzeProgress,
@@ -1430,6 +1441,16 @@ private fun ExportCard(
 private data class SavedChordsEntry(val value: com.bandmr.app.data.SongChords?)
 
 internal enum class ChordEntryAction { None, Cancel, Settings, Retry, Analyze, Reanalyze }
+
+/**
+ * 분석 저장은 끝났지만 Room의 새 `song_chords` 방출이 아직 도착하지 않은 짧은 구간.
+ * 이때 카드가 "분석"으로 되돌아가 중복 분석을 시작하지 않도록 완료 대기로 취급한다.
+ */
+internal fun isChordCommitPending(
+    completedEpoch: Long,
+    chordsLoaded: Boolean,
+    analyzed: Boolean,
+): Boolean = completedEpoch > 0L && chordsLoaded && !analyzed
 
 internal fun chordEntryAction(
     chordsLoaded: Boolean,

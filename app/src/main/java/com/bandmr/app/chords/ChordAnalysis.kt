@@ -33,6 +33,13 @@ internal class ChordAnalysis(
 ) {
     private val mutableStatus = MutableStateFlow<Map<Long, ChordStatus>>(emptyMap())
     val status = mutableStatus.asStateFlow()
+
+    /**
+     * 곡별 분석 저장 성공 회수. DB 커밋 직후 상태만 먼저 지워지고 Room 방출이 늦게 와도
+     * 화면이 완료 전환을 구분해 중복 분석 시작을 막을 수 있게 한다.
+     */
+    private val mutableCompletedEpoch = MutableStateFlow<Map<Long, Long>>(emptyMap())
+    val completedEpoch = mutableCompletedEpoch.asStateFlow()
     private val writeMutex = Mutex()
 
     fun reportFailure(songId: Long, message: String) {
@@ -87,6 +94,7 @@ internal class ChordAnalysis(
                         keyIsMinor = result.key?.isMinor ?: false,
                         analyzedModel = model.id,
                     )
+                    mutableCompletedEpoch.update { it + (songId to ((it[songId] ?: 0L) + 1L)) }
                 }
             }
         } catch (cancelled: CancellationException) {
