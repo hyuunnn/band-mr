@@ -80,6 +80,7 @@ internal fun HorizontalFretboardCard(
     val boardBg = MaterialTheme.colorScheme.surfaceContainerLow
     val textMeasurer = rememberTextMeasurer(cacheSize = 64)
 
+    val hasRecommendedCapo = recommendedCapoChip != null
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
@@ -89,8 +90,13 @@ internal fun HorizontalFretboardCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+                .padding(
+                    start = 14.dp,
+                    end = 14.dp,
+                    top = if (hasRecommendedCapo) 0.dp else 10.dp,
+                    bottom = 10.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (hasRecommendedCapo) 0.dp else 5.dp),
         ) {
             // 상단 메타: 곡 키(좌) + 실음 코드·추천 카포 칩(우, '다음 ~박' 바로 위).
             // 현재 카포 값은 하단 스테퍼와 지판의 CAPO 표시로 충분하므로 여기서 반복하지 않는다.
@@ -520,6 +526,7 @@ internal fun HorizontalFretboardCard(
             LinearProgressIndicator(
                 progress = slotProgress,
                 modifier = Modifier
+                    .padding(top = if (hasRecommendedCapo) 5.dp else 0.dp)
                     .fillMaxWidth()
                     .height(3.dp)
                     .clip(CircleShape)
