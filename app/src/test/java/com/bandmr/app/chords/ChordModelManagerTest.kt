@@ -2,9 +2,11 @@ package com.bandmr.app.chords
 
 import com.bandmr.app.separation.ModelManager
 import com.bandmr.app.separation.ModelState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -16,6 +18,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChordModelManagerTest {
@@ -94,6 +97,73 @@ class ChordModelManagerTest {
         assertFalse(manager.isDownloaded(ChordModel.BTC_LARGE))
         assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
         assertFalse(manager.reconcileDownloadState(ChordModel.BTC_LARGE))
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
+    }
+
+    @Test
+    fun `다운로드가 실패하면 Failed 상태를 기록하고 예외를 다시 던진다`() = runTest {
+        val manager = ChordModelManager(
+            tmp.newFolder(),
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { _, _, _, _ -> throw IOException("network error") },
+        )
+        runCurrent()
+
+        val result = runCatching { manager.download(ChordModel.BTC_LARGE) }
+        assertTrue(result.isFailure)
+        val state = manager.states.value[ChordModel.BTC_LARGE]
+        assertTrue(state is ModelState.Failed && state.message == "network error")
+        assertFalse(manager.isDownloaded(ChordModel.BTC_LARGE))
+    }
+
+    @Test
+    fun `다운로드가 취소되면 NotDownloaded로 되돌린다`() = runTest {
+        val manager = ChordModelManager(
+            tmp.newFolder(),
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { _, _, _, _ -> throw CancellationException("cancelled") },
+        )
+        runCurrent()
+
+        try {
+            manager.download(ChordModel.BTC_LARGE)
+            fail("취소 예외를 전파해야 한다")
+        } catch (_: CancellationException) {
+            assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
+        }
+    }
+
+    @Test
+    fun `cancelDownload는 진행 중인 코드 모델 다운로드를 취소하고 NotDownloaded로 되돌린다`() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val manager = ChordModelManager(
+            tmp.newFolder(),
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ ->
+                partial.writeText("partial")
+                started.complete(Unit)
+                gate.await()
+            },
+        )
+        runCurrent()
+
+        val job = launch { manager.download(ChordModel.BTC_LARGE) }
+        runCurrent()
+        started.await()
+        assertTrue(manager.states.value[ChordModel.BTC_LARGE] is ModelState.Downloading)
+
+        manager.cancelDownload(ChordModel.BTC_LARGE)
+        runCurrent()
+        job.join()
+
+        assertTrue(job.isCancelled)
         assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
     }
 

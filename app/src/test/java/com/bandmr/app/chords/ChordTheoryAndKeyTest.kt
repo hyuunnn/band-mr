@@ -146,6 +146,35 @@ class ChordTheoryAndKeyTest {
     }
 
     @Test
+    fun `이조된 진행에서도 오픈 코드 모양에 맞춘 카포를 추천한다`() {
+        val bar = 2L * PIPELINE_SAMPLE_RATE
+        fun seg(i: Int, root: Int, q: ChordQuality) =
+            ChordSegment(i * bar, (i + 1) * bar, ChordSymbol(root, q).btcId)
+
+        // G - Em - C - D 를 2반음 올리면 A - F#m - D - E → 카포 2에서 G - Em - C - D 오픈 모양
+        val gProg = listOf(
+            seg(0, 7, ChordQuality.MAJ),
+            seg(1, 4, ChordQuality.MIN),
+            seg(2, 0, ChordQuality.MAJ),
+            seg(3, 2, ChordQuality.MAJ),
+        )
+        val gTransposed = KeyEstimator.recommendCapo(gProg, semitones = 2)
+        assertEquals(2, gTransposed.capo)
+        assertEquals(1.0f, gTransposed.openRatio, 0.001f)
+
+        // Eb - Cm - Ab - Bb 를 2반음 올리면 F - Dm - Bb - C → 카포 3에서 D - Bm - G - A
+        val ebProg = listOf(
+            seg(0, 3, ChordQuality.MAJ),
+            seg(1, 0, ChordQuality.MIN),
+            seg(2, 8, ChordQuality.MAJ),
+            seg(3, 10, ChordQuality.MAJ),
+        )
+        val ebTransposed = KeyEstimator.recommendCapo(ebProg, semitones = 2)
+        assertEquals(3, ebTransposed.capo)
+        assertEquals(0.75f, ebTransposed.openRatio, 0.001f)
+    }
+
+    @Test
     fun `단조 진행의 sus2·sus4와 양 끝 0_3초 잔향 잡음이 원곡 키를 뒤집지 않는다`() {
         val bar = 2L * PIPELINE_SAMPLE_RATE
         fun seg(start: Long, dur: Long, root: Int, q: ChordQuality) =

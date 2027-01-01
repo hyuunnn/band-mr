@@ -413,8 +413,8 @@ def verify(btc_dir: str, onnx_path: str, sd: dict, mean: float, std: float) -> N
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("out_dir")
-    parser.add_argument("--ckpt", default="/tmp/bandmr-chordmini/ChordMini/checkpoints/btc_model_best.pth")
-    parser.add_argument("--btc-dir", default="/tmp/bandmr-btc/BTC-ISMIR19")
+    parser.add_argument("--ckpt", required=True)
+    parser.add_argument("--btc-dir", required=True)
     parser.add_argument("--out-name", default="chordmini_btc_170.onnx")
     args = parser.parse_args()
 

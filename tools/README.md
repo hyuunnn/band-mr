@@ -50,6 +50,7 @@ python export_btc_onnx.py ./exported \
   --out-name chordmini_btc_170.onnx
 ```
 
+- 로컬에 ChordMini 저장소(`checkpoints/btc_model_best.pth`)와 BTC-ISMIR19 저장소(`btc_model.py`, `utils/hparams.py`, `run_config.yaml`, `test/example.mp3`)가 있어야 하며 두 경로는 인자로 지정한다.
 - 입력 `[1, 220500]`(22.05 kHz 모노 10초 청크) → 내장 실수 다중 옥타브 CQT(144빈, `hop=2048`)·정규화 → BTC 8층 양방향 트랜스포머 → 출력 `[1, 108, 170]` 원시 로짓(fp32, opset 18, `do_constant_folding=False`).
 - 추론에 쓰지 않는 `output_layer.lstm` 및 체크포인트의 옵티마이저 상태는 제외한다.
 - `example.mp3` 60초 검증 기준 PyTorch+librosa 대비 `logits corr = 0.999949`, `relRMS = 0.008832`, 170종 argmax 일치율 `99.07%`(Maj/min `99.23%`).

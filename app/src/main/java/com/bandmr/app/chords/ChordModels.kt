@@ -84,14 +84,14 @@ internal class ChordModelManager internal constructor(
         }
     }
 
-    fun isDownloaded(model: ChordModel = ChordModel.BTC_LARGE): Boolean =
+    fun isDownloaded(model: ChordModel): Boolean =
         _states.value[model] == ModelState.Ready && modelFile(model).isFile
 
     /**
      * 상태가 Ready인데 모델 파일이 사라진 경우 실제 상태(NotDownloaded)로 되돌리고 다운로드 가능 여부를 반환한다.
      * 다른 작업이 상태를 바꾼 뒤에는 덮어쓰지 않도록 현재 상태가 여전히 Ready일 때만 전이한다.
      */
-    fun reconcileDownloadState(model: ChordModel = ChordModel.BTC_LARGE): Boolean {
+    fun reconcileDownloadState(model: ChordModel): Boolean {
         _states.update { states ->
             if (states[model] == ModelState.Ready && !modelFile(model).isFile) {
                 states + (model to ModelState.NotDownloaded)
@@ -102,7 +102,7 @@ internal class ChordModelManager internal constructor(
         return isDownloaded(model)
     }
 
-    suspend fun requireFile(model: ChordModel = ChordModel.BTC_LARGE): File {
+    suspend fun requireFile(model: ChordModel): File {
         initialized.await()
         if (!reconcileDownloadState(model)) throw ChordModelUnavailable(model)
         return modelFile(model)
