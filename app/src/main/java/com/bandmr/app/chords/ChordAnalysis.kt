@@ -65,7 +65,7 @@ internal class ChordAnalysis(
             val result = withContext(Dispatchers.IO) {
                 val job = currentCoroutineContext()
                 val wav = MixCache.prepare(context, songId, song.uri.toUri()) { job.ensureActive() }
-                if (!models.isDownloaded(model)) throw ChordModelUnavailable(model)
+                if (!models.reconcileDownloadState(model)) throw ChordModelUnavailable(model)
                 ChordAnalyzer(modelFile).analyze(
                     file = wav,
                     onProgress = { p ->
@@ -98,7 +98,7 @@ internal class ChordAnalysis(
             failure = ChordStatus.Failed("오디오 캐시가 손상되어 정리했어요. 다시 분석해 주세요.")
             Log.w("ChordAnalysis", "손상된 입력 WAV 정리", invalid)
         } catch (error: Exception) {
-            if (!models.isDownloaded(model)) {
+            if (!models.reconcileDownloadState(model)) {
                 failure = ChordStatus.ModelUnavailable(model)
             } else {
                 failure = ChordStatus.Failed("코드 분석에 실패했어요. 다시 시도해 주세요.")

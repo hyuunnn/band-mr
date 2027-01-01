@@ -390,7 +390,7 @@ fun PlayerScreen(
     fun startChordAnalysis() {
         if (chordAnalyzing || runningSep != null) return
         if (chordModelState == ModelState.Checking || chordModelState is ModelState.Downloading) return
-        if (!Locator.chordModels.isDownloaded(ChordModel.BTC_LARGE)) {
+        if (!Locator.chordModels.reconcileDownloadState(ChordModel.BTC_LARGE)) {
             Locator.chordAnalysis.reportUnavailable(songId, ChordModel.BTC_LARGE)
             return
         }
@@ -1489,12 +1489,12 @@ private fun ChordChartEntryButton(
         } else {
             "코드 분석 모델을 먼저 다운로드해 주세요"
         }
+        otherTaskLabel != null -> otherTaskLabel
         errorMessage != null -> if (analyzed) {
             "$errorMessage · 이전 악보는 유지됩니다"
         } else {
             errorMessage
         }
-        otherTaskLabel != null -> otherTaskLabel
         analyzed && keyLabel != null -> "키 $keyLabel · 재생에 맞춰 실시간 코드·운지표 보기"
         analyzed -> "재생에 맞춰 실시간 코드·기타 운지표 보기"
         else -> "곡의 코드를 1회 분석해 두고 박자에 맞춰 따라 치기"

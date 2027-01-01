@@ -2,6 +2,7 @@ package com.bandmr.app.chords
 
 import com.bandmr.app.separation.ModelManager
 import com.bandmr.app.separation.ModelState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -76,7 +77,7 @@ class ChordModelManagerTest {
     }
 
     @Test
-    fun `Ready 상태에서 파일이 사라지면 isDownloaded가 미설치 상태로 되돌린다`() = runTest {
+    fun `Ready 상태에서 파일이 사라지면 reconcileDownloadState가 미설치 상태로 되돌린다`() = runTest {
         val files = tmp.newFolder()
         val manager = ChordModelManager(
             files,
@@ -91,6 +92,36 @@ class ChordModelManagerTest {
 
         manager.modelFile(ChordModel.BTC_LARGE).delete()
         assertFalse(manager.isDownloaded(ChordModel.BTC_LARGE))
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertFalse(manager.reconcileDownloadState(ChordModel.BTC_LARGE))
         assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
+    }
+
+    @Test
+    fun `reconcileDownloadState는 다운로드 중인 상태를 덮어쓰지 않는다`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val manager = ChordModelManager(
+            tmp.newFolder(),
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, onProgress ->
+                onProgress(0.25f)
+                gate.await()
+                partial.writeText("btc-onnx-bytes")
+            },
+        )
+        runCurrent()
+        val download = async { manager.download(ChordModel.BTC_LARGE) }
+        runCurrent()
+        assertEquals(ModelState.Downloading(0.25f), manager.states.value[ChordModel.BTC_LARGE])
+
+        assertFalse(manager.reconcileDownloadState(ChordModel.BTC_LARGE))
+        assertEquals(ModelState.Downloading(0.25f), manager.states.value[ChordModel.BTC_LARGE])
+
+        gate.complete(Unit)
+        runCurrent()
+        download.await()
+        assertTrue(manager.isDownloaded(ChordModel.BTC_LARGE))
     }
 }
