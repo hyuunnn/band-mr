@@ -371,10 +371,9 @@ fun ChordChartScreen(
     val preferFlatsSounding = soundingKey?.preferFlats ?: false
 
     // 60fps 실시간 들리는 프레임 동기화 (악보가 있을 때만 엔진 락을 잡고 폴링한다)
-    val hasMeasures = measures.isNotEmpty()
     val audibleFrameState = remember(songId) { mutableLongStateOf(ctrl.audibleFrame(songId)) }
-    LaunchedEffect(songId, playing, hasMeasures, loadEpoch, seekEpoch, releaseEpoch) {
-        if (!hasMeasures) return@LaunchedEffect
+    LaunchedEffect(songId, playing, hasChords, loadEpoch, seekEpoch, releaseEpoch) {
+        if (!hasChords) return@LaunchedEffect
         audibleFrameState.longValue = ctrl.audibleFrame(songId)
         if (!playing) return@LaunchedEffect
         while (isActive) {

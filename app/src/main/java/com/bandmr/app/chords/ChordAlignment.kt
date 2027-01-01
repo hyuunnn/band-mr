@@ -30,9 +30,6 @@ data class LiveChordSnapshot(
     val measureIndex: Int,
     val slotIndex: Int,
     val currentChordId: Int,
-    val nextChordId: Int?,
-    /** 다음 코드 전환까지 남은 박 수(또는 슬롯 수). 전환 예정이 없으면 null. */
-    val beatsUntilNext: Int?,
 )
 
 /**
@@ -128,7 +125,7 @@ object ChordAlignment {
         return (mIdx.toLong() shl 32) or (sIdx.toLong() and 0xFFFF_FFFFL)
     }
 
-    /** 패킹된 슬롯 위치에 대해 현재 코드·다음 코드 전환 예고 스냅샷을 계산한다(박이 바뀔 때만 호출). */
+    /** 패킹된 슬롯 위치에 대해 현재 코드 스냅샷을 계산한다(박이 바뀔 때만 호출). */
     internal fun snapshotForSlot(
         measures: List<ChordMeasure>,
         measureIndex: Int,
@@ -136,30 +133,10 @@ object ChordAlignment {
     ): LiveChordSnapshot? {
         val measure = measures.getOrNull(measureIndex) ?: return null
         val slot = measure.slots.getOrNull(slotIndex) ?: return null
-
-        // 앞으로 다른 코드가 처음 등장하는 슬롯을 찾아 다음 코드와 남은 박 수를 계산한다.
-        var nextChordId: Int? = null
-        var beatsUntil = 0
-        var found = false
-        outer@ for (mi in measureIndex until measures.size) {
-            val mSlots = measures[mi].slots
-            val startSi = if (mi == measureIndex) slotIndex + 1 else 0
-            for (si in startSi until mSlots.size) {
-                beatsUntil++
-                val cid = mSlots[si].chordId
-                if (cid != slot.chordId) {
-                    nextChordId = cid
-                    found = true
-                    break@outer
-                }
-            }
-        }
         return LiveChordSnapshot(
             measureIndex = measureIndex,
             slotIndex = slotIndex,
             currentChordId = slot.chordId,
-            nextChordId = if (found) nextChordId else null,
-            beatsUntilNext = if (found) beatsUntil else null,
         )
     }
 

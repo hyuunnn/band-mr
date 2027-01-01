@@ -81,7 +81,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     val chordStates by Locator.chordModels.states.collectAsState()
     val runningTask by remember {
         SepBus.state.map { (it as? SepState.Running)?.task }.distinctUntilChanged()
-    }.collectAsState(initial = null)
+    }.collectAsState(initial = (SepBus.state.value as? SepState.Running)?.task)
     val sepRunning = runningTask == SepTask.SEPARATION
     val bpmRunning = runningTask == SepTask.TEMPO
     val chordRunning = runningTask == SepTask.CHORDS

@@ -154,10 +154,12 @@ fun PlayerScreen(
         SepBus.state.map { state ->
             (state as? SepState.Running)?.let { it.songId to it.task }
         }.distinctUntilChanged()
-    }.collectAsState(initial = null)
+    }.collectAsState(
+        initial = (SepBus.state.value as? SepState.Running)?.let { it.songId to it.task },
+    )
     val sepError by remember {
         SepBus.state.map { it as? SepState.Error }.distinctUntilChanged()
-    }.collectAsState(initial = null)
+    }.collectAsState(initial = SepBus.state.value as? SepState.Error)
 
     // 알림 '종료'로 해제된 엔진도 현재 편집값으로 다시 준비한다.
     val releaseEpoch by ctrl.releaseEpoch.collectAsState()
@@ -957,7 +959,11 @@ private fun SeparationProgressSection(songId: Long, onCancel: () -> Unit) {
                 ?.takeIf { it.songId == songId && it.task == SepTask.SEPARATION }
                 ?.let { it.stage to it.progress }
         }.distinctUntilChanged()
-    }.collectAsState(initial = null)
+    }.collectAsState(
+        initial = (SepBus.state.value as? SepState.Running)
+            ?.takeIf { it.songId == songId && it.task == SepTask.SEPARATION }
+            ?.let { it.stage to it.progress },
+    )
     LinearProgressIndicator(progress = { progress?.second ?: 0f }, modifier = Modifier.fillMaxWidth())
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(progress?.first ?: "분리를 준비하고 있어요…", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
@@ -1449,17 +1455,10 @@ private fun ChordChartSection(
 
     val chordStatus = remember(songId) {
         Locator.chordAnalysis.status.map { it[songId] }.distinctUntilChanged()
-    }.collectAsState(initial = null).value
+    }.collectAsState(initial = Locator.chordAnalysis.status.value[songId]).value
     val chordCommit = remember(songId) {
         Locator.chordAnalysis.lastCommit.map { it[songId] }.distinctUntilChanged()
-    }.collectAsState(initial = null).value
-    val chordSepProgress = remember(songId) {
-        SepBus.state.map { state ->
-            (state as? SepState.Running)
-                ?.takeIf { it.songId == songId && it.task == SepTask.CHORDS }
-                ?.progress
-        }.distinctUntilChanged()
-    }.collectAsState(initial = null).value
+    }.collectAsState(initial = Locator.chordAnalysis.lastCommit.value[songId]).value
     val chordModelStates by Locator.chordModels.states.collectAsState()
     val chordModelState = chordModelStates[ChordModel.BTC_LARGE]
 
@@ -1473,7 +1472,6 @@ private fun ChordChartSection(
     val chordAnalyzing = chordRunning || chordStatus is ChordStatus.Analyzing
     val chordInProgress = chordAnalyzing || chordCommitPending
     val chordAnalyzeProgress = when {
-        chordRunning -> chordSepProgress ?: 0f
         chordStatus is ChordStatus.Analyzing -> chordStatus.progress
         chordCommitPending -> 1f
         else -> 0f

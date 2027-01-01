@@ -93,7 +93,7 @@ internal fun HorizontalFretboardCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             // 상단 메타: 곡 키(좌, 추천 카포는 버튼 없이 같은 글자로 덧붙임) + 실음 코드(우).
@@ -118,32 +118,21 @@ internal fun HorizontalFretboardCard(
                         )
                     }
                     if (soundingLabel != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = soundingLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = mutedColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                        }
+                        Text(
+                            text = soundingLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = mutedColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
 
-            // 박마다 바뀌는 남은 박 수 카운트다운은 시맨틱 설명에서 빼 TalkBack이 매 박마다 노드를 재독하지 않게 한다.
-            val fretboardDescription = buildString {
-                append(
-                    when {
-                        voicing == null -> "코드 없음"
-                        voicingCount > 1 -> "$chordName 가로 기타 지판, 보이싱 ${voicingIndex + 1} / $voicingCount, 탭하여 대체 보이싱 전환"
-                        else -> "$chordName 가로 기타 지판"
-                    },
-                )
+            val fretboardDescription = when {
+                voicing == null -> "코드 없음"
+                voicingCount > 1 -> "$chordName 가로 기타 지판, 보이싱 ${voicingIndex + 1} / $voicingCount, 탭하여 대체 보이싱 전환"
+                else -> "$chordName 가로 기타 지판"
             }
             Column(
                 modifier = Modifier

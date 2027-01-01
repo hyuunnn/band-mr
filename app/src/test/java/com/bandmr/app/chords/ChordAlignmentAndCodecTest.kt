@@ -6,7 +6,6 @@ import com.bandmr.app.data.ChordSegmentsCodec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -32,7 +31,7 @@ class ChordAlignmentAndCodecTest {
     }
 
     @Test
-    fun `BeatGrid 마디 경계 정렬과 실시간 스냅샷 전환 예고`() {
+    fun `BeatGrid 마디 경계 정렬과 실시간 스냅샷 조회`() {
         val beatFrames = PIPELINE_SAMPLE_RATE / 2L // 120 BPM = 0.5s/beat
         val barFrames = beatFrames * 4L // 2.0s/bar
         val totalFrames = barFrames * 3L // 3마디 = 6초
@@ -68,7 +67,7 @@ class ChordAlignmentAndCodecTest {
         assertFalse(measures[2].slots[2].continuation)
         assertTrue(measures[2].slots[3].continuation)
 
-        // 마디 1의 3번째 박(beatIndex=2) 중간 지점 스냅샷 -> 다음 코드 Am, 2박 후
+        // 마디 1의 3번째 박(beatIndex=2) 중간 지점 스냅샷
         val packed = ChordAlignment.locateSlotPacked(measures, beatFrames * 2 + beatFrames / 2)
         assertTrue(packed >= 0L)
         val snap = ChordAlignment.snapshotForSlot(measures, (packed ushr 32).toInt(), packed.toInt())
@@ -76,16 +75,15 @@ class ChordAlignmentAndCodecTest {
         assertEquals(0, snap!!.measureIndex)
         assertEquals(2, snap.slotIndex)
         assertEquals(cId, snap.currentChordId)
-        assertEquals(amId, snap.nextChordId)
-        assertEquals(2, snap.beatsUntilNext)
 
-        // 마지막 코드 구간에서는 다음 코드가 null
+        // 마지막 코드 구간 스냅샷
         val endPacked = ChordAlignment.locateSlotPacked(measures, barFrames * 2 + beatFrames * 3)
         assertTrue(endPacked >= 0L)
         val endSnap = ChordAlignment.snapshotForSlot(measures, (endPacked ushr 32).toInt(), endPacked.toInt())
         assertNotNull(endSnap)
-        assertEquals(gId, endSnap!!.currentChordId)
-        assertNull(endSnap.nextChordId)
+        assertEquals(2, endSnap!!.measureIndex)
+        assertEquals(3, endSnap.slotIndex)
+        assertEquals(gId, endSnap.currentChordId)
 
         // 빈 목록 및 경계 바깥 프레임 처리
         assertEquals(-1L, ChordAlignment.locateSlotPacked(emptyList(), 0L))
@@ -447,29 +445,6 @@ class ChordAlignmentAndCodecTest {
         // 허용 범위 밖 코드 ID
         assertTrue(ChordSegmentsCodec.decode(rawBlob(Triple(0L, 44100L, ChordSymbol.NUM_CLASSES))).isEmpty())
         assertTrue(ChordSegmentsCodec.decode(rawBlob(Triple(0L, 44100L, 0xFFFF))).isEmpty())
-    }
-
-    @Test
-    fun `32박 넘게 같은 코드가 이어져도 다음 코드 전환을 예고한다`() {
-        val beat = PIPELINE_SAMPLE_RATE / 2L // 0.5s (120 BPM)
-        val bar = beat * 4L
-        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
-        val gId = ChordSymbol(7, ChordQuality.MAJ).btcId
-        val total = bar * 11L // C 10마디(40박) + G 1마디
-        val measures = ChordAlignment.buildMeasures(
-            segments = listOf(
-                ChordSegment(0L, bar * 10L, cId),
-                ChordSegment(bar * 10L, total, gId),
-            ),
-            totalFrames = total,
-            grid = BeatGrid.manual(120.0, 0L),
-        )
-        assertEquals(11, measures.size)
-        val snap = ChordAlignment.snapshotForSlot(measures, measureIndex = 0, slotIndex = 0)
-        assertNotNull(snap)
-        assertEquals(cId, snap!!.currentChordId)
-        assertEquals(gId, snap.nextChordId)
-        assertEquals(40, snap.beatsUntilNext)
     }
 
     @Test
