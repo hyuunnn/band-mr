@@ -140,14 +140,8 @@ data class ChordSymbol(
          * - 하위 8비트: BTC 기본 ID (`0..167`)
          * - 상위 4비트(bit 8..11): `0`이면 루트 베이스, `1..12`이면 슬래시 베이스 `(bass + 1)`
          */
-        fun encodeId(root: Int, quality: ChordQuality, bass: Int? = null): Int {
-            val baseId = root * QUALITY_COUNT + quality.btcIndex
-            return if (bass == null || bass == root) {
-                baseId
-            } else {
-                ((bass + 1) shl BASS_SHIFT) or baseId
-            }
-        }
+        fun encodeId(root: Int, quality: ChordQuality, bass: Int? = null): Int =
+            encodeId(root * QUALITY_COUNT + quality.btcIndex, bass)
 
         fun encodeId(baseId: Int, bass: Int?): Int {
             if (baseId !in 0 until VALID_CHORD_COUNT || bass == null) return baseId

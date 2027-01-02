@@ -16,3 +16,6 @@ local.properties
 # 서명 키 (커밋 금지)
 bandmr-release.keystore
 keystore.properties
+
+__pycache__/
+*.py[cod]

@@ -14,6 +14,8 @@ data class GuitarVoicing(
     val barreFret: Int? = null,
     val barreFromString: Int = 0,
     val barreToString: Int = 5,
+    /** 슬래시 코드에 대한 기본 코드(루트 베이스) 폴백 운지 여부. */
+    val baseFallback: Boolean = false,
 ) {
     init {
         require(frets.size == 6 && fingers.size == 6) { "GuitarVoicing requires 6 strings" }
@@ -26,7 +28,8 @@ data class GuitarVoicing(
             fingers.contentEquals(other.fingers) &&
             barreFret == other.barreFret &&
             barreFromString == other.barreFromString &&
-            barreToString == other.barreToString
+            barreToString == other.barreToString &&
+            baseFallback == other.baseFallback
     }
 
     override fun hashCode(): Int {
@@ -35,6 +38,7 @@ data class GuitarVoicing(
         result = 31 * result + (barreFret ?: 0)
         result = 31 * result + barreFromString
         result = 31 * result + barreToString
+        result = 31 * result + baseFallback.hashCode()
         return result
     }
 }
@@ -465,7 +469,7 @@ object GuitarVoicings {
             }
             for (base in baseVoicings) {
                 if (result.none { it.frets.contentEquals(base.frets) }) {
-                    result.add(base)
+                    result.add(base.copy(baseFallback = true))
                 }
             }
             return result

@@ -4,14 +4,28 @@ import com.bandmr.app.chords.ChordModel
 import com.bandmr.app.chords.ChordStatus
 import com.bandmr.app.separation.ModelState
 
-/** 미설치 오류는 선택 모델이 설치 완료되거나 다른 모델로 바뀌었을 때 지운다. 확인·다운로드 중에는 취소·실패 시 복원할 수 있게 보존한다. */
-internal fun shouldClearModelUnavailableError(
+/**
+ * 선택 모델이 설치 완료되거나 다른 모델로 바뀌었을 때 이전 모델의 오류 상태를 지운다.
+ * 확인·다운로드 중에는 취소·실패 시 복원할 수 있게 미설치 오류를 보존한다.
+ */
+internal fun shouldClearChordError(
     status: ChordStatus?,
     selectedModel: ChordModel,
     modelState: ModelState?,
-): Boolean {
-    val unavailable = status as? ChordStatus.ModelUnavailable ?: return false
-    return unavailable.model != selectedModel || modelState == ModelState.Ready
+): Boolean = when (status) {
+    is ChordStatus.ModelUnavailable -> status.model != selectedModel || modelState == ModelState.Ready
+    is ChordStatus.Failed -> status.model != null && status.model != selectedModel
+    else -> false
+}
+
+/** 다른 모델에서 발생한 분석 실패 문구는 선택 모델 전환 직후 즉시 숨긴다. */
+internal fun visibleChordFailureMessage(
+    status: ChordStatus?,
+    selectedModel: ChordModel?,
+): String? {
+    val failed = status as? ChordStatus.Failed ?: return null
+    if (selectedModel != null && failed.model != null && failed.model != selectedModel) return null
+    return failed.message
 }
 
 /** 확인·다운로드·설치 중에는 숨기고, 미설치·실패 상태에서는 현재 선택 모델의 미설치 오류 안내만 보여 준다. */

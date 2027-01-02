@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
 internal sealed interface ChordStatus {
     data class Analyzing(val model: ChordModel, val progress: Float = 0f) : ChordStatus
     data class ModelUnavailable(val model: ChordModel) : ChordStatus
-    data class Failed(val message: String) : ChordStatus
+    data class Failed(val message: String, val model: ChordModel? = null) : ChordStatus
 }
 
 /** 마지막으로 DB에 저장한 코드 분석 결과. Room이 새 행을 방출하기 전 중복 분석을 막는 데 쓴다. */
@@ -105,7 +105,7 @@ internal class ChordAnalysis(
                 )
             }
             if (result == null) {
-                failure = ChordStatus.Failed("곡에서 코드를 추출하지 못했어요.")
+                failure = ChordStatus.Failed("곡에서 코드를 추출하지 못했어요.", selectedModel)
             } else {
                 val keyTonic = result.key?.tonic
                 val keyIsMinor = result.key?.isMinor ?: false
@@ -132,14 +132,14 @@ internal class ChordAnalysis(
             failure = ChordStatus.ModelUnavailable(missing.model)
         } catch (invalid: InvalidInputWavException) {
             MixCache.delete(context, songId)
-            failure = ChordStatus.Failed("오디오 캐시가 손상되어 정리했어요. 다시 분석해 주세요.")
+            failure = ChordStatus.Failed("오디오 캐시가 손상되어 정리했어요. 다시 분석해 주세요.", model)
             Log.w("ChordAnalysis", "손상된 입력 WAV 정리", invalid)
         } catch (error: Exception) {
             val activeModel = model
             if (activeModel != null && !models.reconcileDownloadState(activeModel)) {
                 failure = ChordStatus.ModelUnavailable(activeModel)
             } else {
-                failure = ChordStatus.Failed("코드 분석에 실패했어요. 다시 시도해 주세요.")
+                failure = ChordStatus.Failed("코드 분석에 실패했어요. 다시 시도해 주세요.", activeModel)
                 Log.w("ChordAnalysis", "코드 분석 실패", error)
             }
         } finally {

@@ -70,6 +70,7 @@ internal fun HorizontalFretboardCard(
     voicingCount: Int,
     onCycleVoicing: () -> Unit,
     recommendedCapo: Int? = null,
+    fallbackBaseName: String? = null,
     fretboardHeight: Dp = 160.dp,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
@@ -470,8 +471,15 @@ internal fun HorizontalFretboardCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val voicingHint = when {
+                        fallbackBaseName != null && voicingCount > 1 ->
+                            "기본 $fallbackBaseName 운지 · ${voicingIndex + 1}/$voicingCount"
+                        fallbackBaseName != null -> "기본 $fallbackBaseName 운지"
+                        voicingCount > 1 -> "지판 탭 · 보이싱 ${voicingIndex + 1}/$voicingCount"
+                        else -> "기타 운지"
+                    }
                     Text(
-                        text = if (voicingCount > 1) "지판 탭 · 보이싱 ${voicingIndex + 1}/$voicingCount" else "기타 운지",
+                        text = voicingHint,
                         style = MaterialTheme.typography.labelSmall,
                         color = mutedColor,
                         maxLines = 1,

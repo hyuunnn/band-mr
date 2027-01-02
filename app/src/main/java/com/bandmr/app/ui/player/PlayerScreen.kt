@@ -101,7 +101,8 @@ import com.bandmr.app.separation.StemFiles
 import com.bandmr.app.separation.StemLayout
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.separation.missingSeparationModelMessage
-import com.bandmr.app.ui.chords.shouldClearModelUnavailableError
+import com.bandmr.app.ui.chords.shouldClearChordError
+import com.bandmr.app.ui.chords.visibleChordFailureMessage
 import com.bandmr.app.ui.chords.visibleChordModelError
 import com.bandmr.app.ui.components.DesignBackdrop
 import com.bandmr.app.ui.components.PlayerHeading
@@ -1491,13 +1492,13 @@ private fun ChordChartSection(
     val chordModelUnavailable = selectedChordModel?.let {
         visibleChordModelError(chordStatus, it, chordModelState)
     }
-    val clearModelUnavailable = selectedChordModel?.let {
-        shouldClearModelUnavailableError(chordStatus, it, chordModelState)
+    val clearChordError = selectedChordModel?.let {
+        shouldClearChordError(chordStatus, it, chordModelState)
     } == true
-    // 선택 모델 설치가 완료(Ready)되거나 다른 모델로 바뀌었을 때만 이전 미설치 오류를 지운다.
-    // 확인·다운로드 중에는 오류를 보존하고 안내만 숨겨, 다운로드가 취소·실패하면 미설치 안내가 다시 나타나게 한다.
-    LaunchedEffect(songId, clearModelUnavailable) {
-        if (clearModelUnavailable) Locator.chordAnalysis.clearError(songId)
+    // 선택 모델 설치가 완료(Ready)되거나 다른 모델로 바뀌었을 때만 이전 모델 오류를 지운다.
+    // 확인·다운로드 중에는 미설치 오류를 보존하고 안내만 숨겨, 다운로드가 취소·실패하면 미설치 안내가 다시 나타나게 한다.
+    LaunchedEffect(songId, clearChordError) {
+        if (clearChordError) Locator.chordAnalysis.clearError(songId)
     }
 
     fun startChordAnalysis() {
@@ -1526,7 +1527,7 @@ private fun ChordChartSection(
         analyzeProgress = chordAnalyzeProgress,
         modelState = chordModelState,
         modelUnavailable = chordModelUnavailable != null,
-        errorMessage = (chordStatus as? ChordStatus.Failed)?.message,
+        errorMessage = visibleChordFailureMessage(chordStatus, selectedChordModel),
         otherTaskLabel = chordOtherTaskLabel,
         onOpenChords = onOpenChords,
         onStartAnalysis = ::startChordAnalysis,

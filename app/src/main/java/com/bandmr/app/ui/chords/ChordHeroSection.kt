@@ -41,6 +41,11 @@ internal fun LiveChordHeroSection(
     val activeVoicing = voicings.getOrNull(selectedIdx)
 
     val displayCurrentName = shapeCurrent?.format(preferFlatsShape) ?: "N.C."
+    val fallbackBaseName = if (activeVoicing?.baseFallback == true && shapeCurrent != null) {
+        shapeCurrent.withoutBass().format(preferFlatsShape)
+    } else {
+        null
+    }
     val activeMeasure = beatState?.measureIndex?.let { measures.getOrNull(it) }
     val beatsInBar = activeMeasure?.slots?.size ?: 4
     val recommendedCapo = capoRecommendation.capo.takeIf {
@@ -66,6 +71,7 @@ internal fun LiveChordHeroSection(
             }
         },
         recommendedCapo = recommendedCapo,
+        fallbackBaseName = fallbackBaseName,
         fretboardHeight = fretboardHeight,
         compact = compact,
         modifier = modifier,

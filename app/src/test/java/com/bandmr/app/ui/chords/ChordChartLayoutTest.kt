@@ -108,17 +108,26 @@ class ChordChartLayoutTest {
     }
 
     @Test
-    fun `코드 모델 미설치 오류는 선택 모델 설치 완료 또는 다른 모델 전환 시 지우고 확인·다운로드 중에는 보존한다`() {
+    fun `코드 모델 오류는 선택 모델 설치 완료 또는 다른 모델 전환 시 지우고 확인·다운로드 중에는 보존한다`() {
         val missingBtc = ChordStatus.ModelUnavailable(ChordModel.BTC_LARGE)
         val missingEnsemble = ChordStatus.ModelUnavailable(ChordModel.ENSEMBLE)
-        assertTrue(shouldClearModelUnavailableError(missingBtc, ChordModel.BTC_LARGE, ModelState.Ready))
-        assertTrue(shouldClearModelUnavailableError(missingEnsemble, ChordModel.BTC_LARGE, ModelState.NotDownloaded))
-        assertFalse(shouldClearModelUnavailableError(missingBtc, ChordModel.BTC_LARGE, ModelState.Checking))
-        assertFalse(shouldClearModelUnavailableError(missingBtc, ChordModel.BTC_LARGE, ModelState.Downloading(0.4f)))
-        assertFalse(shouldClearModelUnavailableError(missingBtc, ChordModel.BTC_LARGE, ModelState.NotDownloaded))
-        assertFalse(shouldClearModelUnavailableError(missingBtc, ChordModel.BTC_LARGE, ModelState.Failed("다운로드 실패")))
-        assertFalse(shouldClearModelUnavailableError(missingBtc, ChordModel.BTC_LARGE, null))
-        assertFalse(shouldClearModelUnavailableError(null, ChordModel.BTC_LARGE, ModelState.Ready))
+        val failedEnsemble = ChordStatus.Failed("분석 실패", ChordModel.ENSEMBLE)
+        val failedGeneric = ChordStatus.Failed("공통 오류")
+        assertTrue(shouldClearChordError(missingBtc, ChordModel.BTC_LARGE, ModelState.Ready))
+        assertTrue(shouldClearChordError(missingEnsemble, ChordModel.BTC_LARGE, ModelState.NotDownloaded))
+        assertTrue(shouldClearChordError(failedEnsemble, ChordModel.BTC_LARGE, ModelState.Ready))
+        assertFalse(shouldClearChordError(failedEnsemble, ChordModel.ENSEMBLE, ModelState.Ready))
+        assertFalse(shouldClearChordError(failedGeneric, ChordModel.BTC_LARGE, ModelState.Ready))
+        assertFalse(shouldClearChordError(missingBtc, ChordModel.BTC_LARGE, ModelState.Checking))
+        assertFalse(shouldClearChordError(missingBtc, ChordModel.BTC_LARGE, ModelState.Downloading(0.4f)))
+        assertFalse(shouldClearChordError(missingBtc, ChordModel.BTC_LARGE, ModelState.NotDownloaded))
+        assertFalse(shouldClearChordError(missingBtc, ChordModel.BTC_LARGE, ModelState.Failed("다운로드 실패")))
+        assertFalse(shouldClearChordError(missingBtc, ChordModel.BTC_LARGE, null))
+        assertFalse(shouldClearChordError(null, ChordModel.BTC_LARGE, ModelState.Ready))
+
+        assertNull(visibleChordFailureMessage(failedEnsemble, ChordModel.BTC_LARGE))
+        assertEquals("분석 실패", visibleChordFailureMessage(failedEnsemble, ChordModel.ENSEMBLE))
+        assertEquals("공통 오류", visibleChordFailureMessage(failedGeneric, ChordModel.BTC_LARGE))
     }
 
     @Test

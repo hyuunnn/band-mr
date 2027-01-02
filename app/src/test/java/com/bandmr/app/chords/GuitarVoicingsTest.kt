@@ -350,9 +350,16 @@ class GuitarVoicingsTest {
             }
         }
 
-        // 오픈 사전에 없는 슬래시 코드(예: F#/A#)도 기본 보이싱 폴백으로 빈 목록이 되지 않는다.
+        // 오픈 사전에 없는 슬래시 코드(예: F#/A#)는 기본 코드 폴백(baseFallback = true)을 반환하고,
+        // 슬래시 운지가 있는 코드(예: G/B)는 슬래시 운지(baseFallback = false)를 먼저, 기본 폴백을 뒤에 둔다.
         val exotic = ChordSymbol(6, ChordQuality.MAJ, bass = 10)
-        assertTrue(GuitarVoicings.forChord(exotic).isNotEmpty())
+        val exoticVoicings = GuitarVoicings.forChord(exotic)
+        assertTrue(exoticVoicings.isNotEmpty())
+        assertTrue(exoticVoicings.all { it.baseFallback })
+
+        val gOverB = GuitarVoicings.forChord(ChordSymbol(7, ChordQuality.MAJ, bass = 11))
+        assertTrue(gOverB.first().baseFallback.not())
+        assertTrue(gOverB.any { it.baseFallback })
 
         // 교정된 대표 오픈/이동식/슬래시 운지 회귀 확인
         assertArrayEquals(
