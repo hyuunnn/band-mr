@@ -3,6 +3,7 @@ package com.bandmr.app.ui.chords
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +22,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -113,28 +117,35 @@ private fun MeasureCell(
             }
         }
     }
-    val measureSummary = remember(runs) {
-        runs.joinToString(", ") { it.label ?: "코드 없음" }
-    }
-
+    val currentSeek by rememberUpdatedState(onSeekToFrame)
     val multiRun = runs.size > 1
     val hasNarrowBeat = measure.slots.size >= 4 && runs.any { it.span == 1 }
     val denseMeasure = runs.size >= 3 || hasNarrowBeat
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
+    val cardTapModifier = if (multiRun) {
+        // 다중 코드 마디는 안쪽 코드 블럭만 TalkBack 버튼으로 노출해 중복 낭독을 막고,
+        // 마디 번호·여백 터치 시에는 시맨틱 없는 제스처로 마디 시작으로 시크한다.
+        Modifier.pointerInput(measure.startFrame) {
+            detectTapGestures { currentSeek(measure.startFrame) }
+        }
+    } else {
+        val singleLabel = runs.firstOrNull()?.label ?: "코드 없음"
+        Modifier
             .semantics {
-                contentDescription = "${measure.index + 1}마디, $measureSummary, 탭하여 이동"
+                contentDescription = "${measure.index + 1}마디, $singleLabel, 탭하여 이동"
                 if (active) stateDescription = "현재 마디"
             }
-            .clickable(role = Role.Button) { onSeekToFrame(measure.startFrame) },
+            .clickable(role = Role.Button) { onSeekToFrame(measure.startFrame) }
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.small,
         color = bg,
         border = border,
     ) {
         Column(
             modifier = Modifier
-                .let { if (multiRun) it else it.clearAndSetSemantics {} }
+                .fillMaxWidth()
+                .then(cardTapModifier)
                 .padding(horizontal = if (denseMeasure) 6.dp else 8.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -142,7 +153,7 @@ private fun MeasureCell(
                 text = "${measure.index + 1}",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = if (multiRun) Modifier.clearAndSetSemantics {} else Modifier,
+                modifier = Modifier.clearAndSetSemantics {},
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -195,7 +206,7 @@ private fun MeasureCell(
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = if (multiRun) Modifier.clearAndSetSemantics {} else Modifier,
+                                modifier = Modifier.clearAndSetSemantics {},
                             )
                         }
                     } else {
@@ -228,7 +239,7 @@ private fun MeasureCell(
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = if (multiRun) Modifier.clearAndSetSemantics {} else Modifier,
+                                modifier = Modifier.clearAndSetSemantics {},
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
