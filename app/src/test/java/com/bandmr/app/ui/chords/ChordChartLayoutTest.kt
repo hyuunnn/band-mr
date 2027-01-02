@@ -1,7 +1,13 @@
 package com.bandmr.app.ui.chords
 
+import com.bandmr.app.audio.BeatGrid
+import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
+import com.bandmr.app.chords.ChordAlignment
 import com.bandmr.app.chords.ChordModel
+import com.bandmr.app.chords.ChordQuality
+import com.bandmr.app.chords.ChordSegment
 import com.bandmr.app.chords.ChordStatus
+import com.bandmr.app.chords.ChordSymbol
 import com.bandmr.app.separation.ModelState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -129,5 +135,62 @@ class ChordChartLayoutTest {
         assertNull(visibleChordModelError(ChordStatus.Failed("분석 실패"), ChordModel.BTC_LARGE, ModelState.NotDownloaded))
         assertNull(visibleChordModelError(ChordStatus.Analyzing(ChordModel.BTC_LARGE, 0.5f), ChordModel.BTC_LARGE, ModelState.NotDownloaded))
         assertNull(visibleChordModelError(null, ChordModel.BTC_LARGE, ModelState.NotDownloaded))
+    }
+
+    @Test
+    fun `buildMeasureChordRuns는 다중 코드 마디의 각 블럭 시작 프레임과 박 번호를 정확히 묶는다`() {
+        val beat = PIPELINE_SAMPLE_RATE / 2L // 120 BPM, 0.5s/beat
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        val gOverBId = ChordSymbol(7, ChordQuality.MAJ, bass = 11).id
+        val am7Id = ChordSymbol(9, ChordQuality.MIN7).btcId
+        val total = beat * 8L
+        val segments = listOf(
+            ChordSegment(0L, beat * 2L, cId),
+            ChordSegment(beat * 2L, beat * 3L, gOverBId),
+            ChordSegment(beat * 3L, beat * 4L, am7Id),
+            ChordSegment(beat * 4L, total, cId),
+        )
+        val measures = ChordAlignment.buildMeasures(segments, total, BeatGrid.manual(120.0, 0L))
+        val runs = buildMeasureChordRuns(measures[0], semitones = 0, capo = 0, preferFlats = false)
+
+        assertEquals(
+            listOf(
+                MeasureChordRun(startIdx = 0, span = 2, startFrame = 0L, firstBeat = 1, lastBeat = 2, label = "C"),
+                MeasureChordRun(startIdx = 2, span = 1, startFrame = beat * 2L, firstBeat = 3, lastBeat = 3, label = "G/B"),
+                MeasureChordRun(startIdx = 3, span = 1, startFrame = beat * 3L, firstBeat = 4, lastBeat = 4, label = "Am7"),
+            ),
+            runs,
+        )
+        for (run in runs) {
+            val packed = ChordAlignment.locateSlotPacked(measures, run.startFrame)
+            assertEquals(0, (packed ushr 32).toInt())
+            assertEquals(run.startIdx, packed.toInt())
+        }
+    }
+
+    @Test
+    fun `buildMeasureChordRuns는 픽업 마디에서 슬롯 인덱스가 아닌 실제 beatInBar 기준 박 번호를 사용한다`() {
+        val beat = PIPELINE_SAMPLE_RATE / 2L // 120 BPM, 0.5s/beat
+        val gId = ChordSymbol(7, ChordQuality.MAJ).btcId
+        val dId = ChordSymbol(2, ChordQuality.MAJ).btcId
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        // 4/4박자에서 첫 다운비트가 2박(1.0s) 뒤에 오는 2박 픽업(3박·4박)
+        val pickupAnchor = beat * 2L
+        val total = pickupAnchor + beat * 4L
+        val segments = listOf(
+            ChordSegment(0L, beat, gId),
+            ChordSegment(beat, pickupAnchor, dId),
+            ChordSegment(pickupAnchor, total, cId),
+        )
+        val measures = ChordAlignment.buildMeasures(segments, total, BeatGrid.manual(120.0, pickupAnchor))
+        val pickupRuns = buildMeasureChordRuns(measures[0], semitones = 0, capo = 0, preferFlats = false)
+
+        assertEquals(
+            listOf(
+                MeasureChordRun(startIdx = 0, span = 1, startFrame = 0L, firstBeat = 3, lastBeat = 3, label = "G"),
+                MeasureChordRun(startIdx = 1, span = 1, startFrame = beat, firstBeat = 4, lastBeat = 4, label = "D"),
+            ),
+            pickupRuns,
+        )
     }
 }

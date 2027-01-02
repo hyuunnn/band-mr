@@ -101,21 +101,7 @@ private fun MeasureCell(
     }
 
     val runs = remember(measure, semitones, capo, preferFlats) {
-        buildList {
-            var idx = 0
-            while (idx < measure.slots.size) {
-                val startIdx = idx
-                val slot = measure.slots[startIdx]
-                idx++
-                while (idx < measure.slots.size && measure.slots[idx].continuation) {
-                    idx++
-                }
-                val symbol = ChordSymbol.fromBtcId(slot.chordId)
-                    ?.transpose(semitones)
-                    ?.capoShape(capo)
-                add(MeasureChordRun(startIdx, idx - startIdx, slot.startFrame, symbol?.format(preferFlats)))
-            }
-        }
+        buildMeasureChordRuns(measure, semitones, capo, preferFlats)
     }
     val currentSeek by rememberUpdatedState(onSeekToFrame)
     val multiRun = runs.size > 1
@@ -166,9 +152,11 @@ private fun MeasureCell(
                     val label = run.label ?: "—"
                     val isRunActive = activeSlotIndex in startIdx until (startIdx + span)
                     val runTapModifier = if (multiRun) {
-                        val firstBeat = measure.slots[startIdx].beatInBar + 1
-                        val lastBeat = measure.slots[startIdx + span - 1].beatInBar + 1
-                        val beatDesc = if (firstBeat == lastBeat) "${firstBeat}박" else "${firstBeat}~${lastBeat}박"
+                        val beatDesc = if (run.firstBeat == run.lastBeat) {
+                            "${run.firstBeat}박"
+                        } else {
+                            "${run.firstBeat}~${run.lastBeat}박"
+                        }
                         Modifier
                             .semantics {
                                 contentDescription = "${measure.index + 1}마디 $beatDesc, ${run.label ?: "코드 없음"}, 탭하여 이동"
@@ -272,9 +260,41 @@ private fun MeasureCell(
     }
 }
 
-private data class MeasureChordRun(
+internal data class MeasureChordRun(
     val startIdx: Int,
     val span: Int,
     val startFrame: Long,
+    val firstBeat: Int,
+    val lastBeat: Int,
     val label: String?,
 )
+
+internal fun buildMeasureChordRuns(
+    measure: ChordMeasure,
+    semitones: Int,
+    capo: Int,
+    preferFlats: Boolean,
+): List<MeasureChordRun> = buildList {
+    var idx = 0
+    while (idx < measure.slots.size) {
+        val startIdx = idx
+        val slot = measure.slots[startIdx]
+        idx++
+        while (idx < measure.slots.size && measure.slots[idx].continuation) {
+            idx++
+        }
+        val symbol = ChordSymbol.fromBtcId(slot.chordId)
+            ?.transpose(semitones)
+            ?.capoShape(capo)
+        add(
+            MeasureChordRun(
+                startIdx = startIdx,
+                span = idx - startIdx,
+                startFrame = slot.startFrame,
+                firstBeat = slot.beatInBar + 1,
+                lastBeat = measure.slots[idx - 1].beatInBar + 1,
+                label = symbol?.format(preferFlats),
+            ),
+        )
+    }
+}
