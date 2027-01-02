@@ -280,5 +280,27 @@ class ChordTheoryAndKeyTest {
         )
         val gRec = KeyEstimator.recommendCapo(gWithFallbackSlash)
         assertEquals(0, gRec.capo)
+
+        // 4) 자동 생성 오픈 슬래시(C6/E, Am7/E, A7/E, D7/A)와 EASY_SHAPES 기반 오픈 슬래시(F/A, Bm/A)는 openRatio에 반영한다
+        val autoOpenSlashes = listOf(
+            seg(0, ChordSymbol(0, ChordQuality.MAJ6, bass = 4)), // C6/E
+            seg(1, ChordSymbol(9, ChordQuality.MIN7, bass = 4)), // Am7/E
+            seg(2, ChordSymbol(9, ChordQuality.DOM7, bass = 4)), // A7/E
+            seg(3, ChordSymbol(2, ChordQuality.DOM7, bass = 9)), // D7/A
+            seg(4, ChordSymbol(5, ChordQuality.MAJ, bass = 9)), // F/A (EASY_SHAPES + 오픈 슬래시)
+            seg(5, ChordSymbol(11, ChordQuality.MIN, bass = 9)), // Bm/A (EASY_SHAPES + 오픈 슬래시)
+        )
+        val autoOpenRec = KeyEstimator.recommendCapo(autoOpenSlashes)
+        assertEquals(0, autoOpenRec.capo)
+        assertEquals(1.0f, autoOpenRec.openRatioAtZero, 0.001f)
+
+        // 5) 비오픈 화성 자동 슬래시(F#aug/A, Cdim7/E)와 풀 바레 슬래시(Bm/F#)는 openRatio에서 제외한다
+        val nonOpenSlashes = listOf(
+            seg(0, ChordSymbol(6, ChordQuality.AUG, bass = 9)), // F#aug/A
+            seg(1, ChordSymbol(0, ChordQuality.DIM7, bass = 4)), // Cdim7/E
+            seg(2, ChordSymbol(11, ChordQuality.MIN, bass = 6)), // Bm/F# (풀 바레)
+        )
+        val nonOpenRec = KeyEstimator.recommendCapo(nonOpenSlashes)
+        assertEquals(0.0f, nonOpenRec.openRatioAtZero, 0.001f)
     }
 }

@@ -442,13 +442,20 @@ object GuitarVoicings {
 
     private val OPEN_STRING_PITCHES = intArrayOf(4, 9, 2, 7, 11, 4) // E, A, D, G, B, e
 
+    internal val slashOpenLibraryChords: Set<ChordSymbol> by lazy {
+        SLASH_OPEN_LIBRARY.keys.mapTo(LinkedHashSet()) { (root, quality, bass) ->
+            ChordSymbol(root, quality, bass)
+        }
+    }
+
     private val cache = HashMap<Int, List<GuitarVoicing>>()
 
-    /** 해당 슬래시 코드가 오픈 포지션(풀 바레 제외) 사전에 등록돼 있는지 여부(카포 추천 가중치용). */
+    /** 해당 슬래시 코드가 폴백이 아닌 오픈·로우 포지션(풀 바레 제외) 보이싱을 갖는지 여부(카포 추천 가중치용). */
     fun hasOpenSlashVoicing(chord: ChordSymbol): Boolean {
-        val bass = chord.bass ?: return false
-        val voicings = SLASH_OPEN_LIBRARY[Triple(chord.root, chord.quality, bass)] ?: return false
-        return voicings.any { it.barreFret == null || it.barreToString - it.barreFromString <= 2 }
+        if (chord.bass == null) return false
+        return forChord(chord).any {
+            !it.baseFallback && (it.barreFret == null || it.barreToString - it.barreFromString <= 2)
+        }
     }
 
     /** 해당 코드의 연주 가능한 6현 보이싱 목록(가장 치기 쉬운 순). */

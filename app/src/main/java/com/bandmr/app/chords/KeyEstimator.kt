@@ -168,14 +168,16 @@ object KeyEstimator {
                 val shape = seg.symbol?.transpose(semitones)?.capoShape(capo) ?: continue
                 val key = shape.root to shape.quality
                 val dur = seg.durationFrames
-                val hasOpenSlash = shape.bass != null && GuitarVoicings.hasOpenSlashVoicing(shape)
+                val hasOpenSlash = shape.bass != null &&
+                    (key in OPEN_SHAPES || key in EASY_SHAPES) &&
+                    GuitarVoicings.hasOpenSlashVoicing(shape)
                 when {
                     hasOpenSlash || (shape.bass == null && key in OPEN_SHAPES) -> {
                         openDur += dur
                         scoreSum += dur * 2.0
                     }
                     key in OPEN_SHAPES -> {
-                        // 실제 슬래시 운지가 없어 기본 코드로 폴백하는 슬래시는 openDur(실제 오픈 비중)에서는 제외하고
+                        // 실제 오픈 슬래시 운지 없이 기본 코드로 폴백하는 슬래시는 openDur(실제 오픈 비중)에서는 제외하고
                         // 점수 가중치만 부여해 오픈 키 안정성과 카포 추천 게이트 정확도를 함께 지킨다.
                         scoreSum += dur * 1.6
                     }

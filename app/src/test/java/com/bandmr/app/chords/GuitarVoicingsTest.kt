@@ -219,60 +219,12 @@ class GuitarVoicingsTest {
 
     @Test
     fun `대표 슬래시 코드 운지표가 최저음 베이스·구성음·프렛 폭·바레 불변식을 지킨다`() {
-        val slashChords = listOf(
-            ChordSymbol(0, ChordQuality.MAJ, 7), // C/G
-            ChordSymbol(0, ChordQuality.MAJ, 4), // C/E
-            ChordSymbol(0, ChordQuality.MAJ, 11), // C/B
-            ChordSymbol(0, ChordQuality.MAJ7, 7), // Cmaj7/G
-            ChordSymbol(0, ChordQuality.MAJ7, 4), // Cmaj7/E
-            ChordSymbol(0, ChordQuality.MAJ7, 11), // Cmaj7/B
-            ChordSymbol(0, ChordQuality.DOM7, 4), // C7/E
-            ChordSymbol(0, ChordQuality.DOM7, 7), // C7/G
-            ChordSymbol(2, ChordQuality.MAJ, 6), // D/F#
-            ChordSymbol(2, ChordQuality.MAJ, 9), // D/A
-            ChordSymbol(2, ChordQuality.MAJ, 0), // D/C
-            ChordSymbol(2, ChordQuality.MIN, 5), // Dm/F
-            ChordSymbol(2, ChordQuality.MIN, 9), // Dm/A
-            ChordSymbol(2, ChordQuality.MIN, 0), // Dm/C
-            ChordSymbol(2, ChordQuality.MIN7, 0), // Dm7/C
-            ChordSymbol(2, ChordQuality.DOM7, 6), // D7/F#
-            ChordSymbol(4, ChordQuality.MAJ, 8), // E/G#
-            ChordSymbol(4, ChordQuality.MAJ, 11), // E/B
-            ChordSymbol(4, ChordQuality.DOM7, 8), // E7/G#
-            ChordSymbol(4, ChordQuality.MIN, 7), // Em/G
-            ChordSymbol(4, ChordQuality.MIN, 11), // Em/B
-            ChordSymbol(4, ChordQuality.MIN, 2), // Em/D
-            ChordSymbol(4, ChordQuality.MIN, 6), // Em/F#
-            ChordSymbol(4, ChordQuality.MIN7, 2), // Em7/D
-            ChordSymbol(4, ChordQuality.MIN7, 7), // Em7/G
-            ChordSymbol(5, ChordQuality.MAJ, 9), // F/A
-            ChordSymbol(5, ChordQuality.MAJ, 0), // F/C
-            ChordSymbol(5, ChordQuality.MAJ, 7), // F/G
-            ChordSymbol(5, ChordQuality.MAJ, 4), // F/E
-            ChordSymbol(5, ChordQuality.MAJ7, 9), // Fmaj7/A
-            ChordSymbol(5, ChordQuality.MAJ7, 0), // Fmaj7/C
-            ChordSymbol(5, ChordQuality.MAJ7, 7), // Fmaj7/G
-            ChordSymbol(7, ChordQuality.MAJ, 11), // G/B
-            ChordSymbol(7, ChordQuality.MAJ, 2), // G/D
-            ChordSymbol(7, ChordQuality.MAJ, 6), // G/F#
-            ChordSymbol(7, ChordQuality.MAJ, 5), // G/F
-            ChordSymbol(7, ChordQuality.MAJ, 9), // G/A
-            ChordSymbol(7, ChordQuality.DOM7, 11), // G7/B
-            ChordSymbol(7, ChordQuality.DOM7, 5), // G7/F
-            ChordSymbol(9, ChordQuality.MAJ, 1), // A/C#
-            ChordSymbol(9, ChordQuality.MAJ, 4), // A/E
-            ChordSymbol(9, ChordQuality.MAJ, 7), // A/G
-            ChordSymbol(9, ChordQuality.DOM7, 1), // A7/C#
-            ChordSymbol(9, ChordQuality.DOM7, 7), // A7/G
-            ChordSymbol(9, ChordQuality.MIN, 4), // Am/E
-            ChordSymbol(9, ChordQuality.MIN, 7), // Am/G
-            ChordSymbol(9, ChordQuality.MIN, 6), // Am/F#
-            ChordSymbol(9, ChordQuality.MIN, 0), // Am/C
-            ChordSymbol(9, ChordQuality.MIN7, 7), // Am7/G
-            ChordSymbol(11, ChordQuality.MIN, 9), // Bm/A
-            ChordSymbol(11, ChordQuality.MIN, 6), // Bm/F#
-            ChordSymbol(11, ChordQuality.MIN7, 9), // Bm7/A
-        )
+        val slashChords = GuitarVoicings.slashOpenLibraryChords
+        assertTrue("오픈 슬래시 사전은 50종 이상이어야 함", slashChords.size >= 50)
+        assertTrue(ChordSymbol(0, ChordQuality.MAJ, 7) in slashChords) // C/G
+        assertTrue(ChordSymbol(2, ChordQuality.MAJ, 6) in slashChords) // D/F#
+        assertTrue(ChordSymbol(7, ChordQuality.MAJ, 11) in slashChords) // G/B
+        assertTrue(ChordSymbol(11, ChordQuality.MIN, 6) in slashChords) // Bm/F#
 
         val fullBarreSlashes = setOf(
             ChordSymbol(11, ChordQuality.MIN, 6), // Bm/F# (풀 6현 바레)
@@ -283,7 +235,7 @@ class GuitarVoicingsTest {
             if (chord in fullBarreSlashes) {
                 assertTrue("$label 풀 바레는 오픈 슬래시 가중치에서 제외되어야 함", !GuitarVoicings.hasOpenSlashVoicing(chord))
             } else {
-                assertTrue("$label 오픈 슬래시 사전에 있어야 함", GuitarVoicings.hasOpenSlashVoicing(chord))
+                assertTrue("$label 오픈 슬래시 운지가 있어야 함", GuitarVoicings.hasOpenSlashVoicing(chord))
             }
             val voicings = GuitarVoicings.forChord(chord)
             assertTrue("$label 보이싱 존재", voicings.isNotEmpty())
@@ -294,13 +246,20 @@ class GuitarVoicingsTest {
                     .filterNot { chord.quality.intervals.size >= 4 && it == 7 }
                     .map { PitchNames.normalize(chord.root + it) } + bass
                 ).toHashSet()
-            // 슬래시 사전에 등록된 모든 보이싱(첫 번째 이후 대체 슬래시 포함)을 검증한다.
-            val slashOnlyVoicings = voicings.takeWhile { v ->
-                val s0 = (0 until 6).first { v.frets[it] >= 0 }
-                PitchNames.normalize(openStringPitches[s0] + v.frets[s0]) == bass
-            }
-            assertTrue("$label 최저음이 베이스인 보이싱이 최소 1개 이상 있어야 함", slashOnlyVoicings.isNotEmpty())
+            // 비폴백 슬래시 보이싱은 항상 앞쪽에 배치되고, 그 뒤에만 기본 폴백 보이싱이 와야 한다.
+            assertTrue(
+                "$label 비폴백 슬래시 보이싱 뒤에 폴백만 와야 함",
+                voicings.dropWhile { !it.baseFallback }.all { it.baseFallback },
+            )
+            val slashOnlyVoicings = voicings.filter { !it.baseFallback }
+            assertTrue("$label 비폴백 슬래시 보이싱이 최소 1개 이상 있어야 함", slashOnlyVoicings.isNotEmpty())
             for (v in slashOnlyVoicings) {
+                val bassString = (0 until 6).first { v.frets[it] >= 0 }
+                assertEquals(
+                    "$label 비폴백 슬래시 보이싱 최저음은 베이스여야 함",
+                    bass,
+                    PitchNames.normalize(openStringPitches[bassString] + v.frets[bassString]),
+                )
                 val soundedPcs = HashSet<Int>()
                 val pressedFrets = ArrayList<Int>()
                 val fingerFrets = HashMap<Int, MutableSet<Int>>()
@@ -379,6 +338,11 @@ class GuitarVoicingsTest {
         assertTrue(gOverB.first().baseFallback.not())
         assertTrue(gOverB.any { it.baseFallback })
 
+        // adaptBassVoicings로 자동 생성된 오픈 슬래시도 hasOpenSlashVoicing이 true여야 한다
+        assertTrue(GuitarVoicings.hasOpenSlashVoicing(ChordSymbol(0, ChordQuality.MAJ6, bass = 4))) // C6/E
+        assertTrue(GuitarVoicings.hasOpenSlashVoicing(ChordSymbol(9, ChordQuality.MIN7, bass = 4))) // Am7/E
+        assertTrue(!GuitarVoicings.hasOpenSlashVoicing(exotic)) // F#/A# (폴백만 존재)
+
         // 교정된 대표 오픈/이동식/슬래시 운지 회귀 확인
         assertArrayEquals(
             intArrayOf(3, 2, 0, 0, 0, 1),
@@ -415,19 +379,21 @@ class GuitarVoicingsTest {
 
         // 168코드 × 11베이스 전수 검사: 자동 생성(adaptBassVoicings) 슬래시 보이싱은
         // 하이 포지션·인접 개방 뮤트 갭·새끼손가락 저음현 역교차·역순 프렛 배치를 만들지 않는다.
-        val librarySet = slashChords.toHashSet()
         for (id in 0 until ChordSymbol.VALID_CHORD_COUNT) {
             val base = ChordSymbol.fromBtcId(id)!!
-            val baseVoicingFrets = GuitarVoicings.forChord(base).map { it.frets.toList() }.toHashSet()
             for (bass in 0 until 12) {
                 if (bass == base.root) continue
                 val chord = ChordSymbol(base.root, base.quality, bass)
-                if (chord in librarySet) continue
+                if (chord in slashChords) continue
                 val label = chord.format(false)
                 val voicings = GuitarVoicings.forChord(chord)
                 assertTrue("$label 보이싱 존재", voicings.isNotEmpty())
+                assertTrue(
+                    "$label 비폴백 자동 슬래시 뒤에 폴백만 와야 함",
+                    voicings.dropWhile { !it.baseFallback }.all { it.baseFallback },
+                )
                 for (v in voicings) {
-                    if (v.frets.toList() in baseVoicingFrets) continue
+                    if (v.baseFallback) continue
                     val bassString = (0 until 6).first { v.frets[it] >= 0 }
                     val lowestPc = PitchNames.normalize(openStringPitches[bassString] + v.frets[bassString])
                     assertEquals("$label 자동 생성 슬래시 최저음은 베이스여야 함", bass, lowestPc)
