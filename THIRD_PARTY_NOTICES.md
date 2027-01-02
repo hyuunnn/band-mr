@@ -231,7 +231,7 @@ SOFTWARE.
 (Junyan Jiang, Ke Chen, Wei Li, Gus Xia, Large-Vocabulary Chord Transcription via Chord Structure Decomposition, ISMIR 2019)의
 5-Fold 사전 학습 가중치(`joint_chord_net_ismir_naive_v1.0_reweight(0.0,10.0)_s0..s4.best.sdict`)와
 252빈 다중 옥타브 CQT 전처리를 `tools/export_cnn_lstm_onnx.py`로 단일 ONNX 변환한 파일입니다.
-저장소 코드는 MIT 라이선스이며, 학습에는 학술 코드 어노테이션 데이터셋(McGill Billboard, Isophonics, RWC, USPop 등)이 사용되었고
+저장소 코드는 MIT 라이선스이며, 학습에는 학술 코드 어노테이션 데이터셋(Isophonics, McGill Billboard, MARL, 1,217곡)이 사용되었고
 앱에는 학습 음원을 포함하지 않습니다. 가중치와 분석 결과는 비상업적 용도로만 사용하세요.
 
 ```text
