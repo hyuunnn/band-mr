@@ -50,7 +50,6 @@ import com.bandmr.app.audio.MetronomeSettings
 import com.bandmr.app.audio.PIPELINE_SAMPLE_RATE
 import com.bandmr.app.audio.PlaybackSpeed
 import com.bandmr.app.chords.ChordAlignment
-import com.bandmr.app.chords.ChordMeasure
 import com.bandmr.app.chords.KeyEstimator
 import com.bandmr.app.chords.MusicalKey
 import com.bandmr.app.data.Stem
@@ -513,9 +512,9 @@ fun ChordChartScreen(
             compactHeight -> 128.dp
             else -> 160.dp
         }
-        val seekToMeasure: (ChordMeasure) -> Unit = { measure ->
+        val seekToFrame: (Long) -> Unit = { targetFrame ->
             if (ctrl.currentSongId() == songId) {
-                ctrl.seekToFrame(measure.startFrame)
+                ctrl.seekToFrame(targetFrame)
                 audibleFrameState.longValue = ctrl.audibleFrame(songId)
             }
         }
@@ -553,7 +552,7 @@ fun ChordChartScreen(
                 semitones = activeSemitones,
                 capo = localCapo,
                 preferFlats = preferFlatsShape,
-                onSeekToMeasure = seekToMeasure,
+                onSeekToFrame = seekToFrame,
                 contentPadding = contentPadding,
                 modifier = gridModifier,
             )

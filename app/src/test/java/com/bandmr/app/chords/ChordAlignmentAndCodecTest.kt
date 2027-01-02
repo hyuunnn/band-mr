@@ -563,4 +563,33 @@ class ChordAlignmentAndCodecTest {
         val segs = ChordAnalyzer.decodeEnsembleSegments(fusedSeq, bassSeq, frames, frames * ChordAnalyzer.HOP_44K)
         assertEquals(listOf(amId, amOverGId, gOverBId), segs.map { it.chordId })
     }
+
+    @Test
+    fun `마디 안 개별 슬롯의 startFrame으로 시크하면 해당 박과 코드 스냅샷을 정확히 가리킨다`() {
+        val beat = PIPELINE_SAMPLE_RATE / 2L // 120 BPM, 0.5s/beat
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        val gOverBId = ChordSymbol(7, ChordQuality.MAJ, bass = 11).id
+        val am7Id = ChordSymbol(9, ChordQuality.MIN7).btcId
+        val total = beat * 8L // 2마디
+        val segments = listOf(
+            ChordSegment(0L, beat * 2L, cId),
+            ChordSegment(beat * 2L, beat * 3L, gOverBId),
+            ChordSegment(beat * 3L, beat * 4L, am7Id),
+            ChordSegment(beat * 4L, total, cId),
+        )
+        val measures = ChordAlignment.buildMeasures(segments, total, BeatGrid.manual(120.0, 0L))
+        assertEquals(2, measures.size)
+
+        val firstBar = measures[0]
+        assertEquals(4, firstBar.slots.size)
+        for ((slotIdx, slot) in firstBar.slots.withIndex()) {
+            val packed = ChordAlignment.locateSlotPacked(measures, slot.startFrame)
+            assertEquals(0, (packed ushr 32).toInt())
+            assertEquals(slotIdx, packed.toInt())
+            val snap = ChordAlignment.snapshotForSlot(measures, 0, slotIdx)!!
+            assertEquals(slot.chordId, snap.currentChordId)
+        }
+        // 마지막 4박(Am7) 슬롯 startFrame으로 바로 이동 가능해야 한다.
+        assertEquals(am7Id, firstBar.slots[3].chordId)
+    }
 }

@@ -47,7 +47,7 @@ internal fun MeasureGridSection(
     semitones: Int,
     capo: Int,
     preferFlats: Boolean,
-    onSeekToMeasure: (ChordMeasure) -> Unit,
+    onSeekToFrame: (Long) -> Unit,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
     modifier: Modifier = Modifier,
 ) {
@@ -69,7 +69,7 @@ internal fun MeasureGridSection(
                 semitones = semitones,
                 capo = capo,
                 preferFlats = preferFlats,
-                onClick = { onSeekToMeasure(measure) },
+                onSeekToFrame = onSeekToFrame,
             )
         }
     }
@@ -83,7 +83,7 @@ private fun MeasureCell(
     semitones: Int,
     capo: Int,
     preferFlats: Boolean,
-    onClick: () -> Unit,
+    onSeekToFrame: (Long) -> Unit,
 ) {
     val bg = if (active) {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
@@ -109,7 +109,7 @@ private fun MeasureCell(
                 val symbol = ChordSymbol.fromBtcId(slot.chordId)
                     ?.transpose(semitones)
                     ?.capoShape(capo)
-                add(MeasureChordRun(startIdx, idx - startIdx, symbol?.format(preferFlats)))
+                add(MeasureChordRun(startIdx, idx - startIdx, slot.startFrame, symbol?.format(preferFlats)))
             }
         }
     }
@@ -117,6 +117,7 @@ private fun MeasureCell(
         runs.joinToString(", ") { it.label ?: "코드 없음" }
     }
 
+    val multiRun = runs.size > 1
     val hasNarrowBeat = measure.slots.size >= 4 && runs.any { it.span == 1 }
     val denseMeasure = runs.size >= 3 || hasNarrowBeat
     Surface(
@@ -126,14 +127,14 @@ private fun MeasureCell(
                 contentDescription = "${measure.index + 1}마디, $measureSummary, 탭하여 이동"
                 if (active) stateDescription = "현재 마디"
             }
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(role = Role.Button) { onSeekToFrame(measure.startFrame) },
         shape = MaterialTheme.shapes.small,
         color = bg,
         border = border,
     ) {
         Column(
             modifier = Modifier
-                .clearAndSetSemantics {}
+                .let { if (multiRun) it else it.clearAndSetSemantics {} }
                 .padding(horizontal = if (denseMeasure) 6.dp else 8.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -141,6 +142,7 @@ private fun MeasureCell(
                 text = "${measure.index + 1}",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = if (multiRun) Modifier.clearAndSetSemantics {} else Modifier,
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -151,21 +153,33 @@ private fun MeasureCell(
                     val startIdx = run.startIdx
                     val span = run.span
                     val label = run.label ?: "—"
+                    val isRunActive = activeSlotIndex in startIdx until (startIdx + span)
+                    val runTapModifier = if (multiRun) {
+                        val beatDesc = if (span == 1) "${startIdx + 1}박" else "${startIdx + 1}~${startIdx + span}박"
+                        Modifier
+                            .semantics {
+                                contentDescription = "${measure.index + 1}마디 $beatDesc, ${run.label ?: "코드 없음"}, 탭하여 이동"
+                                if (isRunActive) stateDescription = "현재 코드"
+                            }
+                            .clickable(role = Role.Button) { onSeekToFrame(run.startFrame) }
+                    } else {
+                        Modifier
+                    }
 
                     if (span == 1) {
-                        val isActiveBeat = startIdx == activeSlotIndex
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 30.dp)
+                                .heightIn(min = 32.dp)
                                 .clip(MaterialTheme.shapes.extraSmall)
                                 .background(
-                                    if (isActiveBeat) {
+                                    if (isRunActive) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
                                     },
                                 )
+                                .then(runTapModifier)
                                 .padding(horizontal = if (denseMeasure) 1.dp else 2.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -177,18 +191,18 @@ private fun MeasureCell(
                                     maxFontSize = MaterialTheme.typography.labelMedium.fontSize,
                                     stepSize = 0.5.sp,
                                 ),
-                                color = if (isActiveBeat) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                color = if (isRunActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = if (multiRun) Modifier.clearAndSetSemantics {} else Modifier,
                             )
                         }
                     } else {
-                        val isRunActive = activeSlotIndex in startIdx until (startIdx + span)
                         Column(
                             modifier = Modifier
                                 .weight(span.toFloat())
-                                .heightIn(min = 30.dp)
+                                .heightIn(min = 32.dp)
                                 .clip(MaterialTheme.shapes.extraSmall)
                                 .background(
                                     if (isRunActive) {
@@ -197,6 +211,7 @@ private fun MeasureCell(
                                         MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
                                     },
                                 )
+                                .then(runTapModifier)
                                 .padding(horizontal = 4.dp, vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
@@ -213,6 +228,7 @@ private fun MeasureCell(
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = if (multiRun) Modifier.clearAndSetSemantics {} else Modifier,
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -243,4 +259,9 @@ private fun MeasureCell(
     }
 }
 
-private data class MeasureChordRun(val startIdx: Int, val span: Int, val label: String?)
+private data class MeasureChordRun(
+    val startIdx: Int,
+    val span: Int,
+    val startFrame: Long,
+    val label: String?,
+)
