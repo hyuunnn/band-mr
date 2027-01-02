@@ -117,10 +117,10 @@ private fun MeasureCell(
         val singleLabel = runs.firstOrNull()?.label ?: "코드 없음"
         Modifier
             .semantics {
-                contentDescription = "${measure.index + 1}마디, $singleLabel, 탭하여 이동"
+                contentDescription = "${measure.index + 1}마디, $singleLabel"
                 if (active) stateDescription = "현재 마디"
             }
-            .clickable(role = Role.Button) { onSeekToFrame(measure.startFrame) }
+            .clickable(onClickLabel = "이동", role = Role.Button) { onSeekToFrame(measure.startFrame) }
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -159,10 +159,10 @@ private fun MeasureCell(
                         }
                         Modifier
                             .semantics {
-                                contentDescription = "${measure.index + 1}마디 $beatDesc, ${run.label ?: "코드 없음"}, 탭하여 이동"
+                                contentDescription = "${measure.index + 1}마디 $beatDesc, ${run.label ?: "코드 없음"}"
                                 if (isRunActive) stateDescription = "현재 코드"
                             }
-                            .clickable(role = Role.Button) { onSeekToFrame(run.startFrame) }
+                            .clickable(onClickLabel = "이동", role = Role.Button) { onSeekToFrame(run.startFrame) }
                     } else {
                         Modifier
                     }
