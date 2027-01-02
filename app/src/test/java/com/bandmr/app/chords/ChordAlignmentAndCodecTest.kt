@@ -563,4 +563,58 @@ class ChordAlignmentAndCodecTest {
         val segs = ChordAnalyzer.decodeEnsembleSegments(fusedSeq, bassSeq, frames, frames * ChordAnalyzer.HOP_44K)
         assertEquals(listOf(amId, amOverGId, gOverBId), segs.map { it.chordId })
     }
+
+    @Test
+    fun `앙상블 디코더는 짧은 본코드 안에서 슬래시 베이스가 바뀌어도 본코드를 이웃 코드로 소실시키지 않는다`() {
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        val amId = ChordSymbol(9, ChordQuality.MIN).btcId
+        val fId = ChordSymbol(5, ChordQuality.MAJ).btcId
+
+        fun runCase(amFrameCount: Int, slashFrames: Set<Int>): List<ChordSegment> {
+            val frames = 8 + amFrameCount + 8
+            val fused = FloatArray(frames * ChordAnalyzer.NUM_CLASSES) { -5f }
+            val bass = FloatArray(frames * ChordAnalyzer.CNN_BASS_CLASSES) { 0.01f }
+            for (f in 0 until frames) {
+                val base = f * ChordAnalyzer.NUM_CLASSES
+                val bBase = f * ChordAnalyzer.CNN_BASS_CLASSES
+                when {
+                    f < 8 -> {
+                        fused[base + cId] = 4f
+                        bass[bBase + 1 + 0] = 0.85f
+                    }
+                    f < 8 + amFrameCount -> {
+                        fused[base + amId] = 4f
+                        if ((f - 8) in slashFrames) {
+                            bass[bBase + 1 + 7] = 0.85f // G (Am/G)
+                            bass[bBase + 1 + 9] = 0.05f
+                        } else {
+                            bass[bBase + 1 + 9] = 0.85f // A (Am)
+                        }
+                    }
+                    else -> {
+                        fused[base + fId] = 4f
+                        bass[bBase + 1 + 5] = 0.85f
+                    }
+                }
+            }
+            return ChordAnalyzer.decodeEnsembleSegments(fused, bass, frames, frames * ChordAnalyzer.HOP_44K)
+        }
+
+        // [C(8), Am(2), Am/G(2), F(8)] -> Am(4)가 소실되지 않고 2프레임 슬래시 조각은 Am으로 폴백
+        val split4 = runCase(amFrameCount = 4, slashFrames = setOf(2, 3))
+        assertEquals(listOf(cId, amId, fId), split4.map { it.chordId })
+        assertEquals(8L * ChordAnalyzer.HOP_44K, split4[1].startFrame)
+        assertEquals(12L * ChordAnalyzer.HOP_44K, split4[1].endFrame)
+
+        // [C(8), Am(2), Am/G(1), Am(2), F(8)] -> 중앙 1프레임 슬래시 튐에도 Am(5) 보존
+        val jitter5 = runCase(amFrameCount = 5, slashFrames = setOf(2))
+        assertEquals(listOf(cId, amId, fId), jitter5.map { it.chordId })
+        assertEquals(8L * ChordAnalyzer.HOP_44K, jitter5[1].startFrame)
+        assertEquals(13L * ChordAnalyzer.HOP_44K, jitter5[1].endFrame)
+
+        // [C(8), Am(2), Am/G(3), F(8)] -> 3프레임 이상 지속되는 Am/G는 유지되고 앞 2프레임은 Am/G로 흡수
+        val amOverGId = ChordSymbol(9, ChordQuality.MIN, bass = 7).id
+        val sustained5 = runCase(amFrameCount = 5, slashFrames = setOf(2, 3, 4))
+        assertEquals(listOf(cId, amOverGId, fId), sustained5.map { it.chordId })
+    }
 }

@@ -364,7 +364,9 @@ object GuitarVoicings {
             v(2, -1, 0, 2, 3, 2, 1, 0, 0, 2, 4, 3),
         ),
         Triple(2, ChordQuality.MAJ, 9) to listOf(v(-1, 0, 0, 2, 3, 2, 0, 0, 0, 1, 3, 2)), // D/A
-        Triple(2, ChordQuality.MAJ, 0) to listOf(v(-1, 3, 0, 2, 3, 2, 0, 3, 0, 1, 4, 2)), // D/C
+        Triple(2, ChordQuality.MAJ, 0) to listOf(
+            v(-1, 3, 0, 2, 3, 2, 0, 2, 0, 1, 3, 1, barreFret = 2, barreFrom = 3, barreTo = 5), // D/C
+        ),
         Triple(2, ChordQuality.MIN, 5) to listOf(v(-1, -1, 3, 2, 3, 1, 0, 0, 3, 2, 4, 1)), // Dm/F
         Triple(2, ChordQuality.MIN, 9) to listOf(v(-1, 0, 0, 2, 3, 1, 0, 0, 0, 2, 3, 1)), // Dm/A
         Triple(2, ChordQuality.MIN, 0) to listOf(v(-1, 3, 0, 2, 3, 1, 0, 3, 0, 2, 4, 1)), // Dm/C
@@ -373,9 +375,9 @@ object GuitarVoicings {
         ),
         Triple(2, ChordQuality.DOM7, 6) to listOf(v(2, 0, 0, 2, 1, 2, 2, 0, 0, 3, 1, 4)), // D7/F#
         // E 계열
-        Triple(4, ChordQuality.MAJ, 8) to listOf(v(4, 2, 2, 1, 0, 0, 4, 2, 3, 1, 0, 0)), // E/G#
+        Triple(4, ChordQuality.MAJ, 8) to listOf(v(4, -1, 2, 4, 0, 0, 2, 0, 1, 3, 0, 0)), // E/G#
         Triple(4, ChordQuality.MAJ, 11) to listOf(v(-1, 2, 2, 1, 0, 0, 0, 2, 3, 1, 0, 0)), // E/B
-        Triple(4, ChordQuality.DOM7, 8) to listOf(v(4, 2, 0, 1, 0, 0, 4, 2, 0, 1, 0, 0)), // E7/G#
+        Triple(4, ChordQuality.DOM7, 8) to listOf(v(4, -1, 0, 4, 3, 0, 2, 0, 0, 3, 1, 0)), // E7/G#
         Triple(4, ChordQuality.MIN, 7) to listOf(v(3, 2, 2, 0, 0, 0, 3, 1, 2, 0, 0, 0)), // Em/G
         Triple(4, ChordQuality.MIN, 11) to listOf(v(-1, 2, 2, 0, 0, 0, 0, 2, 3, 0, 0, 0)), // Em/B
         Triple(4, ChordQuality.MIN, 2) to listOf(v(-1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)), // Em/D
@@ -414,15 +416,17 @@ object GuitarVoicings {
             v(-1, 4, 2, 2, 2, 0, 0, 4, 1, 1, 1, 0, barreFret = 2, barreFrom = 2, barreTo = 4), // A/C#
         ),
         Triple(9, ChordQuality.MAJ, 4) to listOf(v(0, 0, 2, 2, 2, 0, 0, 0, 1, 2, 3, 0)), // A/E
-        Triple(9, ChordQuality.MAJ, 7) to listOf(v(3, 0, 2, 2, 2, 0, 4, 0, 1, 2, 3, 0)), // A/G
+        Triple(9, ChordQuality.MAJ, 7) to listOf(
+            v(3, 0, 2, 2, 2, 0, 2, 0, 1, 1, 1, 0, barreFret = 2, barreFrom = 2, barreTo = 4), // A/G
+        ),
         Triple(9, ChordQuality.DOM7, 1) to listOf(
             v(-1, 4, 2, 2, 2, 3, 0, 4, 1, 1, 1, 2, barreFret = 2, barreFrom = 2, barreTo = 4), // A7/C#
         ),
         Triple(9, ChordQuality.DOM7, 7) to listOf(v(3, 0, 2, 0, 2, 0, 3, 0, 1, 0, 2, 0)), // A7/G
         Triple(9, ChordQuality.MIN, 4) to listOf(v(0, 0, 2, 2, 1, 0, 0, 0, 2, 3, 1, 0)), // Am/E
-        Triple(9, ChordQuality.MIN, 7) to listOf(v(3, 0, 2, 2, 1, 0, 4, 0, 2, 3, 1, 0)), // Am/G
+        Triple(9, ChordQuality.MIN, 7) to listOf(v(3, 0, 2, 2, 1, 0, 3, 0, 2, 4, 1, 0)), // Am/G
         Triple(9, ChordQuality.MIN, 6) to listOf(v(2, 0, 2, 2, 1, 0, 2, 0, 3, 4, 1, 0)), // Am/F#
-        Triple(9, ChordQuality.MIN, 0) to listOf(v(-1, 3, 2, 2, 1, 0, 0, 4, 2, 3, 1, 0)), // Am/C
+        Triple(9, ChordQuality.MIN, 0) to listOf(v(-1, 3, 2, 2, 1, 0, 0, 3, 2, 4, 1, 0)), // Am/C
         Triple(9, ChordQuality.MIN7, 7) to listOf(v(3, 0, 2, 0, 1, 0, 3, 0, 2, 0, 1, 0)), // Am7/G
         // B 계열
         Triple(11, ChordQuality.MIN, 9) to listOf(v(-1, 0, 4, 4, 3, 2, 0, 0, 3, 4, 2, 1)), // Bm/A

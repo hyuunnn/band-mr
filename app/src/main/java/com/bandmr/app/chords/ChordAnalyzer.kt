@@ -408,6 +408,10 @@ internal class ChordAnalyzer(
             return if (bestProb >= minProb && bestProb >= rootProb * minRatio) bestBass else null
         }
 
+        private data class FrameRun(val startIdx: Int, val endIdx: Int, val chordId: Int) {
+            val length: Int get() = endIdx - startIdx
+        }
+
         /**
          * 프레임별 로짓 `[frames × 170]`을 3프레임 이동평균으로 안정화한 뒤
          * argmax → 짧은 잡음 구간 병합 → [ChordSegment] 목록으로 변환한다.
@@ -419,7 +423,8 @@ internal class ChordAnalyzer(
         ): List<ChordSegment> {
             if (frameCount <= 0 || totalAudioFrames <= 0L) return emptyList()
             val rawIds = smoothAndArgmaxBaseIds(logits, frameCount)
-            return absorbGlitchesAndBuildSegments(rawIds, frameCount, totalAudioFrames)
+            val runs = absorbGlitchRuns(rawIds, 0, frameCount)
+            return runsToSegments(runs, frameCount, totalAudioFrames)
         }
 
         /**
@@ -433,22 +438,47 @@ internal class ChordAnalyzer(
             totalAudioFrames: Long,
         ): List<ChordSegment> {
             if (frameCount <= 0 || totalAudioFrames <= 0L) return emptyList()
+            // 1) 본코드(170종)만으로 먼저 짧은 튐을 흡수해 기본 코드 구간을 확정한다.
+            //    슬래시 베이스를 먼저 합치면 베이스가 움직이는 3~5프레임 코드가 이웃 코드에 통째로 먹힌다.
             val baseIds = smoothAndArgmaxBaseIds(fusedLogits, frameCount)
+            val baseRuns = absorbGlitchRuns(baseIds, 0, frameCount)
+
+            // 2) 확정된 각 본코드 구간 내부에서만 슬래시 베이스를 판정·정리한다.
             val smoothedBass = FloatArray(CNN_BASS_CLASSES)
-            val rawIds = IntArray(frameCount) { f ->
-                val baseId = baseIds[f]
-                val sym = ChordSymbol.fromBtcId(baseId) ?: return@IntArray baseId
-                val prev = (f - 1).coerceAtLeast(0)
-                val next = (f + 1).coerceAtMost(frameCount - 1)
-                for (b in 0 until CNN_BASS_CLASSES) {
-                    smoothedBass[b] = bassProbs[prev * CNN_BASS_CLASSES + b] * 0.25f +
-                        bassProbs[f * CNN_BASS_CLASSES + b] * 0.50f +
-                        bassProbs[next * CNN_BASS_CLASSES + b] * 0.25f
+            val finalRuns = ArrayList<FrameRun>(baseRuns.size)
+            for (baseRun in baseRuns) {
+                val sym = ChordSymbol.fromBtcId(baseRun.chordId)
+                if (sym == null) {
+                    appendMergedRun(finalRuns, baseRun.startIdx, baseRun.endIdx, baseRun.chordId)
+                    continue
                 }
-                val slashBass = resolveSlashBass(sym, smoothedBass)
-                ChordSymbol.encodeId(baseId, slashBass)
+                val lastInRun = baseRun.endIdx - 1
+                val packed = IntArray(baseRun.length) { offset ->
+                    val f = baseRun.startIdx + offset
+                    val prev = (f - 1).coerceAtLeast(baseRun.startIdx)
+                    val next = (f + 1).coerceAtMost(lastInRun)
+                    for (b in 0 until CNN_BASS_CLASSES) {
+                        smoothedBass[b] = bassProbs[prev * CNN_BASS_CLASSES + b] * 0.25f +
+                            bassProbs[f * CNN_BASS_CLASSES + b] * 0.50f +
+                            bassProbs[next * CNN_BASS_CLASSES + b] * 0.25f
+                    }
+                    val slashBass = resolveSlashBass(sym, smoothedBass)
+                    ChordSymbol.encodeId(baseRun.chordId, slashBass)
+                }
+                val subRuns = absorbGlitchRuns(packed, 0, packed.size)
+                // absorbGlitchRuns는 양옆 모두 MIN_SEGMENT_FRAMES 미만일 때 건너뛰므로,
+                // 본코드 구간 안에 남은 짧은 슬래시 조각은 기본 코드(루트 베이스)로 폴백해 깜빡임을 막는다.
+                for (sub in subRuns) {
+                    val chordId = if (sub.length < MIN_SEGMENT_FRAMES) baseRun.chordId else sub.chordId
+                    appendMergedRun(
+                        finalRuns,
+                        baseRun.startIdx + sub.startIdx,
+                        baseRun.startIdx + sub.endIdx,
+                        chordId,
+                    )
+                }
             }
-            return absorbGlitchesAndBuildSegments(rawIds, frameCount, totalAudioFrames)
+            return runsToSegments(finalRuns, frameCount, totalAudioFrames)
         }
 
         private fun smoothAndArgmaxBaseIds(logits: FloatArray, frameCount: Int): IntArray =
@@ -470,23 +500,19 @@ internal class ChordAnalyzer(
                 if (bestId == ChordSymbol.UNKNOWN_CHORD_ID) ChordSymbol.NO_CHORD_ID else bestId
             }
 
-        private fun absorbGlitchesAndBuildSegments(
-            rawIds: IntArray,
-            frameCount: Int,
-            totalAudioFrames: Long,
-        ): List<ChordSegment> {
-            data class Run(val startIdx: Int, val endIdx: Int, val chordId: Int) {
-                val length: Int get() = endIdx - startIdx
+        private fun appendMergedRun(target: ArrayList<FrameRun>, startIdx: Int, endIdx: Int, chordId: Int) {
+            val last = target.lastOrNull()
+            if (last != null && last.chordId == chordId) {
+                target[target.lastIndex] = last.copy(endIdx = endIdx)
+            } else {
+                target.add(FrameRun(startIdx, endIdx, chordId))
             }
-            var runs = ArrayList<Run>()
-            for (i in rawIds.indices) {
-                val id = rawIds[i]
-                val last = runs.lastOrNull()
-                if (last != null && last.chordId == id) {
-                    runs[runs.lastIndex] = last.copy(endIdx = i + 1)
-                } else {
-                    runs.add(Run(i, i + 1, id))
-                }
+        }
+
+        private fun absorbGlitchRuns(rawIds: IntArray, start: Int, end: Int): ArrayList<FrameRun> {
+            var runs = ArrayList<FrameRun>()
+            for (i in start until end) {
+                appendMergedRun(runs, i, i + 1, rawIds[i])
             }
 
             // 짧은 튐(MIN_SEGMENT_FRAMES 미만)을 충분한 길이의 인접 구간으로 흡수하고,
@@ -514,20 +540,21 @@ internal class ChordAnalyzer(
                     }
                 }
                 if (!changed) break
-                val merged = ArrayList<Run>(runs.size)
+                val merged = ArrayList<FrameRun>(runs.size)
                 for (i in runs.indices) {
                     val run = runs[i]
-                    val id = nextIds[i]
-                    val last = merged.lastOrNull()
-                    if (last != null && last.chordId == id) {
-                        merged[merged.lastIndex] = last.copy(endIdx = run.endIdx)
-                    } else {
-                        merged.add(Run(run.startIdx, run.endIdx, id))
-                    }
+                    appendMergedRun(merged, run.startIdx, run.endIdx, nextIds[i])
                 }
                 runs = merged
             }
+            return runs
+        }
 
+        private fun runsToSegments(
+            runs: List<FrameRun>,
+            frameCount: Int,
+            totalAudioFrames: Long,
+        ): List<ChordSegment> {
             val segments = ArrayList<ChordSegment>(runs.size)
             for (run in runs) {
                 val startFrame = (run.startIdx * HOP_44K).coerceAtMost(totalAudioFrames)
