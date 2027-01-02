@@ -117,7 +117,8 @@ private fun MeasureCell(
         runs.joinToString(", ") { it.label ?: "코드 없음" }
     }
 
-    val denseMeasure = runs.size >= 3
+    val hasNarrowBeat = measure.slots.size >= 4 && runs.any { it.span == 1 }
+    val denseMeasure = runs.size >= 3 || hasNarrowBeat
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -172,7 +173,7 @@ private fun MeasureCell(
                                 text = label,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 autoSize = TextAutoSize.StepBased(
-                                    minFontSize = if (runs.size >= 4) 7.sp else 8.sp,
+                                    minFontSize = if (measure.slots.size >= 4 || runs.size >= 4) 7.sp else 8.sp,
                                     maxFontSize = MaterialTheme.typography.labelMedium.fontSize,
                                     stepSize = 0.5.sp,
                                 ),

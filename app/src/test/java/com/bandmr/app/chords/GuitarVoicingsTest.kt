@@ -265,46 +265,87 @@ class GuitarVoicingsTest {
             ChordSymbol(11, ChordQuality.MIN7, 9), // Bm7/A
         )
 
+        val fullBarreSlashes = setOf(
+            ChordSymbol(11, ChordQuality.MIN, 6), // Bm/F# (풀 6현 바레)
+        )
         for (chord in slashChords) {
             val label = chord.format(false)
             val bass = chord.bass!!
-            assertTrue("$label 오픈 슬래시 사전에 있어야 함", GuitarVoicings.hasOpenSlashVoicing(chord))
+            if (chord in fullBarreSlashes) {
+                assertTrue("$label 풀 바레는 오픈 슬래시 가중치에서 제외되어야 함", !GuitarVoicings.hasOpenSlashVoicing(chord))
+            } else {
+                assertTrue("$label 오픈 슬래시 사전에 있어야 함", GuitarVoicings.hasOpenSlashVoicing(chord))
+            }
             val voicings = GuitarVoicings.forChord(chord)
             assertTrue("$label 보이싱 존재", voicings.isNotEmpty())
-            val first = voicings.first()
             val allowedPcs = chord.quality.intervals.mapTo(HashSet()) { PitchNames.normalize(chord.root + it) } + bass
-            val bassString = (0 until 6).first { first.frets[it] >= 0 }
-            val lowestPc = PitchNames.normalize(openStringPitches[bassString] + first.frets[bassString])
-            assertEquals("$label frets=${first.frets.contentToString()} 최저음이 베이스여야 함", bass, lowestPc)
-
-            val pressedFrets = ArrayList<Int>()
-            val fingerFrets = HashMap<Int, MutableSet<Int>>()
-            val fingerStrings = HashMap<Int, MutableList<Int>>()
-            for (s in 0 until 6) {
-                val f = first.frets[s]
-                val finger = first.fingers[s]
-                assertTrue("$label fret range", f in -1..15)
-                if (f <= 0) {
-                    assertEquals("$label s=$s fret=$f finger=0", 0, finger)
-                } else {
-                    assertTrue("$label s=$s fret=$f finger 1..4", finger in 1..4)
-                    pressedFrets.add(f)
-                    fingerFrets.getOrPut(finger) { HashSet() }.add(f)
-                    fingerStrings.getOrPut(finger) { ArrayList() }.add(s)
-                }
-                if (f >= 0) {
-                    val pc = PitchNames.normalize(openStringPitches[s] + f)
-                    assertTrue("$label s=${6 - s} f=$f pc=$pc not in $allowedPcs", pc in allowedPcs)
-                }
+            // 4화음의 완전5도(7)만 선택 생략 허용, 루트·3음/서스·6/7음·베이스는 모두 필수
+            val requiredPcs = (
+                chord.quality.intervals
+                    .filterNot { chord.quality.intervals.size >= 4 && it == 7 }
+                    .map { PitchNames.normalize(chord.root + it) } + bass
+                ).toHashSet()
+            // 슬래시 사전에 등록된 모든 보이싱(첫 번째 이후 대체 슬래시 포함)을 검증한다.
+            val slashOnlyVoicings = voicings.takeWhile { v ->
+                val s0 = (0 until 6).first { v.frets[it] >= 0 }
+                PitchNames.normalize(openStringPitches[s0] + v.frets[s0]) == bass
             }
-            if (pressedFrets.isNotEmpty()) {
-                assertTrue("$label span <= 4", pressedFrets.max() - pressedFrets.min() <= 4)
-            }
-            for ((finger, fretSet) in fingerFrets) {
-                assertEquals("$label finger $finger single fret", 1, fretSet.size)
-                if (fingerStrings[finger]!!.size > 1) {
-                    assertEquals("$label multi-string must be barre finger 1", 1, finger)
-                    assertEquals("$label barreFret match", fretSet.single(), first.barreFret)
+            assertTrue("$label 최저음이 베이스인 보이싱이 최소 1개 이상 있어야 함", slashOnlyVoicings.isNotEmpty())
+            for (v in slashOnlyVoicings) {
+                val soundedPcs = HashSet<Int>()
+                val pressedFrets = ArrayList<Int>()
+                val fingerFrets = HashMap<Int, MutableSet<Int>>()
+                val fingerStrings = HashMap<Int, MutableList<Int>>()
+                for (s in 0 until 6) {
+                    val f = v.frets[s]
+                    val finger = v.fingers[s]
+                    assertTrue("$label fret range", f in -1..15)
+                    if (f <= 0) {
+                        assertEquals("$label s=$s fret=$f finger=0", 0, finger)
+                    } else {
+                        assertTrue("$label s=$s fret=$f finger 1..4", finger in 1..4)
+                        pressedFrets.add(f)
+                        fingerFrets.getOrPut(finger) { HashSet() }.add(f)
+                        fingerStrings.getOrPut(finger) { ArrayList() }.add(s)
+                    }
+                    if (f >= 0) {
+                        val pc = PitchNames.normalize(openStringPitches[s] + f)
+                        assertTrue("$label s=${6 - s} f=$f pc=$pc not in $allowedPcs", pc in allowedPcs)
+                        soundedPcs += pc
+                    }
+                }
+                assertTrue(
+                    "$label frets=${v.frets.contentToString()} must sound all required pcs $requiredPcs (got $soundedPcs)",
+                    soundedPcs.containsAll(requiredPcs),
+                )
+                if (pressedFrets.isNotEmpty()) {
+                    assertTrue("$label span <= 4", pressedFrets.max() - pressedFrets.min() <= 4)
+                }
+                for ((finger, fretSet) in fingerFrets) {
+                    assertEquals("$label finger $finger single fret", 1, fretSet.size)
+                    val strings = fingerStrings[finger]!!
+                    if (strings.size > 1) {
+                        assertEquals("$label multi-string must be barre finger 1", 1, finger)
+                        assertEquals("$label barreFret match", fretSet.single(), v.barreFret)
+                        assertTrue(
+                            "$label barre range must cover all finger-1 strings $strings",
+                            strings.all { it in v.barreFromString..v.barreToString },
+                        )
+                    }
+                }
+                v.barreFret?.let { bf ->
+                    assertTrue("$label barre range 0..5", v.barreFromString in 0..5 && v.barreToString in 0..5)
+                    assertTrue("$label barreFrom < barreTo", v.barreFromString < v.barreToString)
+                    assertEquals("$label barreFrom fret == bf", bf, v.frets[v.barreFromString])
+                    var exactCount = 0
+                    for (s in v.barreFromString..v.barreToString) {
+                        assertTrue("$label barre string s=$s fret >= bf", v.frets[s] >= bf)
+                        if (v.frets[s] == bf) {
+                            assertEquals("$label barre string finger == 1", 1, v.fingers[s])
+                            exactCount++
+                        }
+                    }
+                    assertTrue("$label barre exactCount >= 2", exactCount >= 2)
                 }
             }
         }

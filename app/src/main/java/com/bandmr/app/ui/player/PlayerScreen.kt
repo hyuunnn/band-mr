@@ -1460,8 +1460,12 @@ private fun ChordChartSection(
         Locator.chordAnalysis.lastCommit.map { it[songId] }.distinctUntilChanged()
     }.collectAsState(initial = Locator.chordAnalysis.lastCommit.value[songId]).value
     val selectedChordModel by Locator.settings.chordModel.collectAsState(initial = null)
-    val chordModelStates by Locator.chordModels.states.collectAsState()
-    val chordModelState = selectedChordModel?.let { chordModelStates[it] }
+    val chordModelState = selectedChordModel?.let { model ->
+        key(model) {
+            val flow = remember { Locator.chordModels.states.map { it[model] }.distinctUntilChanged() }
+            flow.collectAsState(initial = Locator.chordModels.states.value[model]).value
+        }
+    }
 
     val analyzed = chordsLoaded && savedChords != null
     val chordCommitPending = isChordCommitPending(
@@ -1571,15 +1575,15 @@ private fun ChordChartEntryButton(
         !analyzing && !committing && otherTaskLabel == null
     val analyzedModel = ChordModel.findById(analyzedModelId)
     val modelChanged = analyzed && selectedModel != null && analyzedModel != null && analyzedModel != selectedModel
-    val modelLabel = selectedModel?.label ?: "코드 분석"
+    val modelLabel = selectedModel?.shortLabel ?: "코드 분석"
     val subtitle = when {
         analyzing -> "코드를 분석하고 있어요… ${(analyzeProgress * 100).roundToInt()}%"
         committing -> "분석 결과를 저장하고 있어요…"
         !chordsLoaded -> "코드 악보 정보를 불러오는 중…"
         checkingModel -> "코드 분석 모델을 확인하고 있어요…"
-        downloading != null -> "$modelLabel 다운로드 중… ${(downloading.progress * 100).roundToInt()}%"
+        downloading != null -> "$modelLabel 모델 다운로드 중… ${(downloading.progress * 100).roundToInt()}%"
         missingModel -> if (analyzed) {
-            "$modelLabel 모델이 설치되지 않았어요 · 이전 악보는 볼 수 있어요"
+            "$modelLabel 모델 미설치 · 이전 악보는 볼 수 있어요"
         } else {
             "$modelLabel 모델을 먼저 다운로드해 주세요"
         }
@@ -1595,7 +1599,7 @@ private fun ChordChartEntryButton(
             "앙상블로 다시 분석해 슬래시 코드 보기"
         }
         modelChanged -> if (keyLabel != null) {
-            "키 $keyLabel · $modelLabel 모델로 다시 분석할 수 있어요"
+            "키 $keyLabel · $modelLabel 모델로 다시 분석 가능"
         } else {
             "$modelLabel 모델로 다시 분석할 수 있어요"
         }

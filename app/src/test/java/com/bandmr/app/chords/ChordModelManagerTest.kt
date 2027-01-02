@@ -128,7 +128,7 @@ class ChordModelManagerTest {
     }
 
     @Test
-    fun `앙상블을 처음부터 받으면 BTC와 보조 모델을 모두 받고, BTC 삭제 시 둘 다 미설치가 된다`() = runTest {
+    fun `앙상블을 처음부터 받으면 BTC와 보조 모델을 모두 받고, BTC 삭제 시 고아 보조 파일도 함께 정리한다`() = runTest {
         val files = tmp.newFolder()
         val downloadedUrls = ArrayList<String>()
         val manager = ChordModelManager(
@@ -148,15 +148,17 @@ class ChordModelManagerTest {
         assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
         assertEquals(ModelState.Ready, manager.states.value[ChordModel.ENSEMBLE])
 
-        // 공유 BTC 삭제 시 앙상블도 실행 불가하므로 둘 다 NotDownloaded
+        // 공유 BTC 삭제 시 고아 보조 모델 파일까지 함께 삭제해 용량이 남지 않게 한다
         manager.delete(ChordModel.BTC_LARGE)
         assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
         assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
+        assertFalse(manager.btcFile.exists())
+        assertFalse(manager.cnnLstmFile.exists())
 
-        // BTC를 다시 받으면 남아 있던 보조 모델과 결합해 앙상블도 자동 복구된다
+        // BTC만 다시 받으면 단독만 Ready가 된다
         manager.download(ChordModel.BTC_LARGE)
         assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
-        assertEquals(ModelState.Ready, manager.states.value[ChordModel.ENSEMBLE])
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
     }
 
     @Test

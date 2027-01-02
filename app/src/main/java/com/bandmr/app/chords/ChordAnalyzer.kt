@@ -356,10 +356,9 @@ internal class ChordAnalyzer(
                         if (score > maxCnn) maxCnn = score
                     }
                 }
-                // UNKNOWN(168)은 CNN-LSTM에 없으므로 극소값, NO_CHORD(169)는 triad[0] (N) 사용
+                // UNKNOWN(168)은 CNN-LSTM에 없으므로 합산에서 제외하고, NO_CHORD(169)는 triad[0] (N) 사용
                 val pNoChord = cnnProbs[cnnBase + CNN_TRIAD_OFFSET].coerceAtLeast(LOG_EPS)
                 val noChordScore = ln(pNoChord)
-                cnnRaw[ChordSymbol.UNKNOWN_CHORD_ID] = -30f
                 cnnRaw[ChordSymbol.NO_CHORD_ID] = noChordScore
                 if (noChordScore > maxCnn) maxCnn = noChordScore
 
@@ -399,6 +398,8 @@ internal class ChordAnalyzer(
                 }
             }
             if (bestBass !in 0..11 || bestBass == chord.root) return null
+            val noBassProb = bassProbs[offset]
+            if (bestProb <= noBassProb) return null
             val rootProb = bassProbs[offset + 1 + chord.root].coerceAtLeast(0f)
             val interval = PitchNames.normalize(bestBass - chord.root)
             val isChordTone = interval in chord.quality.intervals

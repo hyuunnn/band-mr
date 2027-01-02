@@ -303,12 +303,19 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     }
 
     pendingDeleteChord?.let { model ->
-        val inUsePrefix = if (model == currentChordModel) "현재 사용 중인 모델입니다. " else ""
+        val inUse = model == currentChordModel ||
+            (model == ChordModel.BTC_LARGE && currentChordModel == ChordModel.ENSEMBLE)
+        val inUsePrefix = if (inUse) "현재 사용 중인 모델입니다. " else ""
         val keptNotice = when {
-            model == ChordModel.ENSEMBLE ->
-                "${inUsePrefix}앙상블용 보조 모델(약 10 MB)만 삭제되며, BTC 단독 모델과 이미 분석해 저장한 곡별 코드 악보는 유지됩니다."
+            model == ChordModel.ENSEMBLE -> if (inUse) {
+                "${inUsePrefix}삭제하면 다른 모델을 선택하거나 약 10 MB를 다시 다운로드해야 합니다. " +
+                    "BTC 단독 모델과 이미 분석해 저장한 곡별 코드 악보는 유지됩니다."
+            } else {
+                "앙상블용 보조 모델(약 10 MB)만 삭제되며, BTC 단독 모델과 이미 분석해 저장한 곡별 코드 악보는 유지됩니다."
+            }
             chordStates[ChordModel.ENSEMBLE] == ModelState.Ready ->
-                "${inUsePrefix}이 모델은 앙상블에서도 함께 사용합니다. 삭제하면 단독과 앙상블 모두 약 ${model.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
+                "${inUsePrefix}이 모델은 앙상블에서도 함께 사용합니다. 삭제하면 앙상블 보조 모델도 함께 정리되며, " +
+                    "다시 쓰려면 단독 약 ${model.approxSizeMb} MB 또는 앙상블 약 ${ChordModel.ENSEMBLE.approxSizeMb} MB를 다운로드해야 합니다. " +
                     "이미 분석해 저장한 곡별 코드 악보는 유지됩니다."
             else ->
                 "${inUsePrefix}이 모델로 다시 코드를 분석하려면 약 ${model.approxSizeMb} MB를 다시 다운로드해야 합니다. " +

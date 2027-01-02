@@ -415,7 +415,9 @@ object GuitarVoicings {
         ),
         Triple(9, ChordQuality.MAJ, 4) to listOf(v(0, 0, 2, 2, 2, 0, 0, 0, 1, 2, 3, 0)), // A/E
         Triple(9, ChordQuality.MAJ, 7) to listOf(v(3, 0, 2, 2, 2, 0, 4, 0, 1, 2, 3, 0)), // A/G
-        Triple(9, ChordQuality.DOM7, 1) to listOf(v(-1, 4, 2, 0, 2, 0, 0, 4, 1, 0, 2, 0)), // A7/C#
+        Triple(9, ChordQuality.DOM7, 1) to listOf(
+            v(-1, 4, 2, 2, 2, 3, 0, 4, 1, 1, 1, 2, barreFret = 2, barreFrom = 2, barreTo = 4), // A7/C#
+        ),
         Triple(9, ChordQuality.DOM7, 7) to listOf(v(3, 0, 2, 0, 2, 0, 3, 0, 1, 0, 2, 0)), // A7/G
         Triple(9, ChordQuality.MIN, 4) to listOf(v(0, 0, 2, 2, 1, 0, 0, 0, 2, 3, 1, 0)), // Am/E
         Triple(9, ChordQuality.MIN, 7) to listOf(v(3, 0, 2, 2, 1, 0, 4, 0, 2, 3, 1, 0)), // Am/G
@@ -427,17 +429,18 @@ object GuitarVoicings {
         Triple(11, ChordQuality.MIN, 6) to listOf(
             v(2, 2, 4, 4, 3, 2, 1, 1, 3, 4, 2, 1, barreFret = 2, barreFrom = 0, barreTo = 5), // Bm/F#
         ),
-        Triple(11, ChordQuality.MIN7, 9) to listOf(v(-1, 0, 4, 2, 3, 2, 0, 0, 4, 1, 3, 2)), // Bm7/A
+        Triple(11, ChordQuality.MIN7, 9) to listOf(v(-1, 0, 0, 2, 0, 2, 0, 0, 0, 1, 0, 2)), // Bm7/A
     )
 
     private val OPEN_STRING_PITCHES = intArrayOf(4, 9, 2, 7, 11, 4) // E, A, D, G, B, e
 
     private val cache = HashMap<Int, List<GuitarVoicing>>()
 
-    /** 해당 슬래시 코드가 오픈 포지션 사전에 등록돼 있는지 여부(카포 추천 가중치용). */
+    /** 해당 슬래시 코드가 오픈 포지션(풀 바레 제외) 사전에 등록돼 있는지 여부(카포 추천 가중치용). */
     fun hasOpenSlashVoicing(chord: ChordSymbol): Boolean {
         val bass = chord.bass ?: return false
-        return Triple(chord.root, chord.quality, bass) in SLASH_OPEN_LIBRARY
+        val voicings = SLASH_OPEN_LIBRARY[Triple(chord.root, chord.quality, bass)] ?: return false
+        return voicings.any { it.barreFret == null || it.barreToString - it.barreFromString <= 2 }
     }
 
     /** 해당 코드의 연주 가능한 6현 보이싱 목록(가장 치기 쉬운 순). */
@@ -476,11 +479,6 @@ object GuitarVoicings {
             if (base.barreFret != null) continue // 바레 보이싱은 임의 변형 시 운지 충돌 위험이 크므로 제외
             val firstSounded = base.frets.indexOfFirst { it >= 0 }
             if (firstSounded < 0) continue
-            val existingLowestPitch = PitchNames.normalize(OPEN_STRING_PITCHES[firstSounded] + base.frets[firstSounded])
-            if (existingLowestPitch == bass) {
-                adapted.add(base)
-                continue
-            }
             // 기존 보이싱 위쪽(더 낮은 번호의 현, 즉 6현 또는 5현)에 베이스 음을 개방현 또는 자연스러운 운지로 추가
             for (bassString in 0 until minOf(firstSounded, 2)) {
                 val fret = PitchNames.normalize(bass - OPEN_STRING_PITCHES[bassString])

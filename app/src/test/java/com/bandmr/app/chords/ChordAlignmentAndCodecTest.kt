@@ -515,6 +515,14 @@ class ChordAlignmentAndCodecTest {
         }
         assertEquals(11, ChordAnalyzer.resolveSlashBass(gSym, gOverBProbs))
 
+        // no-bass(N, 인덱스 0) 확률이 더 높으면 구성음 전위여도 슬래시를 채택하지 않는다
+        val noBassDominant = FloatArray(ChordAnalyzer.CNN_BASS_CLASSES) { 0.01f }.apply {
+            this[0] = 0.50f
+            this[1 + 11] = 0.46f
+            this[1 + 7] = 0.02f
+        }
+        assertEquals(null, ChordAnalyzer.resolveSlashBass(gSym, noBassDominant))
+
         val weakPassingProbs = FloatArray(ChordAnalyzer.CNN_BASS_CLASSES) { 0.01f }.apply {
             this[1 + 7] = 0.48f // G (Am 트라이어드 비구성음 -> 0.55 미만이라 기각)
             this[1 + 9] = 0.25f

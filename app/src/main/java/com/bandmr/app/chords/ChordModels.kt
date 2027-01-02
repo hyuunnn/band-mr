@@ -29,18 +29,21 @@ private const val RELEASE_BASE = "https://github.com/hyuunnn/band-mr/releases/do
 internal enum class ChordModel(
     val id: String,
     val label: String,
+    val shortLabel: String,
     val description: String,
     val approxSizeMb: Int,
 ) {
     BTC_LARGE(
         id = "chordmini_btc_170",
         label = "ChordMini BTC 170종 (단독)",
+        shortLabel = "BTC 단독",
         description = "빠르고 가볍게 170종 코드와 원곡 키를 분석해요",
         approxSizeMb = 12,
     ),
     ENSEMBLE(
         id = "chord_ensemble_v1",
         label = "BTC + CNN-LSTM 앙상블 (슬래시 코드)",
+        shortLabel = "앙상블",
         description = "BTC 170종과 CNN-LSTM 5-Fold를 함께 사용해 슬래시 코드(G/B, D/F♯ 등)와 코드 정확도를 높여요",
         approxSizeMb = 22,
     );
@@ -89,17 +92,6 @@ internal class ChordModelManager internal constructor(
     internal val cnnLstmFile: File = File(File(folder, CNN_LSTM_DIR), CNN_LSTM_FILE_NAME)
     internal val cnnLstmMarker: File = File(cnnLstmFile.parentFile, ModelManager.SHA_MARKER)
     private val cnnLstmPartial: File = File(cacheDir, "chord_${CNN_LSTM_DIR}.tmp")
-
-    /** 테스트 및 호환 헬퍼: 모델의 대표 ONNX 파일. */
-    internal fun modelFile(model: ChordModel): File = when (model) {
-        ChordModel.BTC_LARGE -> btcFile
-        ChordModel.ENSEMBLE -> cnnLstmFile
-    }
-
-    internal fun shaMarker(model: ChordModel): File = when (model) {
-        ChordModel.BTC_LARGE -> btcMarker
-        ChordModel.ENSEMBLE -> cnnLstmMarker
-    }
 
     private fun requiredFilesExist(model: ChordModel): Boolean = when (model) {
         ChordModel.BTC_LARGE -> btcFile.isFile
@@ -274,9 +266,13 @@ internal class ChordModelManager internal constructor(
         withContext(ioDispatcher) {
             when (model) {
                 ChordModel.BTC_LARGE -> {
+                    // BTC를 지우면 앙상블도 실행할 수 없으므로 고아 파일이 남지 않게 보조 모델도 함께 정리한다.
                     btcMarker.delete()
                     btcFile.delete()
                     btcPartial.delete()
+                    cnnLstmMarker.delete()
+                    cnnLstmFile.delete()
+                    cnnLstmPartial.delete()
                 }
                 ChordModel.ENSEMBLE -> {
                     cnnLstmMarker.delete()
