@@ -85,16 +85,16 @@ object GuitarVoicings {
             v(-1, 3, 2, 0, 0, 0, 0, 3, 2, 0, 0, 0),
         ),
         (0 to ChordQuality.MAJ6) to listOf(
-            v(-1, 3, 2, 2, 1, 0, 0, 4, 2, 3, 1, 0),
+            v(-1, 3, 2, 2, 1, 0, 0, 3, 2, 4, 1, 0),
         ),
         (0 to ChordQuality.SUS2) to listOf(
-            v(-1, 3, 0, 0, 1, 3, 0, 2, 0, 0, 1, 4),
+            v(-1, 3, 0, 0, 1, 3, 0, 3, 0, 0, 1, 4),
         ),
         (0 to ChordQuality.SUS4) to listOf(
             v(-1, 3, 3, 0, 1, 1, 0, 3, 4, 0, 1, 1, barreFret = 1, barreFrom = 4, barreTo = 5),
         ),
         (0 to ChordQuality.AUG) to listOf(
-            v(-1, 3, 2, 1, 1, 0, 0, 4, 3, 1, 2, 0),
+            v(-1, 3, 2, 1, 1, 0, 0, 3, 2, 1, 1, 0, barreFret = 1, barreFrom = 3, barreTo = 4),
         ),
 
         // D (2)
@@ -184,7 +184,7 @@ object GuitarVoicings {
             v(0, 1, 0, 0, 3, 0, 0, 1, 0, 0, 3, 0),
         ),
         (4 to ChordQuality.AUG) to listOf(
-            v(0, 3, 2, 1, 1, 0, 0, 4, 3, 1, 2, 0),
+            v(0, 3, 2, 1, 1, 0, 0, 3, 2, 1, 1, 0, barreFret = 1, barreFrom = 3, barreTo = 4),
         ),
 
         // F (5)
@@ -214,7 +214,7 @@ object GuitarVoicings {
             v(3, 2, 0, 0, 0, 1, 3, 2, 0, 0, 0, 1),
         ),
         (7 to ChordQuality.MAJ7) to listOf(
-            v(3, 2, 0, 0, 0, 2, 3, 1, 0, 0, 0, 2),
+            v(3, 2, 0, 0, 0, 2, 2, 1, 0, 0, 0, 3),
         ),
         (7 to ChordQuality.MAJ6) to listOf(
             v(3, 2, 0, 0, 0, 0, 2, 1, 0, 0, 0, 0),
@@ -264,7 +264,7 @@ object GuitarVoicings {
             v(-1, 0, 1, 0, 1, -1, 0, 0, 1, 0, 2, 0),
         ),
         (9 to ChordQuality.AUG) to listOf(
-            v(-1, 0, 3, 2, 2, 1, 0, 0, 4, 2, 3, 1),
+            v(-1, 0, 3, 2, 2, 1, 0, 0, 3, 2, 4, 1),
         ),
 
         // Bb (10)
@@ -311,7 +311,7 @@ object GuitarVoicings {
         ),
         ChordQuality.MINMAJ7 to listOf(
             MovableShape(4, intArrayOf(0, 2, 1, 0, 0, 0), intArrayOf(1, 3, 2, 1, 1, 1), barreFrom = 0),
-            MovableShape(9, intArrayOf(-1, 0, 2, 1, 1, 0), intArrayOf(0, 1, 4, 2, 3, 1), barreFrom = 1),
+            MovableShape(9, intArrayOf(-1, 0, 2, 1, 1, 0), intArrayOf(0, 1, 3, 2, 4, 1), barreFrom = 1),
         ),
         ChordQuality.MAJ6 to listOf(
             MovableShape(5, intArrayOf(1, -1, 0, 2, 1, -1), intArrayOf(2, 0, 1, 4, 3, 0), barreFrom = null),
@@ -343,7 +343,7 @@ object GuitarVoicings {
         ),
         ChordQuality.AUG to listOf(
             MovableShape(11, intArrayOf(-1, 2, 1, 0, 0, -1), intArrayOf(0, 3, 2, 1, 1, 0), barreFrom = 3, barreTo = 4),
-            MovableShape(4, intArrayOf(-1, -1, 2, 1, 1, 0), intArrayOf(0, 0, 4, 2, 3, 1), barreFrom = null),
+            MovableShape(4, intArrayOf(-1, -1, 2, 1, 1, 0), intArrayOf(0, 0, 3, 2, 4, 1), barreFrom = null),
         ),
     )
 
@@ -375,7 +375,7 @@ object GuitarVoicings {
         ),
         Triple(2, ChordQuality.DOM7, 6) to listOf(v(2, 0, 0, 2, 1, 2, 2, 0, 0, 3, 1, 4)), // D7/F#
         // E 계열
-        Triple(4, ChordQuality.MAJ, 8) to listOf(v(4, -1, 2, 4, 0, 0, 2, 0, 1, 3, 0, 0)), // E/G#
+        Triple(4, ChordQuality.MAJ, 8) to listOf(v(4, -1, 2, 4, 0, 0, 3, 0, 1, 4, 0, 0)), // E/G#
         Triple(4, ChordQuality.MAJ, 11) to listOf(v(-1, 2, 2, 1, 0, 0, 0, 2, 3, 1, 0, 0)), // E/B
         Triple(4, ChordQuality.DOM7, 8) to listOf(v(4, -1, 0, 4, 3, 0, 2, 0, 0, 3, 1, 0)), // E7/G#
         Triple(4, ChordQuality.MIN, 7) to listOf(v(3, 2, 2, 0, 0, 0, 3, 1, 2, 0, 0, 0)), // Em/G
@@ -420,7 +420,7 @@ object GuitarVoicings {
             v(3, 0, 2, 2, 2, 0, 2, 0, 1, 1, 1, 0, barreFret = 2, barreFrom = 2, barreTo = 4), // A/G
         ),
         Triple(9, ChordQuality.DOM7, 1) to listOf(
-            v(-1, 4, 2, 2, 2, 3, 0, 4, 1, 1, 1, 2, barreFret = 2, barreFrom = 2, barreTo = 4), // A7/C#
+            v(-1, 4, 5, 0, 5, 5, 0, 1, 2, 0, 3, 4), // A7/C#
         ),
         Triple(9, ChordQuality.DOM7, 7) to listOf(v(3, 0, 2, 0, 2, 0, 3, 0, 1, 0, 2, 0)), // A7/G
         Triple(9, ChordQuality.MIN, 4) to listOf(v(0, 0, 2, 2, 1, 0, 0, 0, 2, 3, 1, 0)), // Am/E
@@ -474,8 +474,8 @@ object GuitarVoicings {
     }
 
     /**
-     * 오픈 사전에 없는 슬래시 코드는 기본 보이싱의 6현·5현에 베이스 음을 자연스럽게 배치할 수 있을 때만
-     * (프렛 폭 ≤ 4, 손가락 수 ≤ 4, 프렛 오름차순 손가락 배치) 슬래시 보이싱을 생성한다.
+     * 오픈 사전에 없는 슬래시 코드는 오픈/로우 포지션 기본 보이싱의 6현·5현에 베이스 음을 자연스럽게 배치할 수 있을 때만
+     * (개방현 인접 뮤트 갭 없음, 프렛 ≤ 3, 프렛 폭 ≤ 2, 손가락 ≤ 4, 저음현 역교차 없음) 슬래시 보이싱을 생성한다.
      */
     private fun adaptBassVoicings(baseVoicings: List<GuitarVoicing>, bass: Int): List<GuitarVoicing> {
         val adapted = ArrayList<GuitarVoicing>()
@@ -483,13 +483,17 @@ object GuitarVoicings {
             if (base.barreFret != null) continue // 바레 보이싱은 임의 변형 시 운지 충돌 위험이 크므로 제외
             val firstSounded = base.frets.indexOfFirst { it >= 0 }
             if (firstSounded < 0) continue
+            val baseMaxFret = base.frets.filter { it > 0 }.maxOrNull() ?: 0
+            if (baseMaxFret > 4) continue // 하이 포지션 이동식 코드에 개방/로우 베이스를 억지로 붙이지 않는다.
             // 기존 보이싱 위쪽(더 낮은 번호의 현, 즉 6현 또는 5현)에 베이스 음을 개방현 또는 자연스러운 운지로 추가
             for (bassString in 0 until minOf(firstSounded, 2)) {
                 val fret = PitchNames.normalize(bass - OPEN_STRING_PITCHES[bassString])
-                if (fret > 4) continue
+                if (fret > 3) continue
                 val newFrets = base.frets.copyOf()
                 newFrets[bassString] = fret
                 if (fret == 0) {
+                    // 6현 개방 바로 옆 5현이 뮤트(-1)이면 스트로크 시 왼손 뮤트가 불가능하므로 제외한다.
+                    if (firstSounded - bassString > 1) continue
                     adapted.add(GuitarVoicing(newFrets, base.fingers.copyOf()))
                     break
                 }
@@ -497,7 +501,7 @@ object GuitarVoicings {
                 if (pressed.size > 4) continue
                 val minFret = pressed.minOf { newFrets[it] }
                 val maxFret = pressed.maxOf { newFrets[it] }
-                if (maxFret - minFret > 3) continue
+                if (maxFret - minFret > 2) continue
                 // 베이스 현과 멀리 떨어진 고음 현이 같은 프렛을 공유하면 손가락이 꼬이므로 제외한다(예: 6현 1프렛 + 2현 1프렛).
                 if (pressed.any { it != bassString && newFrets[it] == fret && kotlin.math.abs(it - bassString) > 1 }) {
                     continue
@@ -506,6 +510,11 @@ object GuitarVoicings {
                 val newFingers = IntArray(6)
                 val ordered = pressed.sortedWith(compareBy<Int> { newFrets[it] }.thenBy { it })
                 ordered.forEachIndexed { idx, s -> newFingers[s] = idx + 1 }
+                val bassFinger = newFingers[bassString]
+                // 새끼손가락(4) 저음현 역교차, 약지(3)-중지(2) 역교차, 4손가락 중지(2)-검지(1) 교차를 차단한다.
+                if (bassFinger == 4) continue
+                if (bassFinger == 3 && pressed.any { it >= 3 && newFingers[it] == 2 }) continue
+                if (bassFinger == 2 && pressed.size >= 4 && pressed.any { it >= 3 && newFingers[it] == 1 }) continue
                 adapted.add(GuitarVoicing(newFrets, newFingers))
                 break
             }

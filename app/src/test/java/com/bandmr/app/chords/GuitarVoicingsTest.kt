@@ -354,35 +354,65 @@ class GuitarVoicingsTest {
         val exotic = ChordSymbol(6, ChordQuality.MAJ, bass = 10)
         assertTrue(GuitarVoicings.forChord(exotic).isNotEmpty())
 
-        // 자동 베이스 적응(adaptBassVoicings)으로 생성된 모든 슬래시 보이싱은 프렛 오름차순 손가락 배치를 지켜야 한다.
-        val nonLibrarySlashes = listOf(
-            ChordSymbol(0, ChordQuality.MAJ, 5), // C/F
-            ChordSymbol(2, ChordQuality.MAJ, 5), // D/F
-            ChordSymbol(9, ChordQuality.MIN, 5), // Am/F
-            ChordSymbol(2, ChordQuality.MIN, 11), // Dm/B
-            ChordSymbol(4, ChordQuality.MAJ, 9), // E/A
-            ChordSymbol(7, ChordQuality.MAJ, 4), // G/E
-            ChordSymbol(2, ChordQuality.DOM7, 9), // D7/A
+        // 교정된 대표 오픈/이동식/슬래시 운지 회귀 확인
+        assertArrayEquals(
+            intArrayOf(2, 1, 0, 0, 0, 3),
+            GuitarVoicings.forChord(ChordSymbol(7, ChordQuality.MAJ7)).first().fingers,
         )
-        for (chord in nonLibrarySlashes) {
-            val label = chord.format(false)
-            val voicings = GuitarVoicings.forChord(chord)
-            assertTrue("$label 보이싱 존재", voicings.isNotEmpty())
-            val first = voicings.first()
-            val bassString = (0 until 6).first { first.frets[it] >= 0 }
-            val lowestPc = PitchNames.normalize(openStringPitches[bassString] + first.frets[bassString])
-            if (lowestPc == chord.bass && first.barreFret == null) {
-                // 자동 생성된 슬래시 보이싱은 높은 번호 손가락이 더 낮은 프렛에 역순 배치되면 안 된다.
-                val fingerToFret = (0 until 6)
-                    .filter { first.frets[it] > 0 }
-                    .map { first.fingers[it] to first.frets[it] }
-                for ((fA, fretA) in fingerToFret) {
-                    for ((fB, fretB) in fingerToFret) {
-                        if (fA < fB) {
-                            assertTrue(
-                                "$label frets=${first.frets.contentToString()} fingers=${first.fingers.contentToString()} 역순 운지",
-                                fretA <= fretB,
-                            )
+        assertArrayEquals(
+            intArrayOf(0, 3, 2, 4, 1, 0),
+            GuitarVoicings.forChord(ChordSymbol(0, ChordQuality.MAJ6)).first().fingers,
+        )
+        assertArrayEquals(
+            intArrayOf(0, 0, 3, 2, 4, 1),
+            GuitarVoicings.forChord(ChordSymbol(9, ChordQuality.AUG)).first().fingers,
+        )
+        assertArrayEquals(
+            intArrayOf(0, 1, 2, 0, 3, 4),
+            GuitarVoicings.forChord(ChordSymbol(9, ChordQuality.DOM7, bass = 1)).first().fingers, // A7/C#
+        )
+
+        // 168코드 × 11베이스 전수 검사: 자동 생성(adaptBassVoicings) 슬래시 보이싱은
+        // 하이 포지션·인접 개방 뮤트 갭·새끼손가락 저음현 역교차·역순 프렛 배치를 만들지 않는다.
+        val librarySet = slashChords.toHashSet()
+        for (id in 0 until ChordSymbol.VALID_CHORD_COUNT) {
+            val base = ChordSymbol.fromBtcId(id)!!
+            val baseVoicingFrets = GuitarVoicings.forChord(base).map { it.frets.toList() }.toHashSet()
+            for (bass in 0 until 12) {
+                if (bass == base.root) continue
+                val chord = ChordSymbol(base.root, base.quality, bass)
+                if (chord in librarySet) continue
+                val label = chord.format(false)
+                val voicings = GuitarVoicings.forChord(chord)
+                assertTrue("$label 보이싱 존재", voicings.isNotEmpty())
+                for (v in voicings) {
+                    if (v.frets.toList() in baseVoicingFrets) continue
+                    val bassString = (0 until 6).first { v.frets[it] >= 0 }
+                    val lowestPc = PitchNames.normalize(openStringPitches[bassString] + v.frets[bassString])
+                    assertEquals("$label 자동 생성 슬래시 최저음은 베이스여야 함", bass, lowestPc)
+                    val pressed = (0 until 6).filter { v.frets[it] > 0 }
+                    val maxFret = pressed.maxOfOrNull { v.frets[it] } ?: 0
+                    assertTrue("$label 하이 포지션($maxFret)에 자동 베이스 부착 금지", maxFret <= 4)
+                    if (v.frets[bassString] == 0) {
+                        assertTrue(
+                            "$label 개방 베이스 옆 뮤트 갭 금지: ${v.frets.contentToString()}",
+                            v.frets[bassString + 1] >= 0,
+                        )
+                    } else {
+                        assertTrue(
+                            "$label 자동 베이스 새끼손가락(4) 저음현 역교차 금지: ${v.fingers.contentToString()}",
+                            v.fingers[bassString] != 4,
+                        )
+                        val fingerToFret = pressed.map { v.fingers[it] to v.frets[it] }
+                        for ((fA, fretA) in fingerToFret) {
+                            for ((fB, fretB) in fingerToFret) {
+                                if (fA < fB) {
+                                    assertTrue(
+                                        "$label 역순 운지: frets=${v.frets.contentToString()} fingers=${v.fingers.contentToString()}",
+                                        fretA <= fretB,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
