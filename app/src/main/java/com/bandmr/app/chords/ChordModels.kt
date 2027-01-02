@@ -137,34 +137,34 @@ internal class ChordModelManager internal constructor(
 
     /**
      * 상태가 Ready인데 필요한 모델 파일이 사라진 경우 실제 상태(NotDownloaded)로 되돌리고
-     * 다운로드 가능 여부를 반환한다.
-     * 다른 작업이 상태를 바꾼 뒤에는 덮어쓰지 않도록 현재 상태가 여전히 Ready일 때만 전이한다.
+     * 대상 모델이 여전히 사용 가능(Ready)한지 반환한다.
+     * update 람다 안에서 현재 Ready 상태와 파일 존재를 함께 확인해 동시 승격과의 경쟁을 막는다.
      */
     fun reconcileDownloadState(model: ChordModel): Boolean {
-        val exists = requiredFilesExist(model)
-        if (!exists) {
-            val invalidated = LinkedHashSet<ChordModel>()
-            _states.update { states ->
-                invalidated.clear()
-                var next = states
-                if (next[model] == ModelState.Ready) {
-                    next = next + (model to ModelState.NotDownloaded)
-                    invalidated += model
-                }
-                if (!btcFile.isFile && next[ChordModel.BTC_LARGE] == ModelState.Ready) {
-                    next = next + (ChordModel.BTC_LARGE to ModelState.NotDownloaded)
-                    invalidated += ChordModel.BTC_LARGE
-                }
-                if ((!btcFile.isFile || !cnnLstmFile.isFile) && next[ChordModel.ENSEMBLE] == ModelState.Ready) {
+        var ready = false
+        val invalidated = LinkedHashSet<ChordModel>()
+        _states.update { states ->
+            invalidated.clear()
+            var next = states
+            val checkBtc = states[ChordModel.BTC_LARGE] == ModelState.Ready ||
+                states[ChordModel.ENSEMBLE] == ModelState.Ready
+            val btcExists = if (checkBtc) btcFile.isFile else false
+            if (states[ChordModel.BTC_LARGE] == ModelState.Ready && !btcExists) {
+                next = next + (ChordModel.BTC_LARGE to ModelState.NotDownloaded)
+                invalidated += ChordModel.BTC_LARGE
+            }
+            if (states[ChordModel.ENSEMBLE] == ModelState.Ready) {
+                val cnnExists = if (btcExists) cnnLstmFile.isFile else false
+                if (!btcExists || !cnnExists) {
                     next = next + (ChordModel.ENSEMBLE to ModelState.NotDownloaded)
                     invalidated += ChordModel.ENSEMBLE
                 }
-                next
             }
-            if (invalidated.isNotEmpty()) onModelsChanged(invalidated)
-            return false
+            ready = next[model] == ModelState.Ready
+            next
         }
-        return _states.value[model] == ModelState.Ready
+        if (invalidated.isNotEmpty()) onModelsChanged(invalidated)
+        return ready
     }
 
     suspend fun requireFiles(model: ChordModel): ChordModelFiles {
@@ -187,7 +187,6 @@ internal class ChordModelManager internal constructor(
         if (job != null) activeDownloads[model] = job
         val btcWasReady = _states.value[ChordModel.BTC_LARGE] == ModelState.Ready
         setState(model, ModelState.Downloading(0f))
-        var promoted = false
         var btcPromoted = false
         var btcChanged = false
         var ensemblePromoted = false
@@ -253,12 +252,10 @@ internal class ChordModelManager internal constructor(
                         }
                         if (cnnValid) ensemblePromoted = true
                     }
-                    promoted = true
                 }
             }
             syncStatesAfterDownload(
                 model = model,
-                promoted = promoted,
                 btcPromoted = btcPromoted,
                 btcChanged = btcChanged,
                 ensemblePromoted = ensemblePromoted,
@@ -267,7 +264,6 @@ internal class ChordModelManager internal constructor(
         } catch (cancelled: CancellationException) {
             syncStatesAfterDownload(
                 model = model,
-                promoted = promoted,
                 btcPromoted = btcPromoted,
                 btcChanged = btcChanged,
                 ensemblePromoted = ensemblePromoted,
@@ -277,7 +273,6 @@ internal class ChordModelManager internal constructor(
         } catch (failure: Throwable) {
             syncStatesAfterDownload(
                 model = model,
-                promoted = promoted,
                 btcPromoted = btcPromoted,
                 btcChanged = btcChanged,
                 ensemblePromoted = ensemblePromoted,
@@ -291,7 +286,6 @@ internal class ChordModelManager internal constructor(
 
     private fun syncStatesAfterDownload(
         model: ChordModel,
-        promoted: Boolean,
         btcPromoted: Boolean,
         btcChanged: Boolean,
         ensemblePromoted: Boolean,
@@ -303,7 +297,7 @@ internal class ChordModelManager internal constructor(
             setState(ChordModel.BTC_LARGE, ModelState.Ready)
             readyModels += ChordModel.BTC_LARGE
             if (btcChanged) changedModels += ChordModel.BTC_LARGE
-        } else if (model != ChordModel.BTC_LARGE && !btcFile.isFile) {
+        } else if (!btcFile.isFile) {
             reconcileDownloadState(ChordModel.BTC_LARGE)
         }
 
@@ -312,17 +306,22 @@ internal class ChordModelManager internal constructor(
             readyModels += ChordModel.ENSEMBLE
             changedModels += ChordModel.ENSEMBLE
         } else if (model == ChordModel.BTC_LARGE && btcPromoted && !cnnLstmFile.isFile) {
-            // 이전 BTC 단계 실패로 남아 있던 앙상블 Failed 상태는 공유 BTC가 복구됐으면 미설치로 정리한다.
+            // 이전 BTC 단계 실패로 남아 있던 앙상블 Failed 상태나 손상·유실된 보조 파일의 Ready 상태를 미설치로 정리한다.
+            var ensembleWasReady = false
             _states.update { states ->
-                if (states[ChordModel.ENSEMBLE] is ModelState.Failed) {
+                ensembleWasReady = false
+                val current = states[ChordModel.ENSEMBLE]
+                if ((current is ModelState.Failed || current == ModelState.Ready) && !cnnLstmFile.isFile) {
+                    ensembleWasReady = current == ModelState.Ready
                     states + (ChordModel.ENSEMBLE to ModelState.NotDownloaded)
                 } else {
                     states
                 }
             }
+            if (ensembleWasReady) changedModels += ChordModel.ENSEMBLE
         }
 
-        if (!promoted && model !in readyModels) {
+        if (model !in readyModels) {
             setState(
                 model,
                 if (failureMessage != null) ModelState.Failed(failureMessage) else ModelState.NotDownloaded,

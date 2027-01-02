@@ -5,8 +5,9 @@ import com.bandmr.app.chords.ChordStatus
 import com.bandmr.app.separation.ModelState
 
 /**
- * 선택 모델이 설치 완료되거나 다른 모델로 바뀌었을 때 이전 모델의 오류 상태를 지운다.
- * 확인·다운로드 중에는 취소·실패 시 복원할 수 있게 미설치 오류를 보존한다.
+ * 선택 모델 상태나 모델 전환에 맞춰 이전 오류 상태를 지울지 판정한다.
+ * - `ModelUnavailable`: 다른 모델로 바뀌거나 설치 완료(`Ready`)되면 지우고, 확인·다운로드 중에는 취소·실패 시 복원할 수 있게 보존한다.
+ * - `Failed`(모델 특정): 다른 모델로 바뀌거나 해당 모델이 미설치·다운로드 중·다운로드 실패 상태가 되면 즉시 지운다.
  */
 internal fun shouldClearChordError(
     status: ChordStatus?,

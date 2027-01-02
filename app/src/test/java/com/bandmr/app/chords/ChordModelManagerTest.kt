@@ -548,4 +548,99 @@ class ChordModelManagerTest {
         assertFalse(cnnTmp2.exists())
         assertEquals(setOf(ChordModel.BTC_LARGE, ChordModel.ENSEMBLE), changed.last())
     }
+
+    @Test
+    fun `BTC 파일이 있어도 보조 파일이 사라졌으면 reconcileDownloadState(BTC_LARGE)가 ENSEMBLE Ready도 함께 정리한다`() = runTest {
+        val files = tmp.newFolder()
+        val changed = ArrayList<Set<ChordModel>>()
+        val manager = ChordModelManager(
+            files,
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ -> partial.writeText("verified") },
+            onModelsChanged = { changed += it },
+        )
+        runCurrent()
+        manager.download(ChordModel.ENSEMBLE)
+        changed.clear()
+
+        manager.cnnLstmFile.delete()
+        assertTrue(manager.reconcileDownloadState(ChordModel.BTC_LARGE))
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
+        assertEquals(listOf(setOf(ChordModel.ENSEMBLE)), changed)
+    }
+
+    @Test
+    fun `BTC 재다운로드 중 손상된 보조 CNN 파일이 삭제되면 ENSEMBLE Ready도 NotDownloaded로 무효화한다`() = runTest {
+        val files = tmp.newFolder()
+        val changed = ArrayList<Set<ChordModel>>()
+        val manager = ChordModelManager(
+            files,
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ -> partial.writeText("verified-btc") },
+            onModelsChanged = { changed += it },
+        )
+        runCurrent()
+        manager.download(ChordModel.ENSEMBLE)
+        changed.clear()
+
+        // 외부에서 BTC 삭제 + CNN 마커 변조(손상) 발생 후 BTC 단독 재다운로드
+        manager.btcFile.delete()
+        manager.cnnLstmMarker.writeText("corrupted-sha")
+
+        manager.download(ChordModel.BTC_LARGE)
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
+        assertFalse(manager.cnnLstmFile.exists())
+        assertTrue(changed.any { ChordModel.ENSEMBLE in it })
+    }
+
+    @Test
+    fun `공유 BTC 파일이 사라진 상태에서 BTC 다운로드가 실패·취소되면 ENSEMBLE Ready도 NotDownloaded로 보정한다`() = runTest {
+        val files = tmp.newFolder()
+        var failMode: String? = null
+        val manager = ChordModelManager(
+            files,
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ ->
+                when (failMode) {
+                    "io" -> throw IOException("network down")
+                    "cancel" -> throw CancellationException("cancelled")
+                    else -> partial.writeText("verified")
+                }
+            },
+        )
+        runCurrent()
+        manager.download(ChordModel.ENSEMBLE)
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.ENSEMBLE])
+
+        // BTC 파일 유실 + BTC 다운로드 실패
+        manager.btcFile.delete()
+        failMode = "io"
+        assertTrue(runCatching { manager.download(ChordModel.BTC_LARGE) }.isFailure)
+        assertTrue(manager.states.value[ChordModel.BTC_LARGE] is ModelState.Failed)
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
+
+        // 복구 후 다시 BTC 파일 유실 + BTC 다운로드 취소
+        failMode = null
+        manager.download(ChordModel.ENSEMBLE)
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.ENSEMBLE])
+
+        manager.btcFile.delete()
+        failMode = "cancel"
+        try {
+            manager.download(ChordModel.BTC_LARGE)
+            fail("취소 예외를 전파해야 한다")
+        } catch (_: CancellationException) {
+        }
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
+    }
 }

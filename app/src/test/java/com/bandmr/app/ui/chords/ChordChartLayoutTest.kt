@@ -109,7 +109,7 @@ class ChordChartLayoutTest {
     }
 
     @Test
-    fun `코드 모델 오류는 선택 모델 설치 완료 또는 다른 모델 전환 시 지우고 확인·다운로드 중에는 보존한다`() {
+    fun `코드 모델 미설치·분석 실패 오류는 모델 상태·전환·변경에 맞춰 정리하고 표시한다`() {
         val missingBtc = ChordStatus.ModelUnavailable(ChordModel.BTC_LARGE)
         val missingEnsemble = ChordStatus.ModelUnavailable(ChordModel.ENSEMBLE)
         val failedEnsemble = ChordStatus.Failed("분석 실패", ChordModel.ENSEMBLE)
