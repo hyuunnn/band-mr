@@ -646,7 +646,7 @@ class ChordModelManagerTest {
     }
 
     @Test
-    fun `앙상블 추가 다운로드 여부는 시작 시 BTC 설치 상태에 맞춰 다운로드 중에도 유지되고 완료·취소 시 초기화된다`() = runTest {
+    fun `앙상블 추가 다운로드 여부는 시작 시 BTC 설치 상태에 맞춰 다운로드 중에도 유지되고 완료 시 초기화된다`() = runTest {
         val files = tmp.newFolder()
         val cnnStarted = CompletableDeferred<Unit>()
         val cnnGate = CompletableDeferred<Unit>()
