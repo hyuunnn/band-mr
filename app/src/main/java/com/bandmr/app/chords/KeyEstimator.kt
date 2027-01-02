@@ -175,8 +175,8 @@ object KeyEstimator {
                         scoreSum += dur * 2.0
                     }
                     key in OPEN_SHAPES -> {
-                        // 슬래시 베이스가 붙었지만 기본 코드가 오픈 포지션이면 높은 가중치를 준다.
-                        openDur += dur
+                        // 실제 슬래시 운지가 없어 기본 코드로 폴백하는 슬래시는 openDur(실제 오픈 비중)에서는 제외하고
+                        // 점수 가중치만 부여해 오픈 키 안정성과 카포 추천 게이트 정확도를 함께 지킨다.
                         scoreSum += dur * 1.6
                     }
                     key in EASY_SHAPES -> {

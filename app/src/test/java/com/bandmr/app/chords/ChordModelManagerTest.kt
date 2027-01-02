@@ -4,7 +4,10 @@ import com.bandmr.app.separation.ModelManager
 import com.bandmr.app.separation.ModelState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -21,6 +24,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import kotlin.coroutines.CoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChordModelManagerTest {
@@ -308,5 +312,240 @@ class ChordModelManagerTest {
         runCurrent()
         download.await()
         assertTrue(manager.isDownloaded(ChordModel.BTC_LARGE))
+    }
+
+    @Test
+    fun `앙상블 다운로드 중 BTC가 승격되면 즉시 Ready로 반영되고 CNN 실패·취소 시에도 BTC는 유지된다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+        val cnnGate = CompletableDeferred<Unit>()
+        val cnnStarted = CompletableDeferred<Unit>()
+        val changedEvents = ArrayList<Set<ChordModel>>()
+        var failCnn = false
+        val manager = ChordModelManager(
+            files,
+            cache,
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, url, _, _ ->
+                if (url == ChordModelManager.BTC_URL) {
+                    partial.writeText("btc-bytes")
+                } else {
+                    cnnStarted.complete(Unit)
+                    cnnGate.await()
+                    if (failCnn) throw IOException("cnn network error")
+                    partial.writeText("cnn-bytes")
+                }
+            },
+            onModelsChanged = { changedEvents += it },
+        )
+        runCurrent()
+
+        val job = launch { runCatching { manager.download(ChordModel.ENSEMBLE) } }
+        runCurrent()
+        cnnStarted.await()
+        // CNN 다운로드 진행 중에도 승격된 BTC는 즉시 Ready 상태여야 한다
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertTrue(manager.states.value[ChordModel.ENSEMBLE] is ModelState.Downloading)
+
+        failCnn = true
+        cnnGate.complete(Unit)
+        runCurrent()
+        job.join()
+
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertTrue(manager.states.value[ChordModel.ENSEMBLE] is ModelState.Failed)
+        assertEquals(listOf(setOf(ChordModel.BTC_LARGE)), changedEvents)
+
+        // 이미 BTC가 Ready인 상태에서 앙상블 CNN 다운로드가 취소되어도 BTC는 유지되고 불필요한 BTC 변경 알림을 보내지 않는다
+        changedEvents.clear()
+        val cancelStarted = CompletableDeferred<Unit>()
+        val cancelGate = CompletableDeferred<Unit>()
+        val manager2 = ChordModelManager(
+            files,
+            cache,
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, url, _, _ ->
+                if (url == ChordModelManager.CNN_LSTM_URL) {
+                    cancelStarted.complete(Unit)
+                    cancelGate.await()
+                    partial.writeText("cnn-bytes")
+                } else {
+                    partial.writeText("btc-bytes")
+                }
+            },
+            onModelsChanged = { changedEvents += it },
+        )
+        runCurrent()
+        assertEquals(ModelState.Ready, manager2.states.value[ChordModel.BTC_LARGE])
+
+        val cancelJob = launch { manager2.download(ChordModel.ENSEMBLE) }
+        runCurrent()
+        cancelStarted.await()
+        manager2.cancelDownload(ChordModel.ENSEMBLE)
+        runCurrent()
+        cancelJob.join()
+
+        assertTrue(cancelJob.isCancelled)
+        assertEquals(ModelState.Ready, manager2.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.NotDownloaded, manager2.states.value[ChordModel.ENSEMBLE])
+        assertTrue("기존 Ready 상태인 BTC는 변경 콜백을 중복 호출하지 않아야 함", changedEvents.isEmpty())
+    }
+
+    @Test
+    fun `앙상블 BTC 단계 실패 후 BTC 단독이 성공하면 앙상블 Failed가 NotDownloaded로 정리된다`() = runTest {
+        val files = tmp.newFolder()
+        var failBtc = true
+        val manager = ChordModelManager(
+            files,
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ ->
+                if (failBtc) throw IOException("btc failed")
+                partial.writeText("btc-bytes")
+            },
+        )
+        runCurrent()
+
+        assertTrue(runCatching { manager.download(ChordModel.ENSEMBLE) }.isFailure)
+        assertTrue(manager.states.value[ChordModel.ENSEMBLE] is ModelState.Failed)
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
+
+        failBtc = false
+        manager.download(ChordModel.BTC_LARGE)
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
+    }
+
+    @Test
+    fun `앙상블 BTC 수신 중 취소되면 CNN 보조 모델 다운로드를 시작하지 않는다`() = runTest {
+        val calls = ArrayList<String>()
+        var downloadJob: Job? = null
+        val manager = ChordModelManager(
+            tmp.newFolder(),
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, url, _, _ ->
+                calls += url
+                partial.writeText("btc-part")
+                downloadJob?.cancel()
+            },
+        )
+        runCurrent()
+
+        downloadJob = launch { manager.download(ChordModel.ENSEMBLE) }
+        runCurrent()
+        downloadJob.join()
+
+        assertEquals(listOf(ChordModelManager.BTC_URL), calls)
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
+    }
+
+    @Test
+    fun `잔존 유효 CNN 파일이 있을 때 BTC 다운로드 후 승격 직후 취소가 겹쳐도 두 모델 모두 Ready를 유지한다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+        // 유효한 CNN 파일과 마커만 미리 존재하는 상태(BTC만 사라진 상황)
+        val cnnDir = File(files, "chord_models/${ChordModelManager.CNN_LSTM_DIR}").apply { mkdirs() }
+        File(cnnDir, ChordModelManager.CNN_LSTM_FILE_NAME).writeText("valid-cnn")
+        File(cnnDir, ModelManager.SHA_MARKER).writeText(ChordModelManager.CNN_LSTM_SHA256)
+
+        val delegate = StandardTestDispatcher(testScheduler)
+        var downloadJob: Job? = null
+        lateinit var manager: ChordModelManager
+        val cancelAfterPromote = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                delegate.dispatch(context) {
+                    block.run()
+                    if (manager.btcFile.isFile) {
+                        downloadJob?.cancel()
+                    }
+                }
+            }
+        }
+        manager = ChordModelManager(
+            files,
+            cache,
+            backgroundScope,
+            cancelAfterPromote,
+            downloader = { partial, _, _, _ -> partial.writeText("verified-btc") },
+        )
+        runCurrent()
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
+
+        downloadJob = launch { manager.download(ChordModel.BTC_LARGE) }
+        runCurrent()
+        downloadJob.join()
+
+        assertTrue(downloadJob.isCancelled)
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.ENSEMBLE])
+    }
+
+    @Test
+    fun `사전 검증된 파일이 있으면 시작 시 Ready로 인식하고 download는 네트워크 호출을 건너뛴다`() = runTest {
+        val files = tmp.newFolder()
+        File(files, "chord_models/${ChordModelManager.BTC_DIR}").apply {
+            mkdirs()
+            File(this, ChordModelManager.BTC_FILE_NAME).writeText("btc")
+            File(this, ModelManager.SHA_MARKER).writeText(ChordModelManager.BTC_SHA256)
+        }
+        File(files, "chord_models/${ChordModelManager.CNN_LSTM_DIR}").apply {
+            mkdirs()
+            File(this, ChordModelManager.CNN_LSTM_FILE_NAME).writeText("cnn")
+            File(this, ModelManager.SHA_MARKER).writeText(ChordModelManager.CNN_LSTM_SHA256)
+        }
+        var downloadCalls = 0
+        val manager = ChordModelManager(
+            files,
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { _, _, _, _ -> downloadCalls++ },
+        )
+        runCurrent()
+
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.ENSEMBLE])
+        manager.download(ChordModel.BTC_LARGE)
+        manager.download(ChordModel.ENSEMBLE)
+        assertEquals(0, downloadCalls)
+    }
+
+    @Test
+    fun `delete는 대상 모델의 tmp 파일을 정리하고 변경 콜백을 알린다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+        val changed = ArrayList<Set<ChordModel>>()
+        val manager = ChordModelManager(
+            files,
+            cache,
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ -> partial.writeText("verified") },
+            onModelsChanged = { changed += it },
+        )
+        runCurrent()
+        manager.download(ChordModel.ENSEMBLE)
+        changed.clear()
+
+        val btcTmp = File(cache, "chord_${ChordModelManager.BTC_DIR}.tmp").apply { writeText("part") }
+        val cnnTmp = File(cache, "chord_${ChordModelManager.CNN_LSTM_DIR}.tmp").apply { writeText("part") }
+
+        manager.delete(ChordModel.ENSEMBLE)
+        assertFalse(cnnTmp.exists())
+        assertTrue(btcTmp.exists())
+        assertEquals(listOf(setOf(ChordModel.ENSEMBLE)), changed)
+
+        val cnnTmp2 = File(cache, "chord_${ChordModelManager.CNN_LSTM_DIR}.tmp").apply { writeText("part") }
+        manager.delete(ChordModel.BTC_LARGE)
+        assertFalse(btcTmp.exists())
+        assertFalse(cnnTmp2.exists())
+        assertEquals(setOf(ChordModel.BTC_LARGE, ChordModel.ENSEMBLE), changed.last())
     }
 }

@@ -29,6 +29,22 @@ internal sealed interface ChordStatus {
     data class Failed(val message: String, val model: ChordModel? = null) : ChordStatus
 }
 
+internal fun pruneModelErrors(
+    statuses: Map<Long, ChordStatus>,
+    models: Set<ChordModel>,
+): Map<Long, ChordStatus> {
+    if (models.isEmpty() || statuses.isEmpty()) return statuses
+    val staleIds = statuses.entries.mapNotNull { (songId, status) ->
+        val clear = when (status) {
+            is ChordStatus.Failed -> status.model != null && status.model in models
+            is ChordStatus.ModelUnavailable -> status.model in models
+            is ChordStatus.Analyzing -> false
+        }
+        if (clear) songId else null
+    }
+    return if (staleIds.isEmpty()) statuses else statuses - staleIds.toSet()
+}
+
 /** 마지막으로 DB에 저장한 코드 분석 결과. Room이 새 행을 방출하기 전 중복 분석을 막는 데 쓴다. */
 internal class ChordCommit(
     val segmentsBlob: ByteArray,
@@ -75,6 +91,12 @@ internal class ChordAnalysis(
             val existing = current[songId]
             if (existing == null || existing is ChordStatus.Analyzing) current else current - songId
         }
+    }
+
+    /** 모델이 삭제·재설치되었을 때 해당 모델의 이전 실패·미설치 상태를 모든 곡에서 정리한다. */
+    fun clearModelErrors(models: Set<ChordModel>) {
+        if (models.isEmpty()) return
+        mutableStatus.update { current -> pruneModelErrors(current, models) }
     }
 
     suspend fun saveCapo(songId: Long, capo: Int) = writeMutex.withLock {

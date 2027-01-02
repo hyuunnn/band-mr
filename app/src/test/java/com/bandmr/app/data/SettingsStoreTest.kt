@@ -1,6 +1,7 @@
 package com.bandmr.app.data
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.bandmr.app.chords.ChordModel
 import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.tuner.InstrumentGroup
 import com.bandmr.app.tuner.TunerTheory
@@ -119,6 +120,25 @@ class SettingsStoreTest {
         settings.setBeatModel(BeatModel.SMALL)
         settings.selectDownloadedBeatModel(BeatModel.FINAL, v2)
         assertEquals(BeatModel.SMALL, settings.beatModel.first())
+    }
+
+    @Test
+    fun `코드 모델은 기본 BTC 단독이고 다운로드 완료 시 수동 선택을 덮지 않는다`() = runTest {
+        val settings = settings()
+        assertEquals(ChordModel.BTC_LARGE, settings.chordModel.first())
+
+        val v1 = settings.chordModelSelectionVersion
+        settings.selectDownloadedChordModel(ChordModel.ENSEMBLE, v1)
+        assertEquals(ChordModel.ENSEMBLE, settings.chordModel.first())
+
+        val v2 = settings.chordModelSelectionVersion
+        settings.setChordModel(ChordModel.BTC_LARGE)
+        settings.selectDownloadedChordModel(ChordModel.ENSEMBLE, v2)
+        assertEquals(ChordModel.BTC_LARGE, settings.chordModel.first())
+
+        assertEquals(ChordModel.BTC_LARGE, ChordModel.fromId(null))
+        assertEquals(ChordModel.BTC_LARGE, ChordModel.fromId("unknown_chord_model"))
+        assertEquals(ChordModel.ENSEMBLE, ChordModel.fromId(ChordModel.ENSEMBLE.id))
     }
 
     @Test

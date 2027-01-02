@@ -3,7 +3,6 @@ package com.bandmr.app.ui.chords
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,13 +21,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -103,16 +99,13 @@ private fun MeasureCell(
     val runs = remember(measure, semitones, capo, preferFlats) {
         buildMeasureChordRuns(measure, semitones, capo, preferFlats)
     }
-    val currentSeek by rememberUpdatedState(onSeekToFrame)
     val multiRun = runs.size > 1
     val hasNarrowBeat = measure.slots.size >= 4 && runs.any { it.span == 1 }
     val denseMeasure = runs.size >= 3 || hasNarrowBeat
     val cardTapModifier = if (multiRun) {
-        // 다중 코드 마디는 안쪽 코드 블럭만 TalkBack 버튼으로 노출해 중복 낭독을 막고,
-        // 마디 번호·여백 터치 시에는 시맨틱 없는 제스처로 마디 시작으로 시크한다.
-        Modifier.pointerInput(measure.startFrame) {
-            detectTapGestures { currentSeek(measure.startFrame) }
-        }
+        // 다중 코드 마디는 안쪽 개별 코드 블럭만 탭·TalkBack 대상으로 둔다.
+        // 첫 코드 블럭이 마디 시작 시크를 제공하며, 여백 제스처를 제거해 2dp 틈새 오탭 시 1박으로 튀는 현상을 막는다.
+        Modifier
     } else {
         val singleLabel = runs.firstOrNull()?.label ?: "코드 없음"
         Modifier
@@ -132,8 +125,8 @@ private fun MeasureCell(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(cardTapModifier)
-                .padding(horizontal = if (denseMeasure) 6.dp else 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = if (denseMeasure) 6.dp else 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 text = "${measure.index + 1}",
@@ -171,7 +164,7 @@ private fun MeasureCell(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 32.dp)
+                                .heightIn(min = 40.dp)
                                 .clip(MaterialTheme.shapes.extraSmall)
                                 .background(
                                     if (isRunActive) {
@@ -203,7 +196,7 @@ private fun MeasureCell(
                         Column(
                             modifier = Modifier
                                 .weight(span.toFloat())
-                                .heightIn(min = 32.dp)
+                                .heightIn(min = 40.dp)
                                 .clip(MaterialTheme.shapes.extraSmall)
                                 .background(
                                     if (isRunActive) {

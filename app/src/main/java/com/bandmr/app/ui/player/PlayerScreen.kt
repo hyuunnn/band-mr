@@ -1574,8 +1574,8 @@ private fun ChordChartEntryButton(
     )
     val actionEnabled = !checkingModel && modelState == ModelState.Ready && !missingModel &&
         !analyzing && !committing && otherTaskLabel == null
-    val analyzedModel = ChordModel.findById(analyzedModelId)
-    val modelChanged = analyzed && selectedModel != null && analyzedModel != null && analyzedModel != selectedModel
+    val modelChanged = analyzed && selectedModel != null &&
+        !analyzedModelId.isNullOrBlank() && analyzedModelId != selectedModel.id
     val modelLabel = selectedModel?.shortLabel ?: "코드 분석"
     val subtitle = when {
         analyzing -> "코드를 분석하고 있어요… ${(analyzeProgress * 100).roundToInt()}%"

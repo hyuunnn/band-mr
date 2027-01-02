@@ -89,7 +89,7 @@ object GuitarVoicings {
             v(-1, 3, 2, 0, 0, 0, 0, 3, 2, 0, 0, 0),
         ),
         (0 to ChordQuality.MAJ6) to listOf(
-            v(-1, 3, 2, 2, 1, 0, 0, 3, 2, 4, 1, 0),
+            v(-1, 3, 2, 2, 1, 0, 0, 4, 2, 3, 1, 0),
         ),
         (0 to ChordQuality.SUS2) to listOf(
             v(-1, 3, 0, 0, 1, 3, 0, 3, 0, 0, 1, 4),
@@ -218,7 +218,7 @@ object GuitarVoicings {
             v(3, 2, 0, 0, 0, 1, 3, 2, 0, 0, 0, 1),
         ),
         (7 to ChordQuality.MAJ7) to listOf(
-            v(3, 2, 0, 0, 0, 2, 2, 1, 0, 0, 0, 3),
+            v(3, 2, 0, 0, 0, 2, 3, 2, 0, 0, 0, 1),
         ),
         (7 to ChordQuality.MAJ6) to listOf(
             v(3, 2, 0, 0, 0, 0, 2, 1, 0, 0, 0, 0),
@@ -268,7 +268,7 @@ object GuitarVoicings {
             v(-1, 0, 1, 0, 1, -1, 0, 0, 1, 0, 2, 0),
         ),
         (9 to ChordQuality.AUG) to listOf(
-            v(-1, 0, 3, 2, 2, 1, 0, 0, 3, 2, 4, 1),
+            v(-1, 0, 3, 2, 2, 1, 0, 0, 4, 2, 3, 1),
         ),
 
         // Bb (10)
@@ -315,7 +315,7 @@ object GuitarVoicings {
         ),
         ChordQuality.MINMAJ7 to listOf(
             MovableShape(4, intArrayOf(0, 2, 1, 0, 0, 0), intArrayOf(1, 3, 2, 1, 1, 1), barreFrom = 0),
-            MovableShape(9, intArrayOf(-1, 0, 2, 1, 1, 0), intArrayOf(0, 1, 3, 2, 4, 1), barreFrom = 1),
+            MovableShape(9, intArrayOf(-1, 0, 2, 1, 1, 0), intArrayOf(0, 1, 4, 2, 3, 1), barreFrom = 1),
         ),
         ChordQuality.MAJ6 to listOf(
             MovableShape(5, intArrayOf(1, -1, 0, 2, 1, -1), intArrayOf(2, 0, 1, 4, 3, 0), barreFrom = null),
@@ -347,7 +347,7 @@ object GuitarVoicings {
         ),
         ChordQuality.AUG to listOf(
             MovableShape(11, intArrayOf(-1, 2, 1, 0, 0, -1), intArrayOf(0, 3, 2, 1, 1, 0), barreFrom = 3, barreTo = 4),
-            MovableShape(4, intArrayOf(-1, -1, 2, 1, 1, 0), intArrayOf(0, 0, 3, 2, 4, 1), barreFrom = null),
+            MovableShape(4, intArrayOf(-1, -1, 2, 1, 1, 0), intArrayOf(0, 0, 4, 2, 3, 1), barreFrom = null),
         ),
     )
 
@@ -428,9 +428,9 @@ object GuitarVoicings {
         ),
         Triple(9, ChordQuality.DOM7, 7) to listOf(v(3, 0, 2, 0, 2, 0, 3, 0, 1, 0, 2, 0)), // A7/G
         Triple(9, ChordQuality.MIN, 4) to listOf(v(0, 0, 2, 2, 1, 0, 0, 0, 2, 3, 1, 0)), // Am/E
-        Triple(9, ChordQuality.MIN, 7) to listOf(v(3, 0, 2, 2, 1, 0, 3, 0, 2, 4, 1, 0)), // Am/G
+        Triple(9, ChordQuality.MIN, 7) to listOf(v(3, 0, 2, 2, 1, 0, 4, 0, 2, 3, 1, 0)), // Am/G
         Triple(9, ChordQuality.MIN, 6) to listOf(v(2, 0, 2, 2, 1, 0, 2, 0, 3, 4, 1, 0)), // Am/F#
-        Triple(9, ChordQuality.MIN, 0) to listOf(v(-1, 3, 2, 2, 1, 0, 0, 3, 2, 4, 1, 0)), // Am/C
+        Triple(9, ChordQuality.MIN, 0) to listOf(v(-1, 3, 2, 2, 1, 0, 0, 4, 2, 3, 1, 0)), // Am/C
         Triple(9, ChordQuality.MIN7, 7) to listOf(v(3, 0, 2, 0, 1, 0, 3, 0, 2, 0, 1, 0)), // Am7/G
         // B 계열
         Triple(11, ChordQuality.MIN, 9) to listOf(v(-1, 0, 4, 4, 3, 2, 0, 0, 3, 4, 2, 1)), // Bm/A
@@ -479,7 +479,8 @@ object GuitarVoicings {
 
     /**
      * 오픈 사전에 없는 슬래시 코드는 오픈/로우 포지션 기본 보이싱의 6현·5현에 베이스 음을 자연스럽게 배치할 수 있을 때만
-     * (개방현 인접 뮤트 갭 없음, 프렛 ≤ 3, 프렛 폭 ≤ 2, 손가락 ≤ 4, 저음현 역교차 없음) 슬래시 보이싱을 생성한다.
+     * (개방현 인접 뮤트 갭 없음, 기본 코드 최대 프렛 ≤ 4, 추가 베이스 프렛 ≤ 3, 프렛 폭 ≤ 2, 손가락 ≤ 4, 저음현 역교차 없음)
+     * 슬래시 보이싱을 생성한다.
      */
     private fun adaptBassVoicings(baseVoicings: List<GuitarVoicing>, bass: Int): List<GuitarVoicing> {
         val adapted = ArrayList<GuitarVoicing>()

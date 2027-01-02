@@ -217,7 +217,8 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
                 val sizeLabel = if (
                     model == ChordModel.ENSEMBLE &&
                     chordStates[ChordModel.BTC_LARGE] == ModelState.Ready &&
-                    state != ModelState.Ready
+                    state != ModelState.Ready &&
+                    state !is ModelState.Downloading
                 ) {
                     "추가 약 10 MB (총 ${model.approxSizeMb} MB)"
                 } else {

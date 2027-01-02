@@ -8,6 +8,7 @@ import com.bandmr.app.chords.ChordQuality
 import com.bandmr.app.chords.ChordSegment
 import com.bandmr.app.chords.ChordStatus
 import com.bandmr.app.chords.ChordSymbol
+import com.bandmr.app.chords.pruneModelErrors
 import com.bandmr.app.separation.ModelState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -117,7 +118,13 @@ class ChordChartLayoutTest {
         assertTrue(shouldClearChordError(missingEnsemble, ChordModel.BTC_LARGE, ModelState.NotDownloaded))
         assertTrue(shouldClearChordError(failedEnsemble, ChordModel.BTC_LARGE, ModelState.Ready))
         assertFalse(shouldClearChordError(failedEnsemble, ChordModel.ENSEMBLE, ModelState.Ready))
+        assertFalse(shouldClearChordError(failedEnsemble, ChordModel.ENSEMBLE, ModelState.Checking))
+        assertFalse(shouldClearChordError(failedEnsemble, ChordModel.ENSEMBLE, null))
+        assertTrue(shouldClearChordError(failedEnsemble, ChordModel.ENSEMBLE, ModelState.NotDownloaded))
+        assertTrue(shouldClearChordError(failedEnsemble, ChordModel.ENSEMBLE, ModelState.Downloading(0.3f)))
+        assertTrue(shouldClearChordError(failedEnsemble, ChordModel.ENSEMBLE, ModelState.Failed("다운로드 실패")))
         assertFalse(shouldClearChordError(failedGeneric, ChordModel.BTC_LARGE, ModelState.Ready))
+        assertFalse(shouldClearChordError(failedGeneric, ChordModel.BTC_LARGE, ModelState.NotDownloaded))
         assertFalse(shouldClearChordError(missingBtc, ChordModel.BTC_LARGE, ModelState.Checking))
         assertFalse(shouldClearChordError(missingBtc, ChordModel.BTC_LARGE, ModelState.Downloading(0.4f)))
         assertFalse(shouldClearChordError(missingBtc, ChordModel.BTC_LARGE, ModelState.NotDownloaded))
@@ -130,6 +137,17 @@ class ChordChartLayoutTest {
         assertEquals("분석 실패", visibleChordFailureMessage(failedEnsemble, ChordModel.ENSEMBLE))
         assertEquals("공통 오류", visibleChordFailureMessage(failedGeneric, ChordModel.BTC_LARGE))
         assertEquals("공통 오류", visibleChordFailureMessage(failedGeneric, null))
+
+        // 모델 삭제·재설치 시 해당 모델의 Failed·ModelUnavailable만 제거하고 Analyzing·타 모델·공통 오류는 보존한다
+        val statusMap: Map<Long, ChordStatus> = mapOf(
+            1L to failedEnsemble,
+            2L to missingEnsemble,
+            3L to ChordStatus.Failed("BTC 오류", ChordModel.BTC_LARGE),
+            4L to failedGeneric,
+            5L to ChordStatus.Analyzing(ChordModel.ENSEMBLE, 0.5f),
+        )
+        val pruned = pruneModelErrors(statusMap, setOf(ChordModel.ENSEMBLE))
+        assertEquals(setOf(3L, 4L, 5L), pruned.keys)
     }
 
     @Test

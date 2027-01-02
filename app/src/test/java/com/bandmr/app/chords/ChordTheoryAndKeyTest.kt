@@ -247,4 +247,38 @@ class ChordTheoryAndKeyTest {
         assertEquals(MusicalKey(0, isMinor = false), KeyEstimator.estimateKey(walk))
         assertEquals(0, KeyEstimator.recommendCapo(walk).capo)
     }
+
+    @Test
+    fun `폴백 슬래시 코드는 오픈 비중에서 제외해 실제 오픈 슬래시가 열리는 카포를 추천하고 오픈 키는 유지한다`() {
+        val bar = 2L * PIPELINE_SAMPLE_RATE
+        fun seg(i: Int, sym: ChordSymbol) = ChordSegment(i * bar, (i + 1) * bar, sym.id)
+
+        // 1) C/F# (실제 슬래시 운지 없음 -> 기본 C 폴백): 카포 0 기준 openRatioAtZero가 1.0으로 과대 계산되면 안 된다
+        val cOverFs = listOf(seg(0, ChordSymbol(0, ChordQuality.MAJ, bass = 6)))
+        val cOverFsRec = KeyEstimator.recommendCapo(cOverFs)
+        assertEquals(0.0f, cOverFsRec.openRatioAtZero, 0.001f)
+
+        // 2) E - A/B - E/D - A: 카포 0은 A/B·E/D가 폴백(실제 오픈 50%), 카포 2는 D - G/A - D/C - G(실제 오픈 100%)
+        val eSlashProg = listOf(
+            seg(0, ChordSymbol(4, ChordQuality.MAJ)),
+            seg(1, ChordSymbol(9, ChordQuality.MAJ, bass = 11)), // A/B -> 카포 2에서 G/A
+            seg(2, ChordSymbol(4, ChordQuality.MAJ, bass = 2)), // E/D -> 카포 2에서 D/C
+            seg(3, ChordSymbol(9, ChordQuality.MAJ)),
+        )
+        val eSlashRec = KeyEstimator.recommendCapo(eSlashProg)
+        assertEquals(2, eSlashRec.capo)
+        assertEquals(0.5f, eSlashRec.openRatioAtZero, 0.001f)
+        assertEquals(1.0f, eSlashRec.openRatio, 0.001f)
+        assertTrue(eSlashRec.openRatio > eSlashRec.openRatioAtZero + 0.12f)
+
+        // 3) G - C/D - Em - C/D: 기본 오픈 키 진행은 C/D 폴백이 있어도 scoreSum(1.6) 가중치로 카포 0을 유지한다
+        val gWithFallbackSlash = listOf(
+            seg(0, ChordSymbol(7, ChordQuality.MAJ)),
+            seg(1, ChordSymbol(0, ChordQuality.MAJ, bass = 2)), // C/D (폴백)
+            seg(2, ChordSymbol(4, ChordQuality.MIN)),
+            seg(3, ChordSymbol(0, ChordQuality.MAJ, bass = 2)),
+        )
+        val gRec = KeyEstimator.recommendCapo(gWithFallbackSlash)
+        assertEquals(0, gRec.capo)
+    }
 }

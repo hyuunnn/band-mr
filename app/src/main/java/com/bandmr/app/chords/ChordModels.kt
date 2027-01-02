@@ -75,9 +75,13 @@ internal class ChordModelManager internal constructor(
     scope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val downloader: suspend (File, String, String, (Float) -> Unit) -> Unit = ::downloadPinnedModel,
+    private val onModelsChanged: (Set<ChordModel>) -> Unit = {},
 ) {
-    constructor(context: Context, scope: CoroutineScope) :
-        this(context.filesDir, context.cacheDir, scope)
+    constructor(
+        context: Context,
+        scope: CoroutineScope,
+        onModelsChanged: (Set<ChordModel>) -> Unit = {},
+    ) : this(context.filesDir, context.cacheDir, scope, onModelsChanged = onModelsChanged)
 
     private val folder = File(filesDir, "chord_models")
     private val lock = Mutex()
@@ -139,19 +143,25 @@ internal class ChordModelManager internal constructor(
     fun reconcileDownloadState(model: ChordModel): Boolean {
         val exists = requiredFilesExist(model)
         if (!exists) {
+            val invalidated = LinkedHashSet<ChordModel>()
             _states.update { states ->
+                invalidated.clear()
                 var next = states
                 if (next[model] == ModelState.Ready) {
                     next = next + (model to ModelState.NotDownloaded)
+                    invalidated += model
                 }
                 if (!btcFile.isFile && next[ChordModel.BTC_LARGE] == ModelState.Ready) {
                     next = next + (ChordModel.BTC_LARGE to ModelState.NotDownloaded)
+                    invalidated += ChordModel.BTC_LARGE
                 }
                 if ((!btcFile.isFile || !cnnLstmFile.isFile) && next[ChordModel.ENSEMBLE] == ModelState.Ready) {
                     next = next + (ChordModel.ENSEMBLE to ModelState.NotDownloaded)
+                    invalidated += ChordModel.ENSEMBLE
                 }
                 next
             }
+            if (invalidated.isNotEmpty()) onModelsChanged(invalidated)
             return false
         }
         return _states.value[model] == ModelState.Ready
@@ -175,9 +185,12 @@ internal class ChordModelManager internal constructor(
         if (isDownloaded(model)) return@withLock
         val job = currentCoroutineContext()[Job]
         if (job != null) activeDownloads[model] = job
+        val btcWasReady = _states.value[ChordModel.BTC_LARGE] == ModelState.Ready
         setState(model, ModelState.Downloading(0f))
         var promoted = false
         var btcPromoted = false
+        var btcChanged = false
+        var ensemblePromoted = false
         try {
             BackgroundTransfers.keepAlive {
                 withContext(ioDispatcher) {
@@ -189,6 +202,10 @@ internal class ChordModelManager internal constructor(
                         false
                     }
                     btcPromoted = btcReady
+                    if (btcReady && !btcWasReady) {
+                        btcChanged = true
+                        setState(ChordModel.BTC_LARGE, ModelState.Ready)
+                    }
 
                     val totalBytes = (if (btcReady) 0L else BTC_BYTES) +
                         (if (needCnn && !cnnReady) CNN_LSTM_BYTES else 0L)
@@ -210,58 +227,108 @@ internal class ChordModelManager internal constructor(
                         fetch(btcPartial, BTC_URL, BTC_SHA256, BTC_BYTES)
                         currentCoroutineContext().ensureActive()
                         FilePromote.file(btcPartial, btcFile)
-                        btcMarker.writeText(BTC_SHA256)
+                        runCatching { btcMarker.writeText(BTC_SHA256) }
                         btcPromoted = true
+                        btcChanged = true
+                        setState(ChordModel.BTC_LARGE, ModelState.Ready)
                     }
 
-                    if (needCnn && !cnnReady) {
-                        currentCoroutineContext().ensureActive()
-                        fetch(cnnLstmPartial, CNN_LSTM_URL, CNN_LSTM_SHA256, CNN_LSTM_BYTES)
-                        currentCoroutineContext().ensureActive()
-                        FilePromote.file(cnnLstmPartial, cnnLstmFile)
-                        cnnLstmMarker.writeText(CNN_LSTM_SHA256)
+                    if (needCnn) {
+                        if (!cnnReady) {
+                            currentCoroutineContext().ensureActive()
+                            fetch(cnnLstmPartial, CNN_LSTM_URL, CNN_LSTM_SHA256, CNN_LSTM_BYTES)
+                            currentCoroutineContext().ensureActive()
+                            FilePromote.file(cnnLstmPartial, cnnLstmFile)
+                            runCatching { cnnLstmMarker.writeText(CNN_LSTM_SHA256) }
+                        }
+                        ensemblePromoted = true
+                    } else if (btcPromoted && cnnLstmFile.isFile) {
+                        // 보조 모델이 이미 남아 있었다면 같은 IO 블록 안에서 검증해 취소 경계 누락 없이 앙상블도 복구한다.
+                        val cnnValid = try {
+                            ModelManager.retainPinnedModel(cnnLstmFile, CNN_LSTM_SHA256, cnnLstmMarker)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (cnnValid) ensemblePromoted = true
                     }
                     promoted = true
                 }
             }
-            if (btcPromoted) setState(ChordModel.BTC_LARGE, ModelState.Ready)
-            if (model == ChordModel.ENSEMBLE && promoted) {
-                setState(ChordModel.ENSEMBLE, ModelState.Ready)
-            } else if (model == ChordModel.BTC_LARGE && promoted && cnnLstmFile.isFile) {
-                // 보조 모델이 이미 남아 있었다면 앙상블도 함께 복구한다.
-                val cnnValid = withContext(ioDispatcher) {
-                    try {
-                        ModelManager.retainPinnedModel(cnnLstmFile, CNN_LSTM_SHA256, cnnLstmMarker)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        false
-                    }
-                }
-                if (cnnValid) setState(ChordModel.ENSEMBLE, ModelState.Ready)
-            }
+            syncStatesAfterDownload(
+                model = model,
+                promoted = promoted,
+                btcPromoted = btcPromoted,
+                btcChanged = btcChanged,
+                ensemblePromoted = ensemblePromoted,
+                failureMessage = null,
+            )
         } catch (cancelled: CancellationException) {
-            if (btcPromoted) {
-                setState(ChordModel.BTC_LARGE, ModelState.Ready)
-            } else if (model != ChordModel.BTC_LARGE && !btcFile.isFile) {
-                reconcileDownloadState(ChordModel.BTC_LARGE)
-            }
-            setState(model, if (promoted) ModelState.Ready else ModelState.NotDownloaded)
+            syncStatesAfterDownload(
+                model = model,
+                promoted = promoted,
+                btcPromoted = btcPromoted,
+                btcChanged = btcChanged,
+                ensemblePromoted = ensemblePromoted,
+                failureMessage = null,
+            )
             throw cancelled
         } catch (failure: Throwable) {
-            if (btcPromoted) {
-                setState(ChordModel.BTC_LARGE, ModelState.Ready)
-            } else if (model != ChordModel.BTC_LARGE && !btcFile.isFile) {
-                reconcileDownloadState(ChordModel.BTC_LARGE)
-            }
-            setState(
-                model,
-                if (promoted) ModelState.Ready else ModelState.Failed(failure.message ?: "코드 분석 모델을 다운로드하지 못했어요."),
+            syncStatesAfterDownload(
+                model = model,
+                promoted = promoted,
+                btcPromoted = btcPromoted,
+                btcChanged = btcChanged,
+                ensemblePromoted = ensemblePromoted,
+                failureMessage = failure.message ?: "코드 분석 모델을 다운로드하지 못했어요.",
             )
             throw failure
         } finally {
             if (job != null) activeDownloads.remove(model, job)
         }
+    }
+
+    private fun syncStatesAfterDownload(
+        model: ChordModel,
+        promoted: Boolean,
+        btcPromoted: Boolean,
+        btcChanged: Boolean,
+        ensemblePromoted: Boolean,
+        failureMessage: String?,
+    ) {
+        val readyModels = LinkedHashSet<ChordModel>()
+        val changedModels = LinkedHashSet<ChordModel>()
+        if (btcPromoted) {
+            setState(ChordModel.BTC_LARGE, ModelState.Ready)
+            readyModels += ChordModel.BTC_LARGE
+            if (btcChanged) changedModels += ChordModel.BTC_LARGE
+        } else if (model != ChordModel.BTC_LARGE && !btcFile.isFile) {
+            reconcileDownloadState(ChordModel.BTC_LARGE)
+        }
+
+        if (ensemblePromoted) {
+            setState(ChordModel.ENSEMBLE, ModelState.Ready)
+            readyModels += ChordModel.ENSEMBLE
+            changedModels += ChordModel.ENSEMBLE
+        } else if (model == ChordModel.BTC_LARGE && btcPromoted && !cnnLstmFile.isFile) {
+            // 이전 BTC 단계 실패로 남아 있던 앙상블 Failed 상태는 공유 BTC가 복구됐으면 미설치로 정리한다.
+            _states.update { states ->
+                if (states[ChordModel.ENSEMBLE] is ModelState.Failed) {
+                    states + (ChordModel.ENSEMBLE to ModelState.NotDownloaded)
+                } else {
+                    states
+                }
+            }
+        }
+
+        if (!promoted && model !in readyModels) {
+            setState(
+                model,
+                if (failureMessage != null) ModelState.Failed(failureMessage) else ModelState.NotDownloaded,
+            )
+        }
+        if (changedModels.isNotEmpty()) onModelsChanged(changedModels)
     }
 
     suspend fun delete(model: ChordModel) = lock.withLock {
@@ -288,9 +355,11 @@ internal class ChordModelManager internal constructor(
             ChordModel.BTC_LARGE -> {
                 setState(ChordModel.BTC_LARGE, ModelState.NotDownloaded)
                 setState(ChordModel.ENSEMBLE, ModelState.NotDownloaded)
+                onModelsChanged(setOf(ChordModel.BTC_LARGE, ChordModel.ENSEMBLE))
             }
             ChordModel.ENSEMBLE -> {
                 setState(ChordModel.ENSEMBLE, ModelState.NotDownloaded)
+                onModelsChanged(setOf(ChordModel.ENSEMBLE))
             }
         }
     }

@@ -86,6 +86,15 @@ class GuitarVoicingsTest {
                         )
                     }
                 }
+                val sortedFingers = fingerFrets.entries.sortedBy { it.key }
+                for (i in 1 until sortedFingers.size) {
+                    val prev = sortedFingers[i - 1]
+                    val cur = sortedFingers[i]
+                    assertTrue(
+                        "$label frets=${v.frets.contentToString()} fingers=${v.fingers.contentToString()} 프렛 역전 금지 (${prev.key}@f${prev.value.single()} > ${cur.key}@f${cur.value.single()})",
+                        prev.value.single() <= cur.value.single(),
+                    )
+                }
                 v.barreFret?.let { bf ->
                     assertTrue("$label barre range 0..5", v.barreFromString in 0..5 && v.barreToString in 0..5)
                     assertTrue("$label barreFrom < barreTo", v.barreFromString < v.barreToString)
@@ -333,6 +342,15 @@ class GuitarVoicingsTest {
                         )
                     }
                 }
+                val sortedFingers = fingerFrets.entries.sortedBy { it.key }
+                for (i in 1 until sortedFingers.size) {
+                    val prev = sortedFingers[i - 1]
+                    val cur = sortedFingers[i]
+                    assertTrue(
+                        "$label frets=${v.frets.contentToString()} fingers=${v.fingers.contentToString()} 프렛 역전 금지",
+                        prev.value.single() <= cur.value.single(),
+                    )
+                }
                 v.barreFret?.let { bf ->
                     assertTrue("$label barre range 0..5", v.barreFromString in 0..5 && v.barreToString in 0..5)
                     assertTrue("$label barreFrom < barreTo", v.barreFromString < v.barreToString)
@@ -363,16 +381,32 @@ class GuitarVoicingsTest {
 
         // 교정된 대표 오픈/이동식/슬래시 운지 회귀 확인
         assertArrayEquals(
-            intArrayOf(2, 1, 0, 0, 0, 3),
+            intArrayOf(3, 2, 0, 0, 0, 1),
             GuitarVoicings.forChord(ChordSymbol(7, ChordQuality.MAJ7)).first().fingers,
         )
         assertArrayEquals(
-            intArrayOf(0, 3, 2, 4, 1, 0),
+            intArrayOf(0, 4, 2, 3, 1, 0),
             GuitarVoicings.forChord(ChordSymbol(0, ChordQuality.MAJ6)).first().fingers,
         )
         assertArrayEquals(
-            intArrayOf(0, 0, 3, 2, 4, 1),
+            intArrayOf(0, 0, 4, 2, 3, 1),
             GuitarVoicings.forChord(ChordSymbol(9, ChordQuality.AUG)).first().fingers,
+        )
+        assertArrayEquals(
+            intArrayOf(0, 1, 4, 2, 3, 1),
+            GuitarVoicings.forChord(ChordSymbol(10, ChordQuality.MINMAJ7)).first().fingers, // BbmMaj7 A-form (x13221)
+        )
+        assertArrayEquals(
+            intArrayOf(0, 0, 4, 2, 3, 1),
+            GuitarVoicings.forChord(ChordSymbol(5, ChordQuality.AUG)).first().fingers, // Faug (xx3221)
+        )
+        assertArrayEquals(
+            intArrayOf(4, 0, 2, 3, 1, 0),
+            GuitarVoicings.forChord(ChordSymbol(9, ChordQuality.MIN, bass = 7)).first().fingers, // Am/G
+        )
+        assertArrayEquals(
+            intArrayOf(0, 4, 2, 3, 1, 0),
+            GuitarVoicings.forChord(ChordSymbol(9, ChordQuality.MIN, bass = 0)).first().fingers, // Am/C
         )
         assertArrayEquals(
             intArrayOf(0, 1, 2, 0, 3, 4),

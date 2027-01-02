@@ -14,7 +14,12 @@ internal fun shouldClearChordError(
     modelState: ModelState?,
 ): Boolean = when (status) {
     is ChordStatus.ModelUnavailable -> status.model != selectedModel || modelState == ModelState.Ready
-    is ChordStatus.Failed -> status.model != null && status.model != selectedModel
+    is ChordStatus.Failed -> status.model != null && (
+        status.model != selectedModel ||
+            modelState == ModelState.NotDownloaded ||
+            modelState is ModelState.Downloading ||
+            modelState is ModelState.Failed
+        )
     else -> false
 }
 
