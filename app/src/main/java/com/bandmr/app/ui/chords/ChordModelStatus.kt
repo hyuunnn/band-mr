@@ -18,13 +18,13 @@ internal fun shouldClearChordError(
     else -> false
 }
 
-/** 다른 모델에서 발생한 분석 실패 문구는 선택 모델 전환 직후 즉시 숨긴다. */
+/** 다른 모델에서 발생한 분석 실패 문구는 선택 모델 로딩 중이나 전환 직후 즉시 숨긴다. */
 internal fun visibleChordFailureMessage(
     status: ChordStatus?,
     selectedModel: ChordModel?,
 ): String? {
     val failed = status as? ChordStatus.Failed ?: return null
-    if (selectedModel != null && failed.model != null && failed.model != selectedModel) return null
+    if (failed.model != null && failed.model != selectedModel) return null
     return failed.message
 }
 

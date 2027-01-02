@@ -126,8 +126,10 @@ class ChordChartLayoutTest {
         assertFalse(shouldClearChordError(null, ChordModel.BTC_LARGE, ModelState.Ready))
 
         assertNull(visibleChordFailureMessage(failedEnsemble, ChordModel.BTC_LARGE))
+        assertNull(visibleChordFailureMessage(failedEnsemble, null))
         assertEquals("분석 실패", visibleChordFailureMessage(failedEnsemble, ChordModel.ENSEMBLE))
         assertEquals("공통 오류", visibleChordFailureMessage(failedGeneric, ChordModel.BTC_LARGE))
+        assertEquals("공통 오류", visibleChordFailureMessage(failedGeneric, null))
     }
 
     @Test

@@ -131,17 +131,22 @@ internal fun HorizontalFretboardCard(
                 }
             }
 
+            val fallbackSuffix = fallbackBaseName?.let { ", 기본 $it 운지" }.orEmpty()
             val fretboardDescription = when {
                 voicing == null -> "코드 없음"
-                voicingCount > 1 -> "$chordName 가로 기타 지판, 보이싱 ${voicingIndex + 1} / $voicingCount, 탭하여 대체 보이싱 전환"
-                else -> "$chordName 가로 기타 지판"
+                voicingCount > 1 -> "$chordName 가로 기타 지판$fallbackSuffix, 보이싱 ${voicingIndex + 1} / $voicingCount"
+                else -> "$chordName 가로 기타 지판$fallbackSuffix"
             }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(
                         if (voicingCount > 1) {
-                            Modifier.clickable(role = Role.Button, onClick = onCycleVoicing)
+                            Modifier.clickable(
+                                onClickLabel = "대체 보이싱 전환",
+                                role = Role.Button,
+                                onClick = onCycleVoicing,
+                            )
                         } else {
                             Modifier
                         },
