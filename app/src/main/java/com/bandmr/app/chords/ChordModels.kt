@@ -88,6 +88,10 @@ internal class ChordModelManager internal constructor(
     private val activeDownloads = ConcurrentHashMap<ChordModel, Job>()
     private val _states = MutableStateFlow(ChordModel.entries.associateWith<ChordModel, ModelState> { ModelState.Checking })
     val states: StateFlow<Map<ChordModel, ModelState>> = _states.asStateFlow()
+    private val _ensembleDownloadIncremental = MutableStateFlow(false)
+
+    /** 앙상블 다운로드가 이미 설치된 BTC를 재사용해 보조 모델(약 10 MB)만 추가 수신 중인지 여부. */
+    val ensembleDownloadIncremental: StateFlow<Boolean> = _ensembleDownloadIncremental.asStateFlow()
 
     internal val btcFile: File = File(File(folder, BTC_DIR), BTC_FILE_NAME)
     internal val btcMarker: File = File(btcFile.parentFile, ModelManager.SHA_MARKER)
@@ -186,6 +190,9 @@ internal class ChordModelManager internal constructor(
         val job = currentCoroutineContext()[Job]
         if (job != null) activeDownloads[model] = job
         val btcWasReady = _states.value[ChordModel.BTC_LARGE] == ModelState.Ready
+        if (model == ChordModel.ENSEMBLE) {
+            _ensembleDownloadIncremental.value = btcWasReady && btcFile.isFile
+        }
         setState(model, ModelState.Downloading(0f))
         var btcPromoted = false
         var btcChanged = false
@@ -195,6 +202,9 @@ internal class ChordModelManager internal constructor(
                 withContext(ioDispatcher) {
                     val btcReady = ModelManager.retainPinnedModel(btcFile, BTC_SHA256, btcMarker)
                     val needCnn = model == ChordModel.ENSEMBLE
+                    if (needCnn) {
+                        _ensembleDownloadIncremental.value = btcReady
+                    }
                     val cnnReady = if (needCnn) {
                         ModelManager.retainPinnedModel(cnnLstmFile, CNN_LSTM_SHA256, cnnLstmMarker)
                     } else {
@@ -280,6 +290,7 @@ internal class ChordModelManager internal constructor(
             )
             throw failure
         } finally {
+            if (model == ChordModel.ENSEMBLE) _ensembleDownloadIncremental.value = false
             if (job != null) activeDownloads.remove(model, job)
         }
     }

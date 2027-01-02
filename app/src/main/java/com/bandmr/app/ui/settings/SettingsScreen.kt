@@ -80,6 +80,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     val modelStates by Locator.modelManager.states.collectAsState()
     val beatStates by Locator.beatModels.states.collectAsState()
     val chordStates by Locator.chordModels.states.collectAsState()
+    val ensembleDownloadIncremental by Locator.chordModels.ensembleDownloadIncremental.collectAsState()
     val runningTask by remember {
         SepBus.state.map { (it as? SepState.Running)?.task }.distinctUntilChanged()
     }.collectAsState(initial = (SepBus.state.value as? SepState.Running)?.task)
@@ -214,16 +215,12 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.selectableGroup()) {
             ChordModel.entries.forEach { model ->
                 val state = chordStates[model]
-                val sizeLabel = if (
-                    model == ChordModel.ENSEMBLE &&
-                    chordStates[ChordModel.BTC_LARGE] == ModelState.Ready &&
-                    state != ModelState.Ready &&
-                    state !is ModelState.Downloading
-                ) {
-                    "추가 약 10 MB (총 ${model.approxSizeMb} MB)"
-                } else {
-                    "약 ${model.approxSizeMb} MB"
-                }
+                val sizeLabel = chordModelSizeLabel(
+                    model = model,
+                    state = state,
+                    btcState = chordStates[ChordModel.BTC_LARGE],
+                    ensembleDownloadIncremental = ensembleDownloadIncremental,
+                )
                 ModelOptionCard(
                     label = model.label,
                     sizeLabel = sizeLabel,
@@ -664,5 +661,23 @@ private fun StorageRow(label: String, bytes: Long?) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, modifier = Modifier.weight(1f), style = style)
         Text(bytes?.let { CacheStorage.formatBytes(it) } ?: "계산 중…", style = style)
+    }
+}
+
+internal fun chordModelSizeLabel(
+    model: ChordModel,
+    state: ModelState?,
+    btcState: ModelState?,
+    ensembleDownloadIncremental: Boolean,
+): String {
+    val showIncremental = model == ChordModel.ENSEMBLE && when (state) {
+        ModelState.Ready -> false
+        is ModelState.Downloading -> ensembleDownloadIncremental
+        else -> btcState == ModelState.Ready
+    }
+    return if (showIncremental) {
+        "추가 약 10 MB (총 ${model.approxSizeMb} MB)"
+    } else {
+        "약 ${model.approxSizeMb} MB"
     }
 }

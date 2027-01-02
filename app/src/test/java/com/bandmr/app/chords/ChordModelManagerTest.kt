@@ -2,6 +2,7 @@ package com.bandmr.app.chords
 
 import com.bandmr.app.separation.ModelManager
 import com.bandmr.app.separation.ModelState
+import com.bandmr.app.ui.settings.chordModelSizeLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -642,5 +643,104 @@ class ChordModelManagerTest {
         }
         assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
         assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
+    }
+
+    @Test
+    fun `앙상블 추가 다운로드 여부는 시작 시 BTC 설치 상태에 맞춰 다운로드 중에도 유지되고 완료·취소 시 초기화된다`() = runTest {
+        val files = tmp.newFolder()
+        val cnnStarted = CompletableDeferred<Unit>()
+        val cnnGate = CompletableDeferred<Unit>()
+        val manager = ChordModelManager(
+            files,
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, url, _, _ ->
+                if (url == ChordModelManager.CNN_LSTM_URL) {
+                    cnnStarted.complete(Unit)
+                    cnnGate.await()
+                }
+                partial.writeText("bytes-$url")
+            },
+        )
+        runCurrent()
+
+        // 1) BTC 미설치 상태에서 앙상블 처음부터 다운로드: BTC 승격으로 BTC가 Ready가 되어도 전체(22MB) 다운로드 유지
+        val fullJob = launch { manager.download(ChordModel.ENSEMBLE) }
+        runCurrent()
+        cnnStarted.await()
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertTrue(manager.states.value[ChordModel.ENSEMBLE] is ModelState.Downloading)
+        assertFalse(manager.ensembleDownloadIncremental.value)
+        assertEquals(
+            "약 22 MB",
+            chordModelSizeLabel(
+                ChordModel.ENSEMBLE,
+                manager.states.value[ChordModel.ENSEMBLE],
+                manager.states.value[ChordModel.BTC_LARGE],
+                manager.ensembleDownloadIncremental.value,
+            ),
+        )
+        cnnGate.complete(Unit)
+        runCurrent()
+        fullJob.join()
+        assertFalse(manager.ensembleDownloadIncremental.value)
+
+        // 2) BTC 기설치 상태에서 앙상블만 삭제 후 재다운로드: 진행 중에도 추가 약 10 MB 라벨 유지
+        manager.delete(ChordModel.ENSEMBLE)
+        assertEquals(
+            "추가 약 10 MB (총 22 MB)",
+            chordModelSizeLabel(
+                ChordModel.ENSEMBLE,
+                manager.states.value[ChordModel.ENSEMBLE],
+                manager.states.value[ChordModel.BTC_LARGE],
+                manager.ensembleDownloadIncremental.value,
+            ),
+        )
+
+        val incStarted = CompletableDeferred<Unit>()
+        val incGate = CompletableDeferred<Unit>()
+        val manager2 = ChordModelManager(
+            files,
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, url, _, _ ->
+                incStarted.complete(Unit)
+                incGate.await()
+                partial.writeText("bytes-$url")
+            },
+        )
+        runCurrent()
+        assertEquals(ModelState.Ready, manager2.states.value[ChordModel.BTC_LARGE])
+
+        val incJob = launch { manager2.download(ChordModel.ENSEMBLE) }
+        runCurrent()
+        incStarted.await()
+        assertTrue(manager2.states.value[ChordModel.ENSEMBLE] is ModelState.Downloading)
+        assertTrue(manager2.ensembleDownloadIncremental.value)
+        assertEquals(
+            "추가 약 10 MB (총 22 MB)",
+            chordModelSizeLabel(
+                ChordModel.ENSEMBLE,
+                manager2.states.value[ChordModel.ENSEMBLE],
+                manager2.states.value[ChordModel.BTC_LARGE],
+                manager2.ensembleDownloadIncremental.value,
+            ),
+        )
+
+        incGate.complete(Unit)
+        runCurrent()
+        incJob.join()
+        assertFalse(manager2.ensembleDownloadIncremental.value)
+        assertEquals(
+            "약 22 MB",
+            chordModelSizeLabel(
+                ChordModel.ENSEMBLE,
+                manager2.states.value[ChordModel.ENSEMBLE],
+                manager2.states.value[ChordModel.BTC_LARGE],
+                manager2.ensembleDownloadIncremental.value,
+            ),
+        )
     }
 }
