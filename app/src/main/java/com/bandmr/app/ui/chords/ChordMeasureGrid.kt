@@ -166,7 +166,9 @@ private fun MeasureCell(
                     val label = run.label ?: "—"
                     val isRunActive = activeSlotIndex in startIdx until (startIdx + span)
                     val runTapModifier = if (multiRun) {
-                        val beatDesc = if (span == 1) "${startIdx + 1}박" else "${startIdx + 1}~${startIdx + span}박"
+                        val firstBeat = measure.slots[startIdx].beatInBar + 1
+                        val lastBeat = measure.slots[startIdx + span - 1].beatInBar + 1
+                        val beatDesc = if (firstBeat == lastBeat) "${firstBeat}박" else "${firstBeat}~${lastBeat}박"
                         Modifier
                             .semantics {
                                 contentDescription = "${measure.index + 1}마디 $beatDesc, ${run.label ?: "코드 없음"}, 탭하여 이동"
