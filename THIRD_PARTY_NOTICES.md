@@ -224,6 +224,40 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Chord-CNN-LSTM / ISMIR 2019 (코드 앙상블 보조 모델)
+
+코드 앙상블 보조 모델(`releases/tag/model-v4`의 `chord_cnn_lstm.onnx`, SHA-256 `d01a626d6ed28f651e08bbc1b31a2eca18040ef2b8bf27d02e59351ceb00b66f`)은
+[music-x-lab/ISMIR2019-Large-Vocabulary-Chord-Recognition](https://github.com/music-x-lab/ISMIR2019-Large-Vocabulary-Chord-Recognition)
+(Junyan Jiang, Ke Chen, Wei Li, Gus Xia, Large-Vocabulary Chord Transcription via Chord Structure Decomposition, ISMIR 2019)의
+5-Fold 사전 학습 가중치(`joint_chord_net_ismir_naive_v1.0_reweight(0.0,10.0)_s0..s4.best.sdict`)와
+252빈 다중 옥타브 CQT 전처리를 `tools/export_cnn_lstm_onnx.py`로 단일 ONNX 변환한 파일입니다.
+저장소 코드는 MIT 라이선스이며, 학습에는 학술 코드 어노테이션 데이터셋(McGill Billboard, Isophonics, RWC, USPop 등)이 사용되었고
+앱에는 학습 음원을 포함하지 않습니다. 가중치와 분석 결과는 비상업적 용도로만 사용하세요.
+
+```text
+MIT License
+
+Copyright (c) 2023 Music X Lab
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Android Jetpack (Compose, Room, DataStore 등)
 
 Apache License 2.0 — Copyright The Android Open Source Project.

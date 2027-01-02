@@ -168,10 +168,16 @@ object KeyEstimator {
                 val shape = seg.symbol?.transpose(semitones)?.capoShape(capo) ?: continue
                 val key = shape.root to shape.quality
                 val dur = seg.durationFrames
+                val hasOpenSlash = shape.bass != null && GuitarVoicings.hasOpenSlashVoicing(shape)
                 when {
-                    key in OPEN_SHAPES -> {
+                    hasOpenSlash || (shape.bass == null && key in OPEN_SHAPES) -> {
                         openDur += dur
                         scoreSum += dur * 2.0
+                    }
+                    key in OPEN_SHAPES -> {
+                        // 슬래시 베이스가 붙었지만 기본 코드가 오픈 포지션이면 높은 가중치를 준다.
+                        openDur += dur
+                        scoreSum += dur * 1.6
                     }
                     key in EASY_SHAPES -> {
                         scoreSum += dur * 0.6

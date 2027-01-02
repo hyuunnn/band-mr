@@ -76,6 +76,7 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     val gpuAcceleration by Locator.settings.gpuAcceleration.collectAsState(initial = true)
     val gpuMethod by Locator.settings.gpuMethod.collectAsState(initial = GpuMethod.VULKAN)
     val currentBeatModel by Locator.settings.beatModel.collectAsState(initial = BeatModel.SMALL)
+    val currentChordModel by Locator.settings.chordModel.collectAsState(initial = ChordModel.BTC_LARGE)
     val modelStates by Locator.modelManager.states.collectAsState()
     val beatStates by Locator.beatModels.states.collectAsState()
     val chordStates by Locator.chordModels.states.collectAsState()
@@ -206,25 +207,38 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
 
         SectionHeading(
             "코드 분석 모델",
-            "한 번 받으면 오프라인에서도 곡의 코드 진행과 원곡 키를 분석해 실시간 악보로 볼 수 있어요.",
+            "원하는 방식을 다운로드한 뒤 선택해 주세요. 한 번 받으면 오프라인에서도 코드 진행과 원곡 키를 분석할 수 있어요.",
             Modifier.padding(top = 8.dp),
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.selectableGroup()) {
             ChordModel.entries.forEach { model ->
+                val state = chordStates[model]
+                val sizeLabel = if (
+                    model == ChordModel.ENSEMBLE &&
+                    chordStates[ChordModel.BTC_LARGE] == ModelState.Ready &&
+                    state != ModelState.Ready
+                ) {
+                    "추가 약 10 MB (총 ${model.approxSizeMb} MB)"
+                } else {
+                    "약 ${model.approxSizeMb} MB"
+                }
                 ModelOptionCard(
                     label = model.label,
-                    sizeLabel = "약 ${model.approxSizeMb} MB",
+                    sizeLabel = sizeLabel,
                     description = model.description,
-                    state = chordStates[model],
-                    selected = false,
-                    selectable = false,
+                    state = state,
+                    selected = currentChordModel == model,
                     busy = busyChordModel != null || chordStates.values.any { it is ModelState.Downloading },
-                    onSelect = {},
+                    onSelect = { Locator.appScope.launch { Locator.settings.setChordModel(model) } },
                     onDownload = {
                         busyChordModel = model
+                        val selectionVersion = Locator.settings.chordModelSelectionVersion
                         Locator.appScope.launch {
-                            runCatching { Locator.chordModels.download(model) }
+                            runCatching {
+                                Locator.chordModels.download(model)
+                                Locator.settings.selectDownloadedChordModel(model, selectionVersion)
+                            }
                             busyChordModel = null
                         }
                     },
@@ -289,10 +303,20 @@ fun SettingsScreen(onOpenLicenses: () -> Unit) {
     }
 
     pendingDeleteChord?.let { model ->
+        val inUsePrefix = if (model == currentChordModel) "현재 사용 중인 모델입니다. " else ""
+        val keptNotice = when {
+            model == ChordModel.ENSEMBLE ->
+                "${inUsePrefix}앙상블용 보조 모델(약 10 MB)만 삭제되며, BTC 단독 모델과 이미 분석해 저장한 곡별 코드 악보는 유지됩니다."
+            chordStates[ChordModel.ENSEMBLE] == ModelState.Ready ->
+                "${inUsePrefix}이 모델은 앙상블에서도 함께 사용합니다. 삭제하면 단독과 앙상블 모두 약 ${model.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
+                    "이미 분석해 저장한 곡별 코드 악보는 유지됩니다."
+            else ->
+                "${inUsePrefix}이 모델로 다시 코드를 분석하려면 약 ${model.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
+                    "이미 분석해 저장한 곡별 코드 악보는 유지됩니다."
+        }
         ConfirmModelDeleteDialog(
             label = model.label,
-            keptNotice = "이 모델로 다시 코드를 분석하려면 약 ${model.approxSizeMb} MB를 다시 다운로드해야 합니다. " +
-                "이미 분석해 저장한 곡별 코드 악보는 유지됩니다.",
+            keptNotice = keptNotice,
             onDismiss = { pendingDeleteChord = null },
             onConfirm = {
                 pendingDeleteChord = null
@@ -417,33 +441,20 @@ private fun ModelOptionCard(
     onCancelDownload: () -> Unit,
     onDelete: () -> Unit,
     deleteBlockedLabel: String? = null,
-    selectable: Boolean = true,
 ) {
     val ready = state is ModelState.Ready
-    val highlighted = if (selectable) selected else ready
-    StudioPanel(highlighted = highlighted) {
-        val headerModifier = if (selectable) {
-            Modifier.fillMaxWidth().selectable(selected = selected, enabled = ready, role = Role.RadioButton, onClick = onSelect)
-        } else {
-            Modifier.fillMaxWidth()
-        }
+    StudioPanel(highlighted = selected) {
         Row(
-            headerModifier,
+            Modifier.fillMaxWidth().selectable(selected = selected, enabled = ready, role = Role.RadioButton, onClick = onSelect),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (selectable) {
-                RadioButton(selected = selected, onClick = null, enabled = ready)
-            }
+            RadioButton(selected = selected, onClick = null, enabled = ready)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(label, style = MaterialTheme.typography.titleMedium)
                 Text(sizeLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (selectable && selected) {
-                StatusBadge(if (ready) "사용 중" else "선택됨", active = true)
-            } else if (!selectable && ready) {
-                StatusBadge("사용 중", active = true)
-            }
+            if (selected) StatusBadge(if (ready) "사용 중" else "선택됨", active = true)
         }
         Text(
             description,

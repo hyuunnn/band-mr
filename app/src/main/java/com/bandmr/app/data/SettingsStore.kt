@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.bandmr.app.chords.ChordModel
 import com.bandmr.app.rhythm.BeatModel
 import com.bandmr.app.separation.Tier
 import com.bandmr.app.tuner.CustomTuningCodec
@@ -30,6 +31,8 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     val modelSelectionVersion: Long get() = selectionVersion.get()
     private val beatSelectionVersion = AtomicLong()
     internal val beatModelSelectionVersion: Long get() = beatSelectionVersion.get()
+    private val chordSelectionVersion = AtomicLong()
+    internal val chordModelSelectionVersion: Long get() = chordSelectionVersion.get()
 
     private val aiKey = booleanPreferencesKey("ai_enabled")
     private val tierKey = stringPreferencesKey("model_tier")
@@ -38,6 +41,7 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     private val gpuAccelerationKey = booleanPreferencesKey("gpu_acceleration")
     private val gpuMethodKey = stringPreferencesKey("gpu_method")
     private val beatModelKey = stringPreferencesKey("beat_model")
+    private val chordModelKey = stringPreferencesKey("chord_model")
     private val metronomeStyleKey = stringPreferencesKey("metronome_style")
     private val librarySortKey = stringPreferencesKey("library_sort")
     private val tunerA4HzKey = intPreferencesKey("tuner_a4_hz")
@@ -74,6 +78,7 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     }
 
     internal val beatModel: Flow<BeatModel> = dataStore.data.map { BeatModel.fromId(it[beatModelKey]) }
+    internal val chordModel: Flow<ChordModel> = dataStore.data.map { ChordModel.fromId(it[chordModelKey]) }
     val metronomeStyle: Flow<MetronomeStyle> = dataStore.data.map { MetronomeStyle.fromId(it[metronomeStyleKey]) }
 
     suspend fun setMetronomeStyle(style: MetronomeStyle) {
@@ -95,6 +100,18 @@ class SettingsStore internal constructor(private val dataStore: DataStore<Prefer
     internal suspend fun selectDownloadedBeatModel(model: BeatModel, expectedVersion: Long) {
         dataStore.edit {
             if (beatSelectionVersion.get() == expectedVersion) it[beatModelKey] = model.id
+        }
+    }
+
+    internal suspend fun setChordModel(model: ChordModel) {
+        chordSelectionVersion.incrementAndGet()
+        dataStore.edit { it[chordModelKey] = model.id }
+    }
+
+    /** 다운로드 중 사용자가 코드 분석 모델을 다시 골랐다면 그 선택을 보존한다. */
+    internal suspend fun selectDownloadedChordModel(model: ChordModel, expectedVersion: Long) {
+        dataStore.edit {
+            if (chordSelectionVersion.get() == expectedVersion) it[chordModelKey] = model.id
         }
     }
 

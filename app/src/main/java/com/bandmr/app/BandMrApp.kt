@@ -191,7 +191,7 @@ object Locator {
     internal val beatModels by lazy { BeatModelManager(appContext, appScope) }
     internal val rhythmAnalysis by lazy { RhythmAnalysis(appContext, database, settings, beatModels) }
     internal val chordModels by lazy { ChordModelManager(appContext, appScope) }
-    internal val chordAnalysis by lazy { ChordAnalysis(appContext, database, chordModels) }
+    internal val chordAnalysis by lazy { ChordAnalysis(appContext, database, settings, chordModels) }
     val exporter: Exporter by lazy { Exporter(appContext) }
     val exportTasks by lazy { ExportTasks(appScope) }
     val localImports by lazy {

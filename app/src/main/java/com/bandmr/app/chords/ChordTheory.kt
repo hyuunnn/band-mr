@@ -89,26 +89,42 @@ data class MusicalKey(
 
 /**
  * 파싱된 단일 코드 기호.
- * `chordId == NO_CHORD_ID(169)` 또는 `UNKNOWN_CHORD_ID(168)`는 null [ChordSymbol]로 다룬다.
+ * - [bass]가 null이면 기본 위치(루트 베이스), `0..11`(루트와 다름)이면 슬래시 코드(예: `G/B`, `D/F♯`).
+ * - `chordId == NO_CHORD_ID(169)` 또는 `UNKNOWN_CHORD_ID(168)`는 null [ChordSymbol]로 다룬다.
  */
 data class ChordSymbol(
     val root: Int,
     val quality: ChordQuality,
+    val bass: Int? = null,
 ) {
     init {
         require(root in 0..11) { "root must be 0..11: $root" }
+        require(bass == null || (bass in 0..11 && bass != root)) {
+            "bass must be null or 0..11 != root: root=$root, bass=$bass"
+        }
     }
 
+    /** 슬래시 베이스를 제외한 170종 BTC 기본 ID (`0..167`). */
     val btcId: Int get() = root * QUALITY_COUNT + quality.btcIndex
 
-    fun transpose(semitones: Int): ChordSymbol =
-        ChordSymbol(PitchNames.normalize(root + semitones), quality)
+    /** 슬래시 베이스까지 패킹한 고유 ID (`bass == null`이면 [btcId]와 동일). */
+    val id: Int get() = encodeId(root, quality, bass)
 
-    /** 기타 카포 프렛 적용 시 실제로 잡는 코드 모양(예: E♭ + Capo 1 → D 모양). */
+    fun withoutBass(): ChordSymbol = if (bass == null) this else ChordSymbol(root, quality)
+
+    fun transpose(semitones: Int): ChordSymbol = ChordSymbol(
+        root = PitchNames.normalize(root + semitones),
+        quality = quality,
+        bass = bass?.let { PitchNames.normalize(it + semitones) },
+    )
+
+    /** 기타 카포 프렛 적용 시 실제로 잡는 코드 모양(예: `E♭/G` + Capo 1 → `D/F♯` 모양). */
     fun capoShape(capo: Int): ChordSymbol = transpose(-capo)
 
-    fun format(preferFlats: Boolean): String =
-        PitchNames.name(root, preferFlats) + quality.displaySuffix
+    fun format(preferFlats: Boolean): String {
+        val base = PitchNames.name(root, preferFlats) + quality.displaySuffix
+        return if (bass != null) "$base/${PitchNames.name(bass, preferFlats)}" else base
+    }
 
     companion object {
         const val QUALITY_COUNT = 14
@@ -116,12 +132,43 @@ data class ChordSymbol(
         const val UNKNOWN_CHORD_ID = 168
         const val NO_CHORD_ID = 169
         const val NUM_CLASSES = 170
+        private const val BASS_SHIFT = 8
+        private const val BASE_MASK = 0xFF
+
+        /**
+         * `(root, quality, bass)`를 16비트 부호 없는 정수 범위로 패킹한다.
+         * - 하위 8비트: BTC 기본 ID (`0..167`)
+         * - 상위 4비트(bit 8..11): `0`이면 루트 베이스, `1..12`이면 슬래시 베이스 `(bass + 1)`
+         */
+        fun encodeId(root: Int, quality: ChordQuality, bass: Int? = null): Int {
+            val baseId = root * QUALITY_COUNT + quality.btcIndex
+            return if (bass == null || bass == root) {
+                baseId
+            } else {
+                ((bass + 1) shl BASS_SHIFT) or baseId
+            }
+        }
+
+        fun encodeId(baseId: Int, bass: Int?): Int {
+            if (baseId !in 0 until VALID_CHORD_COUNT || bass == null) return baseId
+            val root = baseId / QUALITY_COUNT
+            return if (bass !in 0..11 || bass == root) baseId else ((bass + 1) shl BASS_SHIFT) or baseId
+        }
 
         fun fromBtcId(id: Int): ChordSymbol? {
-            if (id !in 0 until VALID_CHORD_COUNT) return null
-            val root = id / QUALITY_COUNT
-            val quality = ChordQuality.fromBtcIndex(id % QUALITY_COUNT) ?: return null
-            return ChordSymbol(root, quality)
+            val baseId = id and BASE_MASK
+            val bassCode = id ushr BASS_SHIFT
+            if (baseId !in 0 until VALID_CHORD_COUNT || bassCode !in 0..12) return null
+            val root = baseId / QUALITY_COUNT
+            val quality = ChordQuality.fromBtcIndex(baseId % QUALITY_COUNT) ?: return null
+            val bass = if (bassCode == 0) null else (bassCode - 1)
+            if (bass == root) return null
+            return ChordSymbol(root, quality, bass)
+        }
+
+        fun isValidEncodedId(id: Int): Boolean {
+            if (id == NO_CHORD_ID || id == UNKNOWN_CHORD_ID) return true
+            return fromBtcId(id) != null
         }
     }
 }

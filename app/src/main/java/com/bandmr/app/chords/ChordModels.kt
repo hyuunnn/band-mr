@@ -30,26 +30,42 @@ internal enum class ChordModel(
     val id: String,
     val label: String,
     val description: String,
-    val url: String,
-    val sha256: String,
-    val fileName: String,
     val approxSizeMb: Int,
 ) {
     BTC_LARGE(
         id = "chordmini_btc_170",
-        label = "ChordMini BTC 170종 (2026)",
-        description = "메이저·마이너·7th·maj7·sus·dim 등 170종 코드를 분석해요",
-        url = "$RELEASE_BASE/chordmini_btc_170.onnx",
-        sha256 = "a52b533301b5b8532e9528b88f463e3fa742b4b238e394195f55bf3a3f4b1f69",
-        fileName = "chordmini_btc_170.onnx",
+        label = "ChordMini BTC 170종 (단독)",
+        description = "빠르고 가볍게 170종 코드와 원곡 키를 분석해요",
         approxSizeMb = 12,
+    ),
+    ENSEMBLE(
+        id = "chord_ensemble_v1",
+        label = "BTC + CNN-LSTM 앙상블 (슬래시 코드)",
+        description = "BTC 170종과 CNN-LSTM 5-Fold를 함께 사용해 슬래시 코드(G/B, D/F♯ 등)와 코드 정확도를 높여요",
+        approxSizeMb = 22,
     );
+
+    companion object {
+        fun findById(id: String?) = entries.firstOrNull { it.id == id }
+        fun fromId(id: String?) = findById(id) ?: BTC_LARGE
+    }
 }
+
+internal data class ChordModelFiles(
+    val btc: File,
+    val cnnLstm: File? = null,
+)
 
 internal class ChordModelUnavailable(val model: ChordModel) :
     IllegalStateException("설정에서 '${model.label}' 코드 분석 모델을 다운로드해 주세요.")
 
-/** BTC 코드 분석 모델의 다운로드·SHA-256 핀 검증·삭제·상태 관리. */
+/**
+ * 코드 분석 모델(`ChordMini BTC 170종` 단독 및 `BTC + CNN-LSTM 5-Fold` 앙상블)의
+ * 다운로드·SHA-256 핀 검증·삭제·상태 관리.
+ *
+ * `ENSEMBLE`은 `chordmini_btc_170.onnx`를 `BTC_LARGE`와 공유하고 보조 모델 `chord_cnn_lstm.onnx`를
+ * 함께 내려받는다. `BTC_LARGE`가 이미 설치돼 있으면 앙상블 다운로드 시 보조 모델만 받는다.
+ */
 internal class ChordModelManager internal constructor(
     filesDir: File,
     private val cacheDir: File,
@@ -66,46 +82,96 @@ internal class ChordModelManager internal constructor(
     private val _states = MutableStateFlow(ChordModel.entries.associateWith<ChordModel, ModelState> { ModelState.Checking })
     val states: StateFlow<Map<ChordModel, ModelState>> = _states.asStateFlow()
 
-    internal fun modelFile(model: ChordModel): File = File(File(folder, model.id), model.fileName)
-    internal fun shaMarker(model: ChordModel): File = File(File(folder, model.id), ModelManager.SHA_MARKER)
-    private fun partialFile(model: ChordModel): File = File(cacheDir, "chord_${model.id}.tmp")
+    internal val btcFile: File = File(File(folder, BTC_DIR), BTC_FILE_NAME)
+    internal val btcMarker: File = File(btcFile.parentFile, ModelManager.SHA_MARKER)
+    private val btcPartial: File = File(cacheDir, "chord_${BTC_DIR}.tmp")
+
+    internal val cnnLstmFile: File = File(File(folder, CNN_LSTM_DIR), CNN_LSTM_FILE_NAME)
+    internal val cnnLstmMarker: File = File(cnnLstmFile.parentFile, ModelManager.SHA_MARKER)
+    private val cnnLstmPartial: File = File(cacheDir, "chord_${CNN_LSTM_DIR}.tmp")
+
+    /** 테스트 및 호환 헬퍼: 모델의 대표 ONNX 파일. */
+    internal fun modelFile(model: ChordModel): File = when (model) {
+        ChordModel.BTC_LARGE -> btcFile
+        ChordModel.ENSEMBLE -> cnnLstmFile
+    }
+
+    internal fun shaMarker(model: ChordModel): File = when (model) {
+        ChordModel.BTC_LARGE -> btcMarker
+        ChordModel.ENSEMBLE -> cnnLstmMarker
+    }
+
+    private fun requiredFilesExist(model: ChordModel): Boolean = when (model) {
+        ChordModel.BTC_LARGE -> btcFile.isFile
+        ChordModel.ENSEMBLE -> btcFile.isFile && cnnLstmFile.isFile
+    }
 
     private val initialized = scope.async(ioDispatcher) {
-        ChordModel.entries.forEach { model ->
-            val state = try {
-                val ready = ModelManager.retainPinnedModel(modelFile(model), model.sha256, shaMarker(model))
-                if (ready) ModelState.Ready else ModelState.NotDownloaded
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                ModelState.Failed(failure.message ?: "코드 분석 모델 파일을 확인하지 못했어요.")
-            }
-            setState(model, state)
+        val btcResult = runCatching {
+            ModelManager.retainPinnedModel(btcFile, BTC_SHA256, btcMarker)
         }
+        val btcFailure = btcResult.exceptionOrNull()
+        if (btcFailure is CancellationException) throw btcFailure
+        val btcReady = btcResult.getOrDefault(false)
+
+        val btcState = when {
+            btcFailure != null -> ModelState.Failed(btcFailure.message ?: "코드 분석 모델 파일을 확인하지 못했어요.")
+            btcReady -> ModelState.Ready
+            else -> ModelState.NotDownloaded
+        }
+        setState(ChordModel.BTC_LARGE, btcState)
+
+        val ensembleState = try {
+            val cnnReady = ModelManager.retainPinnedModel(cnnLstmFile, CNN_LSTM_SHA256, cnnLstmMarker)
+            when {
+                btcFailure != null -> ModelState.Failed(btcFailure.message ?: "코드 분석 모델 파일을 확인하지 못했어요.")
+                btcReady && cnnReady -> ModelState.Ready
+                else -> ModelState.NotDownloaded
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            ModelState.Failed(failure.message ?: "코드 분석 모델 파일을 확인하지 못했어요.")
+        }
+        setState(ChordModel.ENSEMBLE, ensembleState)
     }
 
     fun isDownloaded(model: ChordModel): Boolean =
-        _states.value[model] == ModelState.Ready && modelFile(model).isFile
+        _states.value[model] == ModelState.Ready && requiredFilesExist(model)
 
     /**
-     * 상태가 Ready인데 모델 파일이 사라진 경우 실제 상태(NotDownloaded)로 되돌리고 다운로드 가능 여부를 반환한다.
+     * 상태가 Ready인데 필요한 모델 파일이 사라진 경우 실제 상태(NotDownloaded)로 되돌리고
+     * 다운로드 가능 여부를 반환한다.
      * 다른 작업이 상태를 바꾼 뒤에는 덮어쓰지 않도록 현재 상태가 여전히 Ready일 때만 전이한다.
      */
     fun reconcileDownloadState(model: ChordModel): Boolean {
-        _states.update { states ->
-            if (states[model] == ModelState.Ready && !modelFile(model).isFile) {
-                states + (model to ModelState.NotDownloaded)
-            } else {
-                states
+        val exists = requiredFilesExist(model)
+        if (!exists) {
+            _states.update { states ->
+                var next = states
+                if (next[model] == ModelState.Ready) {
+                    next = next + (model to ModelState.NotDownloaded)
+                }
+                if (!btcFile.isFile && next[ChordModel.BTC_LARGE] == ModelState.Ready) {
+                    next = next + (ChordModel.BTC_LARGE to ModelState.NotDownloaded)
+                }
+                if ((!btcFile.isFile || !cnnLstmFile.isFile) && next[ChordModel.ENSEMBLE] == ModelState.Ready) {
+                    next = next + (ChordModel.ENSEMBLE to ModelState.NotDownloaded)
+                }
+                next
             }
+            return false
         }
-        return isDownloaded(model)
+        return _states.value[model] == ModelState.Ready
     }
 
-    suspend fun requireFile(model: ChordModel): File {
+    suspend fun requireFiles(model: ChordModel): ChordModelFiles {
         initialized.await()
         if (!reconcileDownloadState(model)) throw ChordModelUnavailable(model)
-        return modelFile(model)
+        return when (model) {
+            ChordModel.BTC_LARGE -> ChordModelFiles(btc = btcFile, cnnLstm = null)
+            ChordModel.ENSEMBLE -> ChordModelFiles(btc = btcFile, cnnLstm = cnnLstmFile)
+        }
     }
 
     fun cancelDownload(model: ChordModel) {
@@ -119,27 +185,83 @@ internal class ChordModelManager internal constructor(
         if (job != null) activeDownloads[model] = job
         setState(model, ModelState.Downloading(0f))
         var promoted = false
+        var btcPromoted = false
         try {
             BackgroundTransfers.keepAlive {
                 withContext(ioDispatcher) {
-                    val ready = ModelManager.retainPinnedModel(modelFile(model), model.sha256, shaMarker(model))
-                    if (!ready) {
-                        val partial = partialFile(model)
-                        downloader(partial, model.url, model.sha256) { progress ->
-                            setState(model, ModelState.Downloading(progress.coerceIn(0f, 1f)))
+                    val btcReady = ModelManager.retainPinnedModel(btcFile, BTC_SHA256, btcMarker)
+                    val needCnn = model == ChordModel.ENSEMBLE
+                    val cnnReady = if (needCnn) {
+                        ModelManager.retainPinnedModel(cnnLstmFile, CNN_LSTM_SHA256, cnnLstmMarker)
+                    } else {
+                        false
+                    }
+                    btcPromoted = btcReady
+
+                    val totalBytes = (if (btcReady) 0L else BTC_BYTES) +
+                        (if (needCnn && !cnnReady) CNN_LSTM_BYTES else 0L)
+                    var completedBytes = 0L
+
+                    suspend fun fetch(partial: File, url: String, sha256: String, bytes: Long) {
+                        downloader(partial, url, sha256) { progress ->
+                            val overall = if (totalBytes > 0L) {
+                                (completedBytes + progress * bytes) / totalBytes
+                            } else {
+                                progress
+                            }
+                            setState(model, ModelState.Downloading(overall.coerceIn(0f, 1f)))
                         }
+                        completedBytes += bytes
+                    }
+
+                    if (!btcReady) {
+                        fetch(btcPartial, BTC_URL, BTC_SHA256, BTC_BYTES)
                         currentCoroutineContext().ensureActive()
-                        FilePromote.file(partial, modelFile(model))
-                        shaMarker(model).writeText(model.sha256)
+                        FilePromote.file(btcPartial, btcFile)
+                        btcMarker.writeText(BTC_SHA256)
+                        btcPromoted = true
+                    }
+
+                    if (needCnn && !cnnReady) {
+                        currentCoroutineContext().ensureActive()
+                        fetch(cnnLstmPartial, CNN_LSTM_URL, CNN_LSTM_SHA256, CNN_LSTM_BYTES)
+                        currentCoroutineContext().ensureActive()
+                        FilePromote.file(cnnLstmPartial, cnnLstmFile)
+                        cnnLstmMarker.writeText(CNN_LSTM_SHA256)
                     }
                     promoted = true
                 }
             }
-            setState(model, ModelState.Ready)
+            if (btcPromoted) setState(ChordModel.BTC_LARGE, ModelState.Ready)
+            if (model == ChordModel.ENSEMBLE && promoted) {
+                setState(ChordModel.ENSEMBLE, ModelState.Ready)
+            } else if (model == ChordModel.BTC_LARGE && promoted && cnnLstmFile.isFile) {
+                // 보조 모델이 이미 남아 있었다면 앙상블도 함께 복구한다.
+                val cnnValid = withContext(ioDispatcher) {
+                    try {
+                        ModelManager.retainPinnedModel(cnnLstmFile, CNN_LSTM_SHA256, cnnLstmMarker)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+                if (cnnValid) setState(ChordModel.ENSEMBLE, ModelState.Ready)
+            }
         } catch (cancelled: CancellationException) {
+            if (btcPromoted) {
+                setState(ChordModel.BTC_LARGE, ModelState.Ready)
+            } else if (model != ChordModel.BTC_LARGE && !btcFile.isFile) {
+                reconcileDownloadState(ChordModel.BTC_LARGE)
+            }
             setState(model, if (promoted) ModelState.Ready else ModelState.NotDownloaded)
             throw cancelled
         } catch (failure: Throwable) {
+            if (btcPromoted) {
+                setState(ChordModel.BTC_LARGE, ModelState.Ready)
+            } else if (model != ChordModel.BTC_LARGE && !btcFile.isFile) {
+                reconcileDownloadState(ChordModel.BTC_LARGE)
+            }
             setState(model, ModelState.Failed(failure.message ?: "코드 분석 모델을 다운로드하지 못했어요."))
             throw failure
         } finally {
@@ -150,14 +272,45 @@ internal class ChordModelManager internal constructor(
     suspend fun delete(model: ChordModel) = lock.withLock {
         initialized.await()
         withContext(ioDispatcher) {
-            shaMarker(model).delete()
-            modelFile(model).delete()
-            partialFile(model).delete()
+            when (model) {
+                ChordModel.BTC_LARGE -> {
+                    btcMarker.delete()
+                    btcFile.delete()
+                    btcPartial.delete()
+                }
+                ChordModel.ENSEMBLE -> {
+                    cnnLstmMarker.delete()
+                    cnnLstmFile.delete()
+                    cnnLstmPartial.delete()
+                }
+            }
         }
-        setState(model, ModelState.NotDownloaded)
+        when (model) {
+            ChordModel.BTC_LARGE -> {
+                setState(ChordModel.BTC_LARGE, ModelState.NotDownloaded)
+                setState(ChordModel.ENSEMBLE, ModelState.NotDownloaded)
+            }
+            ChordModel.ENSEMBLE -> {
+                setState(ChordModel.ENSEMBLE, ModelState.NotDownloaded)
+            }
+        }
     }
 
     private fun setState(model: ChordModel, state: ModelState) {
         _states.update { it + (model to state) }
+    }
+
+    internal companion object {
+        const val BTC_DIR = "chordmini_btc_170"
+        const val BTC_FILE_NAME = "chordmini_btc_170.onnx"
+        const val BTC_URL = "$RELEASE_BASE/$BTC_FILE_NAME"
+        const val BTC_SHA256 = "a52b533301b5b8532e9528b88f463e3fa742b4b238e394195f55bf3a3f4b1f69"
+        const val BTC_BYTES = 12_688_866L
+
+        const val CNN_LSTM_DIR = "chord_cnn_lstm"
+        const val CNN_LSTM_FILE_NAME = "chord_cnn_lstm.onnx"
+        const val CNN_LSTM_URL = "$RELEASE_BASE/$CNN_LSTM_FILE_NAME"
+        const val CNN_LSTM_SHA256 = "d01a626d6ed28f651e08bbc1b31a2eca18040ef2b8bf27d02e59351ceb00b66f"
+        const val CNN_LSTM_BYTES = 9_861_796L
     }
 }

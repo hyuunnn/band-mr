@@ -56,6 +56,22 @@ python export_btc_onnx.py ./exported \
 - `example.mp3` 60초 검증 기준 PyTorch+librosa 대비 `logits corr = 0.999949`, `relRMS = 0.008832`, 170종 argmax 일치율 `99.07%`(Maj/min `99.23%`).
 - 생성한 `chordmini_btc_170.onnx`는 GitHub Releases `model-v4`에 올리고 [ChordModels.kt](../app/src/main/java/com/bandmr/app/chords/ChordModels.kt)의 SHA-256 핀과 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)를 맞춘다.
 
+# Chord-CNN-LSTM 5-Fold 앙상블 보조 모델 ONNX 변환
+
+[export_cnn_lstm_onnx.py](export_cnn_lstm_onnx.py)는 [music-x-lab/ISMIR2019-Large-Vocabulary-Chord-Recognition](https://github.com/music-x-lab/ISMIR2019-Large-Vocabulary-Chord-Recognition)의 5-Fold 사전 학습 가중치(`joint_chord_net_ismir_naive_v1.0_reweight(0.0,10.0)_s0..s4.best.sdict`)와 252빈 다중 옥타브 CQT 전처리를 단일 ONNX 파일(`chord_cnn_lstm.onnx`, 약 9.4 MB)로 변환하고 수치 동등성을 검증한다.
+
+```bash
+python export_cnn_lstm_onnx.py ./exported \
+  --repo-dir /path/to/ISMIR2019-Large-Vocabulary-Chord-Recognition \
+  --test-audio /path/to/example.mp3 \
+  --out-name chord_cnn_lstm.onnx
+```
+
+- 입력 `[1, 220500]`(BTC와 동일한 22.05 kHz 모노 10초 청크) → 내장 실수 다중 옥타브 CQT(252빈, 36빈/옥타브, `hop=512`, `fmin=C1`) → 5개 폴드 `ChordNet`(CNN + BiLSTM + FC) 확률 평균 → BTC 프레임 중심(`hop=2048`) 정렬 평균 풀링 → 출력 `[1, 108, 93]` (`triad[73]`, `bass[13]`, `seventh[4]`, `thirteenth[3]`).
+- 추론에 쓰지 않는 `condition_linear`, 9th/11th 헤드 및 옵티마이저 상태는 제외한다.
+- `example.mp3` 60초 검증 기준 PyTorch 5-Fold + `librosa.core.hybrid_cqt(tuning=0.0)` 대비 `triad corr = 0.9983`, `bass corr = 0.9987 (argmax 97.84%)`, `7th corr = 0.9973`, `13th corr = 0.9998 (100%)`.
+- 생성한 `chord_cnn_lstm.onnx`는 GitHub Releases `model-v4`에 올리고 [ChordModels.kt](../app/src/main/java/com/bandmr/app/chords/ChordModels.kt)의 SHA-256 핀과 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)를 맞춘다.
+
 # AI OFF 제거 DSP 기준 구현
 
 [ai_off_dsp_reference.py](ai_off_dsp_reference.py)는 앱의 `SpectralStage`·`DspChain`과 같은 계산을 numpy로 옮긴 것이다. 같은 입력에서 앱 출력과 PCM16 ±1 LSB 안으로 맞는다.

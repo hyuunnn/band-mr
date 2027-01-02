@@ -463,4 +463,96 @@ class ChordAlignmentAndCodecTest {
         val driftMeasures = ChordAlignment.buildMeasures(slightDrift, songFrames, grid = null)
         assertEquals(7L * PIPELINE_SAMPLE_RATE, driftMeasures.last().endFrame)
     }
+
+    @Test
+    fun `슬래시 코드 세그먼트 v2 코덱 왕복 직렬화 및 v1 호환성을 유지한다`() {
+        val plainOnly = listOf(
+            ChordSegment(0L, 44100L, ChordSymbol(0, ChordQuality.MAJ).id),
+        )
+        val v1Bytes = ChordSegmentsCodec.encode(plainOnly)
+        assertEquals(1.toByte(), v1Bytes[0])
+        assertEquals(plainOnly, ChordSegmentsCodec.decode(v1Bytes))
+
+        val withSlash = listOf(
+            ChordSegment(0L, 44100L, ChordSymbol(0, ChordQuality.MAJ).id),
+            ChordSegment(44100L, 88200L, ChordSymbol(7, ChordQuality.MAJ, bass = 11).id), // G/B
+            ChordSegment(88200L, 132300L, ChordSymbol(9, ChordQuality.MIN7, bass = 7).id), // Am7/G
+            ChordSegment(132300L, 176400L, ChordSymbol.NO_CHORD_ID),
+        )
+        val v2Bytes = ChordSegmentsCodec.encode(withSlash)
+        assertEquals(2.toByte(), v2Bytes[0])
+        assertEquals(withSlash, ChordSegmentsCodec.decode(v2Bytes))
+    }
+
+    @Test
+    fun `앙상블 융합과 슬래시 베이스 추출이 베이스 하행과 짧은 잡음 억제를 정확히 처리한다`() {
+        val amId = ChordSymbol(9, ChordQuality.MIN).btcId
+        val gId = ChordSymbol(7, ChordQuality.MAJ).btcId
+        val amOverGId = ChordSymbol(9, ChordQuality.MIN, bass = 7).id
+        val gOverBId = ChordSymbol(7, ChordQuality.MAJ, bass = 11).id
+
+        // 1) fuseChunkBtcAndCnn: BTC가 Am과 C 사이에서 애매할 때 CNN-LSTM이 Am(min, root=9)을 지지하면 Am이 우승
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+        val btc = FloatArray(ChordAnalyzer.NUM_CLASSES) { -5f }.apply {
+            this[cId] = 2.0f
+            this[amId] = 1.95f
+        }
+        val cnn = FloatArray(ChordAnalyzer.CNN_OUT_DIM) { 0.001f }.apply {
+            // triad group 2 (MIN), root 9 -> (2-1)*12 + 1 + 9 = 22
+            this[ChordAnalyzer.CNN_TRIAD_OFFSET + 22] = 0.90f
+            this[ChordAnalyzer.CNN_SEVENTH_OFFSET + 0] = 0.95f
+            this[ChordAnalyzer.CNN_THIRTEENTH_OFFSET + 0] = 0.95f
+        }
+        val fused = ChordAnalyzer.fuseChunkBtcAndCnn(btc, cnn, frameCount = 1)
+        assertTrue(fused[amId] > fused[cId])
+
+        // 2) resolveSlashBass: 구성음 전위(G/B)는 0.50에서 채택, 경과 베이스(Am/G)는 0.60에서 채택·0.48에서는 기각
+        val gSym = ChordSymbol(7, ChordQuality.MAJ)
+        val amSym = ChordSymbol(9, ChordQuality.MIN)
+        val gOverBProbs = FloatArray(ChordAnalyzer.CNN_BASS_CLASSES) { 0.01f }.apply {
+            this[1 + 11] = 0.50f // B
+            this[1 + 7] = 0.30f // G
+        }
+        assertEquals(11, ChordAnalyzer.resolveSlashBass(gSym, gOverBProbs))
+
+        val weakPassingProbs = FloatArray(ChordAnalyzer.CNN_BASS_CLASSES) { 0.01f }.apply {
+            this[1 + 7] = 0.48f // G (Am 트라이어드 비구성음 -> 0.55 미만이라 기각)
+            this[1 + 9] = 0.25f
+        }
+        assertEquals(null, ChordAnalyzer.resolveSlashBass(amSym, weakPassingProbs))
+
+        val strongPassingProbs = FloatArray(ChordAnalyzer.CNN_BASS_CLASSES) { 0.01f }.apply {
+            this[1 + 7] = 0.62f // G
+            this[1 + 9] = 0.25f
+        }
+        assertEquals(7, ChordAnalyzer.resolveSlashBass(amSym, strongPassingProbs))
+
+        // 3) decodeEnsembleSegments: Am(6프레임) -> Am/G(6프레임) 분할 + 1프레임 슬래시 튐 흡수
+        val frames = 18
+        val fusedSeq = FloatArray(frames * ChordAnalyzer.NUM_CLASSES) { -5f }
+        val bassSeq = FloatArray(frames * ChordAnalyzer.CNN_BASS_CLASSES) { 0.01f }
+        for (f in 0 until frames) {
+            val base = f * ChordAnalyzer.NUM_CLASSES
+            val bBase = f * ChordAnalyzer.CNN_BASS_CLASSES
+            when {
+                f < 6 -> {
+                    fusedSeq[base + amId] = 4f
+                    // f == 2에 1프레임 G 베이스 튐이 있어도 3프레임 이동평균·흡수로 제거되어야 함
+                    if (f == 2) bassSeq[bBase + 1 + 7] = 0.70f else bassSeq[bBase + 1 + 9] = 0.85f
+                }
+                f < 12 -> {
+                    fusedSeq[base + amId] = 4f
+                    bassSeq[bBase + 1 + 7] = 0.80f // Am/G
+                    bassSeq[bBase + 1 + 9] = 0.10f
+                }
+                else -> {
+                    fusedSeq[base + gId] = 4f
+                    bassSeq[bBase + 1 + 11] = 0.75f // G/B
+                    bassSeq[bBase + 1 + 7] = 0.15f
+                }
+            }
+        }
+        val segs = ChordAnalyzer.decodeEnsembleSegments(fusedSeq, bassSeq, frames, frames * ChordAnalyzer.HOP_44K)
+        assertEquals(listOf(amId, amOverGId, gOverBId), segs.map { it.chordId })
+    }
 }

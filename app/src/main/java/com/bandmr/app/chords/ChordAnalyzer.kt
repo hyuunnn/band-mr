@@ -11,6 +11,8 @@ import java.io.File
 import java.nio.FloatBuffer
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.sin
 
 internal data class AnalyzedChords(
@@ -19,13 +21,18 @@ internal data class AnalyzedChords(
 )
 
 /**
- * ChordMini BTC 170종 ONNX(`chordmini_btc_170.onnx`) 기반 온디바이스 코드 분석기.
+ * 온디바이스 코드 분석기.
  *
- * 44.1 kHz 스테레오 MixCache WAV를 22.05 kHz 모노로 제로페이즈 다운샘플한 뒤
- * 10초(220,500샘플) 고정 입력 청크를 50% 겹쳐(54프레임 스텝) 추론하고,
- * 중첩 구간 로짓을 삼각 창 가중 평균해 경계 아티팩트 없는 코드 구간과 원곡 키를 추출한다.
+ * - 단독 모드([cnnLstmModelFile] == null): ChordMini BTC 170종 ONNX(`chordmini_btc_170.onnx`)로
+ *   10초(220,500샘플) 22.05 kHz 모노 청크를 50% 겹쳐(54프레임 스텝) 추론한다.
+ * - 앙상블 모드([cnnLstmModelFile] != null): 같은 10초 청크를 ISMIR 2019 Chord-CNN-LSTM 5-Fold
+ *   ONNX(`chord_cnn_lstm.onnx`)에도 동시에 넣어 170종 로그 확률을 가중 결합(BTC 0.65 + CNN-LSTM 0.35)하고,
+ *   CNN-LSTM의 베이스 헤드(13종)로 전위·슬래시 코드(`/B`, `/F♯` 등)를 추출한다.
  */
-internal class ChordAnalyzer(private val modelFile: File) {
+internal class ChordAnalyzer(
+    private val btcModelFile: File,
+    private val cnnLstmModelFile: File? = null,
+) {
 
     fun analyze(
         file: File,
@@ -43,6 +50,11 @@ internal class ChordAnalyzer(private val modelFile: File) {
             val samples22k = (wav.totalFrames + 1) / 2
             val totalFeatureFrames = ((samples22k / HOP_22K) + 1).toInt().coerceAtLeast(1)
             val logitSum = FloatArray(totalFeatureFrames * NUM_CLASSES)
+            val bassProbSum = if (cnnLstmModelFile != null) {
+                FloatArray(totalFeatureFrames * CNN_BASS_CLASSES)
+            } else {
+                null
+            }
             val weightSum = FloatArray(totalFeatureFrames)
 
             val starts = buildChunkStartFrames(totalFeatureFrames)
@@ -50,33 +62,70 @@ internal class ChordAnalyzer(private val modelFile: File) {
             OrtSession.SessionOptions().use { options ->
                 options.setIntraOpNumThreads(2)
                 options.setInterOpNumThreads(1)
-                env.createSession(modelFile.absolutePath, options).use { session ->
-                    starts.forEachIndexed { idx, startFrame ->
-                        checkCancelled()
-                        val sampleStart = startFrame.toLong() * HOP_22K
-                        val audioChunk = readMonoHalfRateChunk(wav, samples22k, sampleStart)
-                        checkCancelled()
-                        val logits = runChunk(env, session, audioChunk)
-                        checkCancelled()
-                        val expectedSize = TIMESTEP * NUM_CLASSES
-                        check(logits.size == expectedSize) {
-                            "코드 모델 출력 크기가 예상과 다릅니다 (${logits.size} != $expectedSize)"
-                        }
-                        check(logits.all { it.isFinite() }) {
-                            "코드 모델 출력에 비유한 값(NaN/Inf)이 포함되었습니다"
-                        }
-                        val validEnd = minOf(TIMESTEP, totalFeatureFrames - startFrame)
-                        for (t in 0 until validEnd) {
-                            val globalFrame = startFrame + t
-                            val w = chunkWindowWeight(t, totalFeatureFrames)
-                            weightSum[globalFrame] += w
-                            val srcBase = t * NUM_CLASSES
-                            val dstBase = globalFrame * NUM_CLASSES
-                            for (c in 0 until NUM_CLASSES) {
-                                logitSum[dstBase + c] += logits[srcBase + c] * w
+                checkCancelled()
+                env.createSession(btcModelFile.absolutePath, options).use { btcSession ->
+                    checkCancelled()
+                    val cnnSession = cnnLstmModelFile?.let { env.createSession(it.absolutePath, options) }
+                    try {
+                        starts.forEachIndexed { idx, startFrame ->
+                            checkCancelled()
+                            val sampleStart = startFrame.toLong() * HOP_22K
+                            val audioChunk = readMonoHalfRateChunk(wav, samples22k, sampleStart)
+                            checkCancelled()
+
+                            val btcLogits = runChunk(env, btcSession, audioChunk)
+                            checkCancelled()
+                            val expectedBtcSize = TIMESTEP * NUM_CLASSES
+                            check(btcLogits.size == expectedBtcSize) {
+                                "코드 모델 출력 크기가 예상과 다릅니다 (${btcLogits.size} != $expectedBtcSize)"
                             }
+                            check(btcLogits.all { it.isFinite() }) {
+                                "코드 모델 출력에 비유한 값(NaN/Inf)이 포함되었습니다"
+                            }
+
+                            val cnnProbs = if (cnnSession != null) {
+                                val raw = runChunk(env, cnnSession, audioChunk)
+                                checkCancelled()
+                                val expectedCnnSize = TIMESTEP * CNN_OUT_DIM
+                                check(raw.size == expectedCnnSize) {
+                                    "보조 코드 모델 출력 크기가 예상과 다릅니다 (${raw.size} != $expectedCnnSize)"
+                                }
+                                check(raw.all { it.isFinite() }) {
+                                    "보조 코드 모델 출력에 비유한 값(NaN/Inf)이 포함되었습니다"
+                                }
+                                raw
+                            } else {
+                                null
+                            }
+
+                            val frameScores = if (cnnProbs != null) {
+                                fuseChunkBtcAndCnn(btcLogits, cnnProbs)
+                            } else {
+                                btcLogits
+                            }
+
+                            val validEnd = minOf(TIMESTEP, totalFeatureFrames - startFrame)
+                            for (t in 0 until validEnd) {
+                                val globalFrame = startFrame + t
+                                val w = chunkWindowWeight(t, totalFeatureFrames)
+                                weightSum[globalFrame] += w
+                                val srcBase = t * NUM_CLASSES
+                                val dstBase = globalFrame * NUM_CLASSES
+                                for (c in 0 until NUM_CLASSES) {
+                                    logitSum[dstBase + c] += frameScores[srcBase + c] * w
+                                }
+                                if (cnnProbs != null && bassProbSum != null) {
+                                    val cnnBassBase = t * CNN_OUT_DIM + CNN_BASS_OFFSET
+                                    val dstBassBase = globalFrame * CNN_BASS_CLASSES
+                                    for (b in 0 until CNN_BASS_CLASSES) {
+                                        bassProbSum[dstBassBase + b] += cnnProbs[cnnBassBase + b] * w
+                                    }
+                                }
+                            }
+                            onProgress(((idx + 1).toFloat() / starts.size).coerceIn(0f, 1f))
                         }
-                        onProgress(((idx + 1).toFloat() / starts.size).coerceIn(0f, 1f))
+                    } finally {
+                        cnnSession?.close()
                     }
                 }
             }
@@ -88,10 +137,18 @@ internal class ChordAnalyzer(private val modelFile: File) {
                 if (w > 0f) {
                     val base = f * NUM_CLASSES
                     for (c in 0 until NUM_CLASSES) logitSum[base + c] /= w
+                    if (bassProbSum != null) {
+                        val bBase = f * CNN_BASS_CLASSES
+                        for (b in 0 until CNN_BASS_CLASSES) bassProbSum[bBase + b] /= w
+                    }
                 }
             }
 
-            val segments = decodeSegmentsFromLogits(logitSum, totalFeatureFrames, wav.totalFrames)
+            val segments = if (bassProbSum != null) {
+                decodeEnsembleSegments(logitSum, bassProbSum, totalFeatureFrames, wav.totalFrames)
+            } else {
+                decodeSegmentsFromLogits(logitSum, totalFeatureFrames, wav.totalFrames)
+            }
             if (segments.isEmpty()) return null
             val key = KeyEstimator.estimateKey(segments)
             AnalyzedChords(segments, key)
@@ -150,6 +207,84 @@ internal class ChordAnalyzer(private val modelFile: File) {
         const val MIN_SEGMENT_FRAMES = 3
         private const val FIR_RADIUS = 15
 
+        // Chord-CNN-LSTM 5-Fold ONNX 출력([1, 108, 93]) 채널 배치
+        const val CNN_TRIAD_OFFSET = 0
+        const val CNN_TRIAD_CLASSES = 73
+        const val CNN_BASS_OFFSET = 73
+        const val CNN_BASS_CLASSES = 13
+        const val CNN_SEVENTH_OFFSET = 86
+        const val CNN_SEVENTH_CLASSES = 4
+        const val CNN_THIRTEENTH_OFFSET = 90
+        const val CNN_THIRTEENTH_CLASSES = 3
+        const val CNN_OUT_DIM = CNN_TRIAD_CLASSES + CNN_BASS_CLASSES + CNN_SEVENTH_CLASSES + CNN_THIRTEENTH_CLASSES // 93
+
+        // 앙상블 로그 확률 가중치 (2026 BTC 주축 + 2019 5-Fold CNN-LSTM 보정)
+        private const val BTC_ENSEMBLE_WEIGHT = 0.65f
+        private const val CNN_ENSEMBLE_WEIGHT = 0.35f
+        private const val LOG_EPS = 1e-6f
+
+        // 슬래시 베이스 판정 임계값 (구성음 전위는 느슨하게, 경과/페달 베이스는 보수적으로)
+        private const val CHORD_TONE_BASS_MIN_PROB = 0.45f
+        private const val CHORD_TONE_BASS_ROOT_RATIO = 1.35f
+        private const val PASSING_BASS_MIN_PROB = 0.55f
+        private const val PASSING_BASS_ROOT_RATIO = 1.60f
+
+        /**
+         * BTC 14개 코드 품질(btcIndex 0..13) → CNN-LSTM 구조 분해 헤드 인덱스 매핑:
+         * `(triadGroup 1..6, seventhIdx 0..3, thirteenthIdx 0..2)`
+         * - triadGroup: 1=maj, 2=min, 3=sus4, 4=sus2, 5=dim, 6=aug (`complex_chord.TriadTypes`)
+         * - seventhIdx: 0=none, 1=add_7(maj7), 2=add_b7(7/m7/hdim7), 3=add_bb7(dim7)
+         * - thirteenthIdx: 0=none, 1=add_13(6th), 2=add_b13
+         */
+        private val QUALITY_TO_CNN_TRIAD = intArrayOf(
+            2, // 0: MIN
+            1, // 1: MAJ
+            5, // 2: DIM
+            6, // 3: AUG
+            2, // 4: MIN6
+            1, // 5: MAJ6
+            2, // 6: MIN7
+            2, // 7: MINMAJ7
+            1, // 8: MAJ7
+            1, // 9: DOM7
+            5, // 10: DIM7
+            5, // 11: HDIM7
+            4, // 12: SUS2
+            3, // 13: SUS4
+        )
+        private val QUALITY_TO_CNN_SEVENTH = intArrayOf(
+            0, // MIN
+            0, // MAJ
+            0, // DIM
+            0, // AUG
+            0, // MIN6
+            0, // MAJ6
+            2, // MIN7 (add_b7)
+            1, // MINMAJ7 (add_7)
+            1, // MAJ7 (add_7)
+            2, // DOM7 (add_b7)
+            3, // DIM7 (add_bb7)
+            2, // HDIM7 (add_b7)
+            0, // SUS2
+            0, // SUS4
+        )
+        private val QUALITY_TO_CNN_THIRTEENTH = intArrayOf(
+            0, // MIN
+            0, // MAJ
+            0, // DIM
+            0, // AUG
+            1, // MIN6 (add_13)
+            1, // MAJ6 (add_13)
+            0, // MIN7
+            0, // MINMAJ7
+            0, // MAJ7
+            0, // DOM7
+            0, // DIM7
+            0, // HDIM7
+            0, // SUS2
+            0, // SUS4
+        )
+
         private val taps = FloatArray(2 * FIR_RADIUS + 1) { i ->
             val n = i - FIR_RADIUS
             val sinc = if (n == 0) 0.5 else sin(PI * n / 2) / (PI * n)
@@ -181,7 +316,99 @@ internal class ChordAnalyzer(private val modelFile: File) {
         }
 
         /**
-         * 프레임별 로짓 `[frames × 170]`을 3프레임 이동평균으로 살짝 안정화한 뒤
+         * 한 청크의 BTC 로짓(`[TIMESTEP × 170]`)과 CNN-LSTM 5-Fold 확률(`[TIMESTEP × 93]`)을
+         * 로그 확률 공간에서 가중 결합해 `[TIMESTEP × 170]` 점수로 반환한다.
+         */
+        internal fun fuseChunkBtcAndCnn(
+            btcLogits: FloatArray,
+            cnnProbs: FloatArray,
+            frameCount: Int = TIMESTEP,
+        ): FloatArray {
+            val out = FloatArray(frameCount * NUM_CLASSES)
+            val cnnRaw = FloatArray(NUM_CLASSES)
+            for (t in 0 until frameCount) {
+                val btcBase = t * NUM_CLASSES
+                val cnnBase = t * CNN_OUT_DIM
+
+                // 1) BTC log-softmax
+                var maxBtc = Float.NEGATIVE_INFINITY
+                for (c in 0 until NUM_CLASSES) {
+                    val v = btcLogits[btcBase + c]
+                    if (v > maxBtc) maxBtc = v
+                }
+                var sumExpBtc = 0.0
+                for (c in 0 until NUM_CLASSES) {
+                    sumExpBtc += exp((btcLogits[btcBase + c] - maxBtc).toDouble())
+                }
+                val lseBtc = maxBtc + ln(sumExpBtc.coerceAtLeast(1e-30)).toFloat()
+
+                // 2) CNN-LSTM structured head -> 170종 log-prob projection & log-softmax
+                var maxCnn = Float.NEGATIVE_INFINITY
+                for (root in 0 until 12) {
+                    for (q in 0 until ChordSymbol.QUALITY_COUNT) {
+                        val c = root * ChordSymbol.QUALITY_COUNT + q
+                        val triadIdx = (QUALITY_TO_CNN_TRIAD[q] - 1) * 12 + 1 + root
+                        val pTriad = cnnProbs[cnnBase + CNN_TRIAD_OFFSET + triadIdx].coerceAtLeast(LOG_EPS)
+                        val p7 = cnnProbs[cnnBase + CNN_SEVENTH_OFFSET + QUALITY_TO_CNN_SEVENTH[q]].coerceAtLeast(LOG_EPS)
+                        val p13 = cnnProbs[cnnBase + CNN_THIRTEENTH_OFFSET + QUALITY_TO_CNN_THIRTEENTH[q]].coerceAtLeast(LOG_EPS)
+                        val score = ln(pTriad) + ln(p7) + ln(p13)
+                        cnnRaw[c] = score
+                        if (score > maxCnn) maxCnn = score
+                    }
+                }
+                // UNKNOWN(168)은 CNN-LSTM에 없으므로 극소값, NO_CHORD(169)는 triad[0] (N) 사용
+                val pNoChord = cnnProbs[cnnBase + CNN_TRIAD_OFFSET].coerceAtLeast(LOG_EPS)
+                val noChordScore = ln(pNoChord)
+                cnnRaw[ChordSymbol.UNKNOWN_CHORD_ID] = -30f
+                cnnRaw[ChordSymbol.NO_CHORD_ID] = noChordScore
+                if (noChordScore > maxCnn) maxCnn = noChordScore
+
+                var sumExpCnn = 0.0
+                for (c in 0 until NUM_CLASSES) {
+                    if (c == ChordSymbol.UNKNOWN_CHORD_ID) continue
+                    sumExpCnn += exp((cnnRaw[c] - maxCnn).toDouble())
+                }
+                val lseCnn = maxCnn + ln(sumExpCnn.coerceAtLeast(1e-30)).toFloat()
+
+                // 3) Product-of-Experts 가중 결합
+                for (c in 0 until NUM_CLASSES) {
+                    val btcLp = btcLogits[btcBase + c] - lseBtc
+                    val cnnLp = if (c == ChordSymbol.UNKNOWN_CHORD_ID) -30f else cnnRaw[c] - lseCnn
+                    out[btcBase + c] = BTC_ENSEMBLE_WEIGHT * btcLp + CNN_ENSEMBLE_WEIGHT * cnnLp
+                }
+            }
+            return out
+        }
+
+        /**
+         * 프레임의 기본 코드([chord])와 스무딩된 CNN-LSTM 베이스 확률(`bassProbs[offset..offset+12]`)에서
+         * 신뢰도 기준을 넘는 슬래시 베이스 음정(`0..11`, 루트 제외)을 결정한다.
+         */
+        internal fun resolveSlashBass(
+            chord: ChordSymbol,
+            bassProbs: FloatArray,
+            offset: Int = 0,
+        ): Int? {
+            var bestBass = -1
+            var bestProb = -1f
+            for (pc in 0 until 12) {
+                val p = bassProbs[offset + 1 + pc]
+                if (p > bestProb) {
+                    bestProb = p
+                    bestBass = pc
+                }
+            }
+            if (bestBass !in 0..11 || bestBass == chord.root) return null
+            val rootProb = bassProbs[offset + 1 + chord.root].coerceAtLeast(0f)
+            val interval = PitchNames.normalize(bestBass - chord.root)
+            val isChordTone = interval in chord.quality.intervals
+            val minProb = if (isChordTone) CHORD_TONE_BASS_MIN_PROB else PASSING_BASS_MIN_PROB
+            val minRatio = if (isChordTone) CHORD_TONE_BASS_ROOT_RATIO else PASSING_BASS_ROOT_RATIO
+            return if (bestProb >= minProb && bestProb >= rootProb * minRatio) bestBass else null
+        }
+
+        /**
+         * 프레임별 로짓 `[frames × 170]`을 3프레임 이동평균으로 안정화한 뒤
          * argmax → 짧은 잡음 구간 병합 → [ChordSegment] 목록으로 변환한다.
          */
         internal fun decodeSegmentsFromLogits(
@@ -190,7 +417,41 @@ internal class ChordAnalyzer(private val modelFile: File) {
             totalAudioFrames: Long,
         ): List<ChordSegment> {
             if (frameCount <= 0 || totalAudioFrames <= 0L) return emptyList()
+            val rawIds = smoothAndArgmaxBaseIds(logits, frameCount)
+            return absorbGlitchesAndBuildSegments(rawIds, frameCount, totalAudioFrames)
+        }
+
+        /**
+         * 앙상블 점수 `[frames × 170]`과 CNN-LSTM 베이스 확률 `[frames × 13]`을 함께 디코딩해
+         * 슬래시 베이스가 인코딩된 [ChordSegment] 목록으로 변환한다.
+         */
+        internal fun decodeEnsembleSegments(
+            fusedLogits: FloatArray,
+            bassProbs: FloatArray,
+            frameCount: Int,
+            totalAudioFrames: Long,
+        ): List<ChordSegment> {
+            if (frameCount <= 0 || totalAudioFrames <= 0L) return emptyList()
+            val baseIds = smoothAndArgmaxBaseIds(fusedLogits, frameCount)
+            val smoothedBass = FloatArray(CNN_BASS_CLASSES)
             val rawIds = IntArray(frameCount) { f ->
+                val baseId = baseIds[f]
+                val sym = ChordSymbol.fromBtcId(baseId) ?: return@IntArray baseId
+                val prev = (f - 1).coerceAtLeast(0)
+                val next = (f + 1).coerceAtMost(frameCount - 1)
+                for (b in 0 until CNN_BASS_CLASSES) {
+                    smoothedBass[b] = bassProbs[prev * CNN_BASS_CLASSES + b] * 0.25f +
+                        bassProbs[f * CNN_BASS_CLASSES + b] * 0.50f +
+                        bassProbs[next * CNN_BASS_CLASSES + b] * 0.25f
+                }
+                val slashBass = resolveSlashBass(sym, smoothedBass)
+                ChordSymbol.encodeId(baseId, slashBass)
+            }
+            return absorbGlitchesAndBuildSegments(rawIds, frameCount, totalAudioFrames)
+        }
+
+        private fun smoothAndArgmaxBaseIds(logits: FloatArray, frameCount: Int): IntArray =
+            IntArray(frameCount) { f ->
                 val prev = (f - 1).coerceAtLeast(0)
                 val next = (f + 1).coerceAtMost(frameCount - 1)
                 var bestId = ChordSymbol.NO_CHORD_ID
@@ -208,7 +469,11 @@ internal class ChordAnalyzer(private val modelFile: File) {
                 if (bestId == ChordSymbol.UNKNOWN_CHORD_ID) ChordSymbol.NO_CHORD_ID else bestId
             }
 
-            // 연속 구간 RLE
+        private fun absorbGlitchesAndBuildSegments(
+            rawIds: IntArray,
+            frameCount: Int,
+            totalAudioFrames: Long,
+        ): List<ChordSegment> {
             data class Run(val startIdx: Int, val endIdx: Int, val chordId: Int) {
                 val length: Int get() = endIdx - startIdx
             }
@@ -225,7 +490,6 @@ internal class ChordAnalyzer(private val modelFile: File) {
 
             // 짧은 튐(MIN_SEGMENT_FRAMES 미만)을 충분한 길이의 인접 구간으로 흡수하고,
             // 같은 코드가 맞닿은 런을 압축하는 패스를 수렴할 때까지 반복한다.
-            // (연속 1~2프레임 잡음이 곡 양 끝이나 전환 구간에 남는 경우까지 정리해 키 추정 종지 왜곡을 막는다.)
             while (runs.size >= 2) {
                 val nextIds = IntArray(runs.size) { runs[it].chordId }
                 var changed = false
@@ -263,7 +527,6 @@ internal class ChordAnalyzer(private val modelFile: File) {
                 runs = merged
             }
 
-            // 흡수 후 다시 같은 인접 코드 병합 + 44.1 kHz 프레임 좌표 변환
             val segments = ArrayList<ChordSegment>(runs.size)
             for (run in runs) {
                 val startFrame = (run.startIdx * HOP_44K).coerceAtMost(totalAudioFrames)

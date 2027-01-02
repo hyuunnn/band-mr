@@ -102,26 +102,32 @@ class ChordChartLayoutTest {
     }
 
     @Test
-    fun `코드 모델 미설치 오류는 설치 완료일 때만 지우고 확인·다운로드 중에는 보존한다`() {
-        assertTrue(shouldClearModelUnavailableError(ModelState.Ready))
-        assertFalse(shouldClearModelUnavailableError(ModelState.Checking))
-        assertFalse(shouldClearModelUnavailableError(ModelState.Downloading(0.4f)))
-        assertFalse(shouldClearModelUnavailableError(ModelState.NotDownloaded))
-        assertFalse(shouldClearModelUnavailableError(ModelState.Failed("다운로드 실패")))
-        assertFalse(shouldClearModelUnavailableError(null))
+    fun `코드 모델 미설치 오류는 선택 모델 설치 완료 또는 다른 모델 전환 시 지우고 확인·다운로드 중에는 보존한다`() {
+        val missingBtc = ChordStatus.ModelUnavailable(ChordModel.BTC_LARGE)
+        val missingEnsemble = ChordStatus.ModelUnavailable(ChordModel.ENSEMBLE)
+        assertTrue(shouldClearModelUnavailableError(missingBtc, ChordModel.BTC_LARGE, ModelState.Ready))
+        assertTrue(shouldClearModelUnavailableError(missingEnsemble, ChordModel.BTC_LARGE, ModelState.NotDownloaded))
+        assertFalse(shouldClearModelUnavailableError(missingBtc, ChordModel.BTC_LARGE, ModelState.Checking))
+        assertFalse(shouldClearModelUnavailableError(missingBtc, ChordModel.BTC_LARGE, ModelState.Downloading(0.4f)))
+        assertFalse(shouldClearModelUnavailableError(missingBtc, ChordModel.BTC_LARGE, ModelState.NotDownloaded))
+        assertFalse(shouldClearModelUnavailableError(missingBtc, ChordModel.BTC_LARGE, ModelState.Failed("다운로드 실패")))
+        assertFalse(shouldClearModelUnavailableError(missingBtc, ChordModel.BTC_LARGE, null))
+        assertFalse(shouldClearModelUnavailableError(null, ChordModel.BTC_LARGE, ModelState.Ready))
     }
 
     @Test
-    fun `코드 모델 미설치 배너는 다운로드 취소·실패 시 다시 보이고 확인·다운로드·설치 중에는 숨긴다`() {
-        val missing = ChordStatus.ModelUnavailable(ChordModel.BTC_LARGE)
-        assertEquals(missing, visibleChordModelError(missing, ModelState.NotDownloaded))
-        assertEquals(missing, visibleChordModelError(missing, ModelState.Failed("네트워크 오류")))
-        assertEquals(missing, visibleChordModelError(missing, null))
-        assertNull(visibleChordModelError(missing, ModelState.Checking))
-        assertNull(visibleChordModelError(missing, ModelState.Downloading(0.4f)))
-        assertNull(visibleChordModelError(missing, ModelState.Ready))
-        assertNull(visibleChordModelError(ChordStatus.Failed("분석 실패"), ModelState.NotDownloaded))
-        assertNull(visibleChordModelError(ChordStatus.Analyzing(ChordModel.BTC_LARGE, 0.5f), ModelState.NotDownloaded))
-        assertNull(visibleChordModelError(null, ModelState.NotDownloaded))
+    fun `코드 모델 미설치 배너는 현재 선택 모델의 미설치·실패 상태에서만 보이고 다른 모델 오류는 숨긴다`() {
+        val missingBtc = ChordStatus.ModelUnavailable(ChordModel.BTC_LARGE)
+        val missingEnsemble = ChordStatus.ModelUnavailable(ChordModel.ENSEMBLE)
+        assertEquals(missingBtc, visibleChordModelError(missingBtc, ChordModel.BTC_LARGE, ModelState.NotDownloaded))
+        assertEquals(missingBtc, visibleChordModelError(missingBtc, ChordModel.BTC_LARGE, ModelState.Failed("네트워크 오류")))
+        assertEquals(missingBtc, visibleChordModelError(missingBtc, ChordModel.BTC_LARGE, null))
+        assertNull(visibleChordModelError(missingEnsemble, ChordModel.BTC_LARGE, ModelState.NotDownloaded))
+        assertNull(visibleChordModelError(missingBtc, ChordModel.BTC_LARGE, ModelState.Checking))
+        assertNull(visibleChordModelError(missingBtc, ChordModel.BTC_LARGE, ModelState.Downloading(0.4f)))
+        assertNull(visibleChordModelError(missingBtc, ChordModel.BTC_LARGE, ModelState.Ready))
+        assertNull(visibleChordModelError(ChordStatus.Failed("분석 실패"), ChordModel.BTC_LARGE, ModelState.NotDownloaded))
+        assertNull(visibleChordModelError(ChordStatus.Analyzing(ChordModel.BTC_LARGE, 0.5f), ChordModel.BTC_LARGE, ModelState.NotDownloaded))
+        assertNull(visibleChordModelError(null, ChordModel.BTC_LARGE, ModelState.NotDownloaded))
     }
 }

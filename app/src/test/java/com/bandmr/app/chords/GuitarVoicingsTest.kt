@@ -207,4 +207,145 @@ class GuitarVoicingsTest {
         )
         assertEquals(13, computeStartFret(highBarre, capo = 6))
     }
+
+    @Test
+    fun `대표 슬래시 코드 운지표가 최저음 베이스·구성음·프렛 폭·바레 불변식을 지킨다`() {
+        val slashChords = listOf(
+            ChordSymbol(0, ChordQuality.MAJ, 7), // C/G
+            ChordSymbol(0, ChordQuality.MAJ, 4), // C/E
+            ChordSymbol(0, ChordQuality.MAJ, 11), // C/B
+            ChordSymbol(0, ChordQuality.MAJ7, 7), // Cmaj7/G
+            ChordSymbol(0, ChordQuality.MAJ7, 4), // Cmaj7/E
+            ChordSymbol(0, ChordQuality.MAJ7, 11), // Cmaj7/B
+            ChordSymbol(0, ChordQuality.DOM7, 4), // C7/E
+            ChordSymbol(0, ChordQuality.DOM7, 7), // C7/G
+            ChordSymbol(2, ChordQuality.MAJ, 6), // D/F#
+            ChordSymbol(2, ChordQuality.MAJ, 9), // D/A
+            ChordSymbol(2, ChordQuality.MAJ, 0), // D/C
+            ChordSymbol(2, ChordQuality.MIN, 5), // Dm/F
+            ChordSymbol(2, ChordQuality.MIN, 9), // Dm/A
+            ChordSymbol(2, ChordQuality.MIN, 0), // Dm/C
+            ChordSymbol(2, ChordQuality.MIN7, 0), // Dm7/C
+            ChordSymbol(2, ChordQuality.DOM7, 6), // D7/F#
+            ChordSymbol(4, ChordQuality.MAJ, 8), // E/G#
+            ChordSymbol(4, ChordQuality.MAJ, 11), // E/B
+            ChordSymbol(4, ChordQuality.DOM7, 8), // E7/G#
+            ChordSymbol(4, ChordQuality.MIN, 7), // Em/G
+            ChordSymbol(4, ChordQuality.MIN, 11), // Em/B
+            ChordSymbol(4, ChordQuality.MIN, 2), // Em/D
+            ChordSymbol(4, ChordQuality.MIN, 6), // Em/F#
+            ChordSymbol(4, ChordQuality.MIN7, 2), // Em7/D
+            ChordSymbol(4, ChordQuality.MIN7, 7), // Em7/G
+            ChordSymbol(5, ChordQuality.MAJ, 9), // F/A
+            ChordSymbol(5, ChordQuality.MAJ, 0), // F/C
+            ChordSymbol(5, ChordQuality.MAJ, 7), // F/G
+            ChordSymbol(5, ChordQuality.MAJ, 4), // F/E
+            ChordSymbol(5, ChordQuality.MAJ7, 9), // Fmaj7/A
+            ChordSymbol(5, ChordQuality.MAJ7, 0), // Fmaj7/C
+            ChordSymbol(5, ChordQuality.MAJ7, 7), // Fmaj7/G
+            ChordSymbol(7, ChordQuality.MAJ, 11), // G/B
+            ChordSymbol(7, ChordQuality.MAJ, 2), // G/D
+            ChordSymbol(7, ChordQuality.MAJ, 6), // G/F#
+            ChordSymbol(7, ChordQuality.MAJ, 5), // G/F
+            ChordSymbol(7, ChordQuality.MAJ, 9), // G/A
+            ChordSymbol(7, ChordQuality.DOM7, 11), // G7/B
+            ChordSymbol(7, ChordQuality.DOM7, 5), // G7/F
+            ChordSymbol(9, ChordQuality.MAJ, 1), // A/C#
+            ChordSymbol(9, ChordQuality.MAJ, 4), // A/E
+            ChordSymbol(9, ChordQuality.MAJ, 7), // A/G
+            ChordSymbol(9, ChordQuality.DOM7, 1), // A7/C#
+            ChordSymbol(9, ChordQuality.DOM7, 7), // A7/G
+            ChordSymbol(9, ChordQuality.MIN, 4), // Am/E
+            ChordSymbol(9, ChordQuality.MIN, 7), // Am/G
+            ChordSymbol(9, ChordQuality.MIN, 6), // Am/F#
+            ChordSymbol(9, ChordQuality.MIN, 0), // Am/C
+            ChordSymbol(9, ChordQuality.MIN7, 7), // Am7/G
+            ChordSymbol(11, ChordQuality.MIN, 9), // Bm/A
+            ChordSymbol(11, ChordQuality.MIN, 6), // Bm/F#
+            ChordSymbol(11, ChordQuality.MIN7, 9), // Bm7/A
+        )
+
+        for (chord in slashChords) {
+            val label = chord.format(false)
+            val bass = chord.bass!!
+            assertTrue("$label 오픈 슬래시 사전에 있어야 함", GuitarVoicings.hasOpenSlashVoicing(chord))
+            val voicings = GuitarVoicings.forChord(chord)
+            assertTrue("$label 보이싱 존재", voicings.isNotEmpty())
+            val first = voicings.first()
+            val allowedPcs = chord.quality.intervals.mapTo(HashSet()) { PitchNames.normalize(chord.root + it) } + bass
+            val bassString = (0 until 6).first { first.frets[it] >= 0 }
+            val lowestPc = PitchNames.normalize(openStringPitches[bassString] + first.frets[bassString])
+            assertEquals("$label frets=${first.frets.contentToString()} 최저음이 베이스여야 함", bass, lowestPc)
+
+            val pressedFrets = ArrayList<Int>()
+            val fingerFrets = HashMap<Int, MutableSet<Int>>()
+            val fingerStrings = HashMap<Int, MutableList<Int>>()
+            for (s in 0 until 6) {
+                val f = first.frets[s]
+                val finger = first.fingers[s]
+                assertTrue("$label fret range", f in -1..15)
+                if (f <= 0) {
+                    assertEquals("$label s=$s fret=$f finger=0", 0, finger)
+                } else {
+                    assertTrue("$label s=$s fret=$f finger 1..4", finger in 1..4)
+                    pressedFrets.add(f)
+                    fingerFrets.getOrPut(finger) { HashSet() }.add(f)
+                    fingerStrings.getOrPut(finger) { ArrayList() }.add(s)
+                }
+                if (f >= 0) {
+                    val pc = PitchNames.normalize(openStringPitches[s] + f)
+                    assertTrue("$label s=${6 - s} f=$f pc=$pc not in $allowedPcs", pc in allowedPcs)
+                }
+            }
+            if (pressedFrets.isNotEmpty()) {
+                assertTrue("$label span <= 4", pressedFrets.max() - pressedFrets.min() <= 4)
+            }
+            for ((finger, fretSet) in fingerFrets) {
+                assertEquals("$label finger $finger single fret", 1, fretSet.size)
+                if (fingerStrings[finger]!!.size > 1) {
+                    assertEquals("$label multi-string must be barre finger 1", 1, finger)
+                    assertEquals("$label barreFret match", fretSet.single(), first.barreFret)
+                }
+            }
+        }
+
+        // 오픈 사전에 없는 슬래시 코드(예: F#/A#)도 기본 보이싱 폴백으로 빈 목록이 되지 않는다.
+        val exotic = ChordSymbol(6, ChordQuality.MAJ, bass = 10)
+        assertTrue(GuitarVoicings.forChord(exotic).isNotEmpty())
+
+        // 자동 베이스 적응(adaptBassVoicings)으로 생성된 모든 슬래시 보이싱은 프렛 오름차순 손가락 배치를 지켜야 한다.
+        val nonLibrarySlashes = listOf(
+            ChordSymbol(0, ChordQuality.MAJ, 5), // C/F
+            ChordSymbol(2, ChordQuality.MAJ, 5), // D/F
+            ChordSymbol(9, ChordQuality.MIN, 5), // Am/F
+            ChordSymbol(2, ChordQuality.MIN, 11), // Dm/B
+            ChordSymbol(4, ChordQuality.MAJ, 9), // E/A
+            ChordSymbol(7, ChordQuality.MAJ, 4), // G/E
+            ChordSymbol(2, ChordQuality.DOM7, 9), // D7/A
+        )
+        for (chord in nonLibrarySlashes) {
+            val label = chord.format(false)
+            val voicings = GuitarVoicings.forChord(chord)
+            assertTrue("$label 보이싱 존재", voicings.isNotEmpty())
+            val first = voicings.first()
+            val bassString = (0 until 6).first { first.frets[it] >= 0 }
+            val lowestPc = PitchNames.normalize(openStringPitches[bassString] + first.frets[bassString])
+            if (lowestPc == chord.bass && first.barreFret == null) {
+                // 자동 생성된 슬래시 보이싱은 높은 번호 손가락이 더 낮은 프렛에 역순 배치되면 안 된다.
+                val fingerToFret = (0 until 6)
+                    .filter { first.frets[it] > 0 }
+                    .map { first.fingers[it] to first.frets[it] }
+                for ((fA, fretA) in fingerToFret) {
+                    for ((fB, fretB) in fingerToFret) {
+                        if (fA < fB) {
+                            assertTrue(
+                                "$label frets=${first.frets.contentToString()} fingers=${first.fingers.contentToString()} 역순 운지",
+                                fretA <= fretB,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

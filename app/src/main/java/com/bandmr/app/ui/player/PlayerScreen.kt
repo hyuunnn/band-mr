@@ -1459,8 +1459,9 @@ private fun ChordChartSection(
     val chordCommit = remember(songId) {
         Locator.chordAnalysis.lastCommit.map { it[songId] }.distinctUntilChanged()
     }.collectAsState(initial = Locator.chordAnalysis.lastCommit.value[songId]).value
+    val selectedChordModel by Locator.settings.chordModel.collectAsState(initial = null)
     val chordModelStates by Locator.chordModels.states.collectAsState()
-    val chordModelState = chordModelStates[ChordModel.BTC_LARGE]
+    val chordModelState = selectedChordModel?.let { chordModelStates[it] }
 
     val analyzed = chordsLoaded && savedChords != null
     val chordCommitPending = isChordCommitPending(
@@ -1483,23 +1484,27 @@ private fun ChordChartSection(
         runningTask == SepTask.TEMPO -> "BPM 측정 중…"
         else -> "다른 곡 코드 분석 중…"
     }
-    val chordModelUnavailable = visibleChordModelError(chordStatus, chordModelState)
-    val clearModelUnavailable = shouldClearModelUnavailableError(chordModelState) &&
-        chordStatus is ChordStatus.ModelUnavailable
-    // 모델 설치는 완료(Ready)됐을 때만 이전 미설치 오류를 지운다. 확인·다운로드 중에는 오류를 보존하고
-    // 안내만 숨겨, 다운로드가 취소·실패하면 미설치 안내가 다시 나타나게 한다.
+    val chordModelUnavailable = selectedChordModel?.let {
+        visibleChordModelError(chordStatus, it, chordModelState)
+    }
+    val clearModelUnavailable = selectedChordModel?.let {
+        shouldClearModelUnavailableError(chordStatus, it, chordModelState)
+    } == true
+    // 선택 모델 설치가 완료(Ready)되거나 다른 모델로 바뀌었을 때만 이전 미설치 오류를 지운다.
+    // 확인·다운로드 중에는 오류를 보존하고 안내만 숨겨, 다운로드가 취소·실패하면 미설치 안내가 다시 나타나게 한다.
     LaunchedEffect(songId, clearModelUnavailable) {
         if (clearModelUnavailable) Locator.chordAnalysis.clearError(songId)
     }
 
     fun startChordAnalysis() {
+        val activeModel = selectedChordModel ?: return
         if (chordInProgress || runningTask != null) return
-        val currentModelState = Locator.chordModels.states.value[ChordModel.BTC_LARGE]
+        val currentModelState = Locator.chordModels.states.value[activeModel]
         if (currentModelState == ModelState.Checking ||
             currentModelState is ModelState.Downloading
         ) return
-        if (!Locator.chordModels.reconcileDownloadState(ChordModel.BTC_LARGE)) {
-            Locator.chordAnalysis.reportUnavailable(songId, ChordModel.BTC_LARGE)
+        if (!Locator.chordModels.reconcileDownloadState(activeModel)) {
+            Locator.chordAnalysis.reportUnavailable(songId, activeModel)
             return
         }
         Locator.chordAnalysis.clearError(songId)
@@ -1509,6 +1514,8 @@ private fun ChordChartSection(
     ChordChartEntryButton(
         keyLabel = keyLabel,
         analyzed = analyzed,
+        analyzedModelId = savedChords?.analyzedModel,
+        selectedModel = selectedChordModel,
         chordsLoaded = chordsLoaded,
         analyzing = chordAnalyzing,
         committing = chordCommitPending,
@@ -1528,6 +1535,8 @@ private fun ChordChartSection(
 private fun ChordChartEntryButton(
     keyLabel: String?,
     analyzed: Boolean,
+    analyzedModelId: String?,
+    selectedModel: ChordModel?,
     chordsLoaded: Boolean,
     analyzing: Boolean,
     committing: Boolean,
@@ -1542,10 +1551,12 @@ private fun ChordChartEntryButton(
     onOpenSettings: () -> Unit,
 ) {
     val downloading = modelState as? ModelState.Downloading
-    val checkingModel = modelState == ModelState.Checking
-    val missingModel = modelUnavailable ||
-        modelState == ModelState.NotDownloaded ||
-        modelState is ModelState.Failed
+    val checkingModel = selectedModel == null || modelState == ModelState.Checking
+    val missingModel = !checkingModel && (
+        modelUnavailable ||
+            modelState == ModelState.NotDownloaded ||
+            modelState is ModelState.Failed
+        )
     val action = chordEntryAction(
         chordsLoaded = chordsLoaded,
         analyzing = analyzing,
@@ -1556,24 +1567,37 @@ private fun ChordChartEntryButton(
         hasError = errorMessage != null,
         analyzed = analyzed,
     )
-    val actionEnabled = modelState == ModelState.Ready && !missingModel &&
+    val actionEnabled = !checkingModel && modelState == ModelState.Ready && !missingModel &&
         !analyzing && !committing && otherTaskLabel == null
+    val analyzedModel = ChordModel.findById(analyzedModelId)
+    val modelChanged = analyzed && selectedModel != null && analyzedModel != null && analyzedModel != selectedModel
+    val modelLabel = selectedModel?.label ?: "코드 분석"
     val subtitle = when {
         analyzing -> "코드를 분석하고 있어요… ${(analyzeProgress * 100).roundToInt()}%"
         committing -> "분석 결과를 저장하고 있어요…"
         !chordsLoaded -> "코드 악보 정보를 불러오는 중…"
         checkingModel -> "코드 분석 모델을 확인하고 있어요…"
-        downloading != null -> "코드 분석 모델 다운로드 중… ${(downloading.progress * 100).roundToInt()}%"
+        downloading != null -> "$modelLabel 다운로드 중… ${(downloading.progress * 100).roundToInt()}%"
         missingModel -> if (analyzed) {
-            "코드 분석 모델이 설치되지 않았어요 · 이전 악보는 볼 수 있어요"
+            "$modelLabel 모델이 설치되지 않았어요 · 이전 악보는 볼 수 있어요"
         } else {
-            "코드 분석 모델을 먼저 다운로드해 주세요"
+            "$modelLabel 모델을 먼저 다운로드해 주세요"
         }
         otherTaskLabel != null -> otherTaskLabel
         errorMessage != null -> if (analyzed) {
             "$errorMessage · 이전 악보는 유지됩니다"
         } else {
             errorMessage
+        }
+        modelChanged && selectedModel == ChordModel.ENSEMBLE -> if (keyLabel != null) {
+            "키 $keyLabel · 앙상블로 다시 분석해 슬래시 코드 보기"
+        } else {
+            "앙상블로 다시 분석해 슬래시 코드 보기"
+        }
+        modelChanged -> if (keyLabel != null) {
+            "키 $keyLabel · $modelLabel 모델로 다시 분석할 수 있어요"
+        } else {
+            "$modelLabel 모델로 다시 분석할 수 있어요"
         }
         analyzed && keyLabel != null -> "키 $keyLabel · 재생에 맞춰 실시간 코드·운지표 보기"
         analyzed -> "재생에 맞춰 실시간 코드·기타 운지표 보기"

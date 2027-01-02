@@ -12,6 +12,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -29,21 +31,23 @@ class ChordModelManagerTest {
     @Test
     fun `IO 검증 전에는 Checking이고 핀 불일치 파일은 정리한다`() = runTest {
         val files = tmp.newFolder()
-        val stale = File(files, "chord_models/${ChordModel.BTC_LARGE.id}/${ChordModel.BTC_LARGE.fileName}").apply {
+        val stale = File(files, "chord_models/${ChordModelManager.BTC_DIR}/${ChordModelManager.BTC_FILE_NAME}").apply {
             parentFile!!.mkdirs()
             writeText("stale-model")
         }
         val manager = ChordModelManager(files, tmp.newFolder(), backgroundScope, StandardTestDispatcher(testScheduler))
         assertEquals(ModelState.Checking, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.Checking, manager.states.value[ChordModel.ENSEMBLE])
         assertFalse(manager.isDownloaded(ChordModel.BTC_LARGE))
 
         runCurrent()
         assertFalse(stale.exists())
         assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
     }
 
     @Test
-    fun `다운로드 후 requireFile 성공 및 삭제 후 ChordModelUnavailable 발생`() = runTest {
+    fun `다운로드 후 requireFiles 성공 및 삭제 후 ChordModelUnavailable 발생`() = runTest {
         val files = tmp.newFolder()
         val cache = tmp.newFolder()
         val manager = ChordModelManager(
@@ -62,21 +66,97 @@ class ChordModelManagerTest {
         manager.download(ChordModel.BTC_LARGE)
         assertTrue(manager.isDownloaded(ChordModel.BTC_LARGE))
         assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
 
-        val required = async { manager.requireFile(ChordModel.BTC_LARGE) }
+        val required = async { manager.requireFiles(ChordModel.BTC_LARGE) }
         runCurrent()
-        val modelFile = required.await()
-        assertTrue(modelFile.isFile)
-        assertEquals(ChordModel.BTC_LARGE.sha256, File(modelFile.parentFile, ModelManager.SHA_MARKER).readText())
+        val modelFiles = required.await()
+        assertTrue(modelFiles.btc.isFile)
+        assertNull(modelFiles.cnnLstm)
+        assertEquals(ChordModelManager.BTC_SHA256, File(modelFiles.btc.parentFile, ModelManager.SHA_MARKER).readText())
 
         manager.delete(ChordModel.BTC_LARGE)
-        assertFalse(modelFile.exists())
+        assertFalse(modelFiles.btc.exists())
         assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
         try {
-            manager.requireFile(ChordModel.BTC_LARGE)
-            fail("삭제 후 requireFile은 ChordModelUnavailable을 던져야 한다")
+            manager.requireFiles(ChordModel.BTC_LARGE)
+            fail("삭제 후 requireFiles는 ChordModelUnavailable을 던져야 한다")
         } catch (_: ChordModelUnavailable) {
         }
+    }
+
+    @Test
+    fun `앙상블은 BTC 모델을 공유하고 보조 모델만 추가 다운로드·개별 삭제한다`() = runTest {
+        val files = tmp.newFolder()
+        val cache = tmp.newFolder()
+        val downloadedUrls = ArrayList<String>()
+        val manager = ChordModelManager(
+            files,
+            cache,
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, url, _, onProgress ->
+                downloadedUrls.add(url)
+                onProgress(0.5f)
+                partial.writeText("bytes-$url")
+                onProgress(1f)
+            },
+        )
+        runCurrent()
+
+        // 먼저 BTC 단독 다운로드
+        manager.download(ChordModel.BTC_LARGE)
+        assertEquals(listOf(ChordModelManager.BTC_URL), downloadedUrls)
+
+        // 이어서 앙상블 다운로드 시 보조 모델(CNN-LSTM)만 내려받아야 한다
+        manager.download(ChordModel.ENSEMBLE)
+        assertEquals(listOf(ChordModelManager.BTC_URL, ChordModelManager.CNN_LSTM_URL), downloadedUrls)
+        assertTrue(manager.isDownloaded(ChordModel.BTC_LARGE))
+        assertTrue(manager.isDownloaded(ChordModel.ENSEMBLE))
+
+        val ensembleFiles = manager.requireFiles(ChordModel.ENSEMBLE)
+        assertTrue(ensembleFiles.btc.isFile)
+        assertNotNull(ensembleFiles.cnnLstm)
+        assertTrue(ensembleFiles.cnnLstm!!.isFile)
+
+        // 앙상블 삭제 시 보조 모델만 지우고 BTC 단독은 Ready 유지
+        manager.delete(ChordModel.ENSEMBLE)
+        assertTrue(manager.isDownloaded(ChordModel.BTC_LARGE))
+        assertFalse(manager.isDownloaded(ChordModel.ENSEMBLE))
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
+    }
+
+    @Test
+    fun `앙상블을 처음부터 받으면 BTC와 보조 모델을 모두 받고, BTC 삭제 시 둘 다 미설치가 된다`() = runTest {
+        val files = tmp.newFolder()
+        val downloadedUrls = ArrayList<String>()
+        val manager = ChordModelManager(
+            files,
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, url, _, _ ->
+                downloadedUrls.add(url)
+                partial.writeText("bytes-$url")
+            },
+        )
+        runCurrent()
+
+        manager.download(ChordModel.ENSEMBLE)
+        assertEquals(listOf(ChordModelManager.BTC_URL, ChordModelManager.CNN_LSTM_URL), downloadedUrls)
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.ENSEMBLE])
+
+        // 공유 BTC 삭제 시 앙상블도 실행 불가하므로 둘 다 NotDownloaded
+        manager.delete(ChordModel.BTC_LARGE)
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
+
+        // BTC를 다시 받으면 남아 있던 보조 모델과 결합해 앙상블도 자동 복구된다
+        manager.download(ChordModel.BTC_LARGE)
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.ENSEMBLE])
     }
 
     @Test
@@ -87,17 +167,50 @@ class ChordModelManagerTest {
             tmp.newFolder(),
             backgroundScope,
             StandardTestDispatcher(testScheduler),
-            downloader = { partial, _, _, _ -> partial.writeText("btc-onnx-bytes") },
+            downloader = { partial, _, _, _ -> partial.writeText("onnx-bytes") },
+        )
+        runCurrent()
+        manager.download(ChordModel.ENSEMBLE)
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.ENSEMBLE])
+
+        // 보조 모델 파일만 사라지면 앙상블만 미설치로 전환되고 BTC 단독은 유지된다
+        manager.cnnLstmFile.delete()
+        assertFalse(manager.reconcileDownloadState(ChordModel.ENSEMBLE))
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.ENSEMBLE])
+        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
+
+        // BTC 파일도 사라지면 BTC 단독도 미설치로 전환된다
+        manager.btcFile.delete()
+        assertFalse(manager.reconcileDownloadState(ChordModel.BTC_LARGE))
+        assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
+    }
+
+    @Test
+    fun `BTC 파일이 외부에서 삭제된 상태에서 앙상블 다운로드가 실패하면 BTC 상태도 NotDownloaded로 보정한다`() = runTest {
+        val files = tmp.newFolder()
+        var failDownloads = false
+        val manager = ChordModelManager(
+            files,
+            tmp.newFolder(),
+            backgroundScope,
+            StandardTestDispatcher(testScheduler),
+            downloader = { partial, _, _, _ ->
+                if (failDownloads) throw IOException("network down")
+                partial.writeText("onnx-bytes")
+            },
         )
         runCurrent()
         manager.download(ChordModel.BTC_LARGE)
         assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
 
-        manager.modelFile(ChordModel.BTC_LARGE).delete()
-        assertFalse(manager.isDownloaded(ChordModel.BTC_LARGE))
-        assertEquals(ModelState.Ready, manager.states.value[ChordModel.BTC_LARGE])
-        assertFalse(manager.reconcileDownloadState(ChordModel.BTC_LARGE))
+        // BTC 파일이 사라진 뒤 앙상블 다운로드 실패
+        manager.btcFile.delete()
+        failDownloads = true
+        val result = runCatching { manager.download(ChordModel.ENSEMBLE) }
+        assertTrue(result.isFailure)
         assertEquals(ModelState.NotDownloaded, manager.states.value[ChordModel.BTC_LARGE])
+        assertTrue(manager.states.value[ChordModel.ENSEMBLE] is ModelState.Failed)
     }
 
     @Test

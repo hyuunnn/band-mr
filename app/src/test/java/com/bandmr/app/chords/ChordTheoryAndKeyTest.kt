@@ -207,4 +207,44 @@ class ChordTheoryAndKeyTest {
         prog.add(seg(cursor, glitch, 9, ChordQuality.MIN))
         assertEquals(MusicalKey(0, isMinor = false), KeyEstimator.estimateKey(prog))
     }
+
+    @Test
+    fun `슬래시 코드 ID 패킹·이조·카포 변환·표기 및 키·카포 추천이 정확하다`() {
+        val gOverB = ChordSymbol(7, ChordQuality.MAJ, bass = 11)
+        assertEquals("G/B", gOverB.format(preferFlats = false))
+        assertEquals(gOverB, ChordSymbol.fromBtcId(gOverB.id))
+        assertTrue(ChordSymbol.isValidEncodedId(gOverB.id))
+
+        // 이조(+2): G/B -> A/C#
+        val aOverCs = gOverB.transpose(2)
+        assertEquals(ChordSymbol(9, ChordQuality.MAJ, bass = 1), aOverCs)
+        assertEquals("A/C♯", aOverCs.format(preferFlats = false))
+
+        // 카포(1): Eb/G -> D/F#
+        val ebOverG = ChordSymbol(3, ChordQuality.MAJ, bass = 7)
+        val dOverFs = ebOverG.capoShape(1)
+        assertEquals(ChordSymbol(2, ChordQuality.MAJ, bass = 6), dOverFs)
+        assertEquals("D/F♯", dOverFs.format(preferFlats = false))
+
+        // bass == root 인코딩은 일반 코드로 정규화되고, 잘못된 인코딩은 거부한다
+        assertEquals(ChordSymbol(0, ChordQuality.MAJ).btcId, ChordSymbol.encodeId(0, ChordQuality.MAJ, bass = 0))
+        val invalidSameBass = ((0 + 1) shl 8) or ChordSymbol(0, ChordQuality.MAJ).btcId
+        assertNull(ChordSymbol.fromBtcId(invalidSameBass))
+        assertTrue(!ChordSymbol.isValidEncodedId(invalidSameBass))
+
+        // 슬래시 베이스 하행 진행: C -> G/B -> Am7 -> Am7/G -> F -> C/E -> Dm7 -> G (C Major, 카포 0)
+        val bar = 2L * PIPELINE_SAMPLE_RATE
+        val walk = listOf(
+            ChordSymbol(0, ChordQuality.MAJ),
+            ChordSymbol(7, ChordQuality.MAJ, bass = 11),
+            ChordSymbol(9, ChordQuality.MIN7),
+            ChordSymbol(9, ChordQuality.MIN7, bass = 7),
+            ChordSymbol(5, ChordQuality.MAJ),
+            ChordSymbol(0, ChordQuality.MAJ, bass = 4),
+            ChordSymbol(2, ChordQuality.MIN7),
+            ChordSymbol(7, ChordQuality.MAJ),
+        ).mapIndexed { i, sym -> ChordSegment(i * bar, (i + 1) * bar, sym.id) }
+        assertEquals(MusicalKey(0, isMinor = false), KeyEstimator.estimateKey(walk))
+        assertEquals(0, KeyEstimator.recommendCapo(walk).capo)
+    }
 }

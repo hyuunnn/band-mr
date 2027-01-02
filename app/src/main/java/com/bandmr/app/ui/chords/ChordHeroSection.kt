@@ -31,11 +31,11 @@ internal fun LiveChordHeroSection(
         ?.let { ChordSymbol.fromBtcId(it)?.transpose(semitones) }
     val shapeCurrent = soundingCurrent?.capoShape(capo)
 
-    val voicings = remember(shapeCurrent?.btcId) {
+    val voicings = remember(shapeCurrent?.id) {
         shapeCurrent?.let { GuitarVoicings.forChord(it) }.orEmpty()
     }
     val selectedIdx = shapeCurrent?.let {
-        val raw = voicingSelections[it.btcId] ?: 0
+        val raw = voicingSelections[it.id] ?: 0
         if (voicings.isNotEmpty()) raw % voicings.size else 0
     } ?: 0
     val activeVoicing = voicings.getOrNull(selectedIdx)
@@ -62,7 +62,7 @@ internal fun LiveChordHeroSection(
         onCycleVoicing = {
             val chord = shapeCurrent ?: return@HorizontalFretboardCard
             if (voicings.size > 1) {
-                voicingSelections[chord.btcId] = (selectedIdx + 1) % voicings.size
+                voicingSelections[chord.id] = (selectedIdx + 1) % voicings.size
             }
         },
         recommendedCapo = recommendedCapo,

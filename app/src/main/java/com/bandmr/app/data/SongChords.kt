@@ -60,24 +60,34 @@ data class SongChords(
 
 /**
  * [ChordSegment] 목록의 컴팩트 little-endian 바이너리 직렬화.
- * 포맷: `[version: 1B = 1][count: 4B Int][count × (startFrame: 8B, endFrame: 8B, chordId: 2B)]`
+ * 포맷: `[version: 1B = 1|2][count: 4B Int][count × (startFrame: 8B, endFrame: 8B, chordId: 2B)]`
+ * - v1: 170종 BTC ID(`0..169`)만 저장
+ * - v2: 슬래시 베이스 비트가 포함된 인코딩 ID([ChordSymbol.encodeId])까지 저장
  */
 object ChordSegmentsCodec {
-    private const val VERSION: Byte = 1
+    private const val VERSION_V1: Byte = 1
+    private const val VERSION_V2: Byte = 2
     private const val HEADER_BYTES = 1 + Int.SIZE_BYTES
     private const val RECORD_BYTES = Long.SIZE_BYTES * 2 + Short.SIZE_BYTES
     /** 44.1 kHz 스테레오 PCM16 WAV(32비트 RIFF 크기 한계 ≈ 6.7시간)를 감안한 세그먼트 최대 프레임(8시간). */
     internal const val MAX_SEGMENT_FRAMES = 8L * 3600L * PIPELINE_SAMPLE_RATE
 
     fun encode(segments: List<ChordSegment>): ByteArray {
+        val hasSlash = segments.any { it.chordId >= ChordSymbol.NUM_CLASSES }
+        val version = if (hasSlash) VERSION_V2 else VERSION_V1
         val buf = ByteBuffer.allocate(HEADER_BYTES + segments.size * RECORD_BYTES)
             .order(ByteOrder.LITTLE_ENDIAN)
-        buf.put(VERSION)
+        buf.put(version)
         buf.putInt(segments.size)
         for (seg in segments) {
             buf.putLong(seg.startFrame)
             buf.putLong(seg.endFrame)
-            buf.putShort(seg.chordId.coerceIn(0, ChordSymbol.NO_CHORD_ID).toShort())
+            val safeId = if (ChordSymbol.isValidEncodedId(seg.chordId)) {
+                seg.chordId
+            } else {
+                ChordSymbol.NO_CHORD_ID
+            }
+            buf.putShort(safeId.toShort())
         }
         return buf.array()
     }
@@ -85,7 +95,8 @@ object ChordSegmentsCodec {
     fun decode(bytes: ByteArray): List<ChordSegment> {
         if (bytes.size < HEADER_BYTES) return emptyList()
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        if (buf.get() != VERSION) return emptyList()
+        val version = buf.get()
+        if (version != VERSION_V1 && version != VERSION_V2) return emptyList()
         val count = buf.int
         val payloadBytes = bytes.size - HEADER_BYTES
         if (count <= 0 || payloadBytes % RECORD_BYTES != 0 || payloadBytes / RECORD_BYTES != count) {
@@ -97,7 +108,12 @@ object ChordSegmentsCodec {
             val start = buf.long
             val end = buf.long
             val id = buf.short.toInt() and 0xFFFF
-            if (start < prevEnd || end <= start || end > MAX_SEGMENT_FRAMES || id >= ChordSymbol.NUM_CLASSES) {
+            val validId = if (version == VERSION_V1) {
+                id < ChordSymbol.NUM_CLASSES
+            } else {
+                ChordSymbol.isValidEncodedId(id)
+            }
+            if (start < prevEnd || end <= start || end > MAX_SEGMENT_FRAMES || !validId) {
                 return emptyList()
             }
             out.add(ChordSegment(start, end, id))

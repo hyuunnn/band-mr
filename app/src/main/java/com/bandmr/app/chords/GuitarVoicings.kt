@@ -347,14 +347,171 @@ object GuitarVoicings {
         ),
     )
 
+    /** 실전 연주에서 자주 쓰이는 오픈 포지션 슬래시 코드(루트, 품질, 베이스) 사전. */
+    private val SLASH_OPEN_LIBRARY: Map<Triple<Int, ChordQuality, Int>, List<GuitarVoicing>> = mapOf(
+        // C 계열
+        Triple(0, ChordQuality.MAJ, 7) to listOf(v(3, 3, 2, 0, 1, 0, 3, 4, 2, 0, 1, 0)), // C/G
+        Triple(0, ChordQuality.MAJ, 4) to listOf(v(0, 3, 2, 0, 1, 0, 0, 3, 2, 0, 1, 0)), // C/E
+        Triple(0, ChordQuality.MAJ, 11) to listOf(v(-1, 2, 2, 0, 1, 0, 0, 2, 3, 0, 1, 0)), // C/B
+        Triple(0, ChordQuality.MAJ7, 7) to listOf(v(3, 3, 2, 0, 0, 0, 3, 4, 2, 0, 0, 0)), // Cmaj7/G
+        Triple(0, ChordQuality.MAJ7, 4) to listOf(v(0, 3, 2, 0, 0, 0, 0, 3, 2, 0, 0, 0)), // Cmaj7/E
+        Triple(0, ChordQuality.MAJ7, 11) to listOf(v(-1, 2, 2, 0, 1, 0, 0, 2, 3, 0, 1, 0)), // Cmaj7/B
+        Triple(0, ChordQuality.DOM7, 4) to listOf(v(0, 3, 2, 3, 1, 0, 0, 3, 2, 4, 1, 0)), // C7/E
+        Triple(0, ChordQuality.DOM7, 7) to listOf(v(3, -1, 2, 3, 1, 0, 3, 0, 2, 4, 1, 0)), // C7/G
+        // D 계열
+        Triple(2, ChordQuality.MAJ, 6) to listOf(
+            v(2, 0, 0, 2, 3, 2, 1, 0, 0, 2, 4, 3), // D/F#
+            v(2, -1, 0, 2, 3, 2, 1, 0, 0, 2, 4, 3),
+        ),
+        Triple(2, ChordQuality.MAJ, 9) to listOf(v(-1, 0, 0, 2, 3, 2, 0, 0, 0, 1, 3, 2)), // D/A
+        Triple(2, ChordQuality.MAJ, 0) to listOf(v(-1, 3, 0, 2, 3, 2, 0, 3, 0, 1, 4, 2)), // D/C
+        Triple(2, ChordQuality.MIN, 5) to listOf(v(-1, -1, 3, 2, 3, 1, 0, 0, 3, 2, 4, 1)), // Dm/F
+        Triple(2, ChordQuality.MIN, 9) to listOf(v(-1, 0, 0, 2, 3, 1, 0, 0, 0, 2, 3, 1)), // Dm/A
+        Triple(2, ChordQuality.MIN, 0) to listOf(v(-1, 3, 0, 2, 3, 1, 0, 3, 0, 2, 4, 1)), // Dm/C
+        Triple(2, ChordQuality.MIN7, 0) to listOf(
+            v(-1, 3, 0, 2, 1, 1, 0, 3, 0, 2, 1, 1, barreFret = 1, barreFrom = 4, barreTo = 5), // Dm7/C
+        ),
+        Triple(2, ChordQuality.DOM7, 6) to listOf(v(2, 0, 0, 2, 1, 2, 2, 0, 0, 3, 1, 4)), // D7/F#
+        // E 계열
+        Triple(4, ChordQuality.MAJ, 8) to listOf(v(4, 2, 2, 1, 0, 0, 4, 2, 3, 1, 0, 0)), // E/G#
+        Triple(4, ChordQuality.MAJ, 11) to listOf(v(-1, 2, 2, 1, 0, 0, 0, 2, 3, 1, 0, 0)), // E/B
+        Triple(4, ChordQuality.DOM7, 8) to listOf(v(4, 2, 0, 1, 0, 0, 4, 2, 0, 1, 0, 0)), // E7/G#
+        Triple(4, ChordQuality.MIN, 7) to listOf(v(3, 2, 2, 0, 0, 0, 3, 1, 2, 0, 0, 0)), // Em/G
+        Triple(4, ChordQuality.MIN, 11) to listOf(v(-1, 2, 2, 0, 0, 0, 0, 2, 3, 0, 0, 0)), // Em/B
+        Triple(4, ChordQuality.MIN, 2) to listOf(v(-1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)), // Em/D
+        Triple(4, ChordQuality.MIN, 6) to listOf(v(2, 2, 2, 0, 0, 0, 1, 2, 3, 0, 0, 0)), // Em/F#
+        Triple(4, ChordQuality.MIN7, 2) to listOf(v(-1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)), // Em7/D
+        Triple(4, ChordQuality.MIN7, 7) to listOf(v(3, 2, 0, 0, 0, 0, 3, 2, 0, 0, 0, 0)), // Em7/G
+        // F 계열
+        Triple(5, ChordQuality.MAJ, 9) to listOf(
+            v(-1, 0, 3, 2, 1, 1, 0, 0, 3, 2, 1, 1, barreFret = 1, barreFrom = 4, barreTo = 5), // F/A
+        ),
+        Triple(5, ChordQuality.MAJ, 0) to listOf(
+            v(-1, 3, 3, 2, 1, 1, 0, 3, 4, 2, 1, 1, barreFret = 1, barreFrom = 4, barreTo = 5), // F/C
+        ),
+        Triple(5, ChordQuality.MAJ, 7) to listOf(
+            v(3, -1, 3, 2, 1, 1, 3, 0, 4, 2, 1, 1, barreFret = 1, barreFrom = 4, barreTo = 5), // F/G
+        ),
+        Triple(5, ChordQuality.MAJ, 4) to listOf(
+            v(0, -1, 3, 2, 1, 1, 0, 0, 3, 2, 1, 1, barreFret = 1, barreFrom = 4, barreTo = 5), // F/E
+        ),
+        Triple(5, ChordQuality.MAJ7, 9) to listOf(v(-1, 0, 3, 2, 1, 0, 0, 0, 3, 2, 1, 0)), // Fmaj7/A
+        Triple(5, ChordQuality.MAJ7, 0) to listOf(v(-1, 3, 3, 2, 1, 0, 0, 3, 4, 2, 1, 0)), // Fmaj7/C
+        Triple(5, ChordQuality.MAJ7, 7) to listOf(v(3, -1, 3, 2, 1, 0, 3, 0, 4, 2, 1, 0)), // Fmaj7/G
+        // G 계열
+        Triple(7, ChordQuality.MAJ, 11) to listOf(
+            v(-1, 2, 0, 0, 0, 3, 0, 1, 0, 0, 0, 3), // G/B
+            v(-1, 2, 0, 0, 3, 3, 0, 1, 0, 0, 3, 4),
+        ),
+        Triple(7, ChordQuality.MAJ, 2) to listOf(v(-1, -1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 3)), // G/D
+        Triple(7, ChordQuality.MAJ, 6) to listOf(v(2, -1, 0, 0, 0, 3, 1, 0, 0, 0, 0, 3)), // G/F#
+        Triple(7, ChordQuality.MAJ, 5) to listOf(v(1, -1, 0, 0, 0, 3, 1, 0, 0, 0, 0, 4)), // G/F
+        Triple(7, ChordQuality.MAJ, 9) to listOf(v(-1, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 3)), // G/A
+        Triple(7, ChordQuality.DOM7, 11) to listOf(v(-1, 2, 0, 0, 0, 1, 0, 2, 0, 0, 0, 1)), // G7/B
+        Triple(7, ChordQuality.DOM7, 5) to listOf(v(1, -1, 0, 0, 0, 3, 1, 0, 0, 0, 0, 4)), // G7/F
+        // A 계열
+        Triple(9, ChordQuality.MAJ, 1) to listOf(
+            v(-1, 4, 2, 2, 2, 0, 0, 4, 1, 1, 1, 0, barreFret = 2, barreFrom = 2, barreTo = 4), // A/C#
+        ),
+        Triple(9, ChordQuality.MAJ, 4) to listOf(v(0, 0, 2, 2, 2, 0, 0, 0, 1, 2, 3, 0)), // A/E
+        Triple(9, ChordQuality.MAJ, 7) to listOf(v(3, 0, 2, 2, 2, 0, 4, 0, 1, 2, 3, 0)), // A/G
+        Triple(9, ChordQuality.DOM7, 1) to listOf(v(-1, 4, 2, 0, 2, 0, 0, 4, 1, 0, 2, 0)), // A7/C#
+        Triple(9, ChordQuality.DOM7, 7) to listOf(v(3, 0, 2, 0, 2, 0, 3, 0, 1, 0, 2, 0)), // A7/G
+        Triple(9, ChordQuality.MIN, 4) to listOf(v(0, 0, 2, 2, 1, 0, 0, 0, 2, 3, 1, 0)), // Am/E
+        Triple(9, ChordQuality.MIN, 7) to listOf(v(3, 0, 2, 2, 1, 0, 4, 0, 2, 3, 1, 0)), // Am/G
+        Triple(9, ChordQuality.MIN, 6) to listOf(v(2, 0, 2, 2, 1, 0, 2, 0, 3, 4, 1, 0)), // Am/F#
+        Triple(9, ChordQuality.MIN, 0) to listOf(v(-1, 3, 2, 2, 1, 0, 0, 4, 2, 3, 1, 0)), // Am/C
+        Triple(9, ChordQuality.MIN7, 7) to listOf(v(3, 0, 2, 0, 1, 0, 3, 0, 2, 0, 1, 0)), // Am7/G
+        // B 계열
+        Triple(11, ChordQuality.MIN, 9) to listOf(v(-1, 0, 4, 4, 3, 2, 0, 0, 3, 4, 2, 1)), // Bm/A
+        Triple(11, ChordQuality.MIN, 6) to listOf(
+            v(2, 2, 4, 4, 3, 2, 1, 1, 3, 4, 2, 1, barreFret = 2, barreFrom = 0, barreTo = 5), // Bm/F#
+        ),
+        Triple(11, ChordQuality.MIN7, 9) to listOf(v(-1, 0, 4, 2, 3, 2, 0, 0, 4, 1, 3, 2)), // Bm7/A
+    )
+
+    private val OPEN_STRING_PITCHES = intArrayOf(4, 9, 2, 7, 11, 4) // E, A, D, G, B, e
+
     private val cache = HashMap<Int, List<GuitarVoicing>>()
+
+    /** 해당 슬래시 코드가 오픈 포지션 사전에 등록돼 있는지 여부(카포 추천 가중치용). */
+    fun hasOpenSlashVoicing(chord: ChordSymbol): Boolean {
+        val bass = chord.bass ?: return false
+        return Triple(chord.root, chord.quality, bass) in SLASH_OPEN_LIBRARY
+    }
 
     /** 해당 코드의 연주 가능한 6현 보이싱 목록(가장 치기 쉬운 순). */
     fun forChord(chord: ChordSymbol): List<GuitarVoicing> = synchronized(cache) {
-        cache.getOrPut(chord.btcId) { buildVoicings(chord) }
+        cache.getOrPut(chord.id) { buildVoicings(chord) }
     }
 
     private fun buildVoicings(chord: ChordSymbol): List<GuitarVoicing> {
+        val bass = chord.bass
+        if (bass != null) {
+            val result = ArrayList<GuitarVoicing>()
+            SLASH_OPEN_LIBRARY[Triple(chord.root, chord.quality, bass)]?.let { result.addAll(it) }
+            val baseVoicings = buildBaseVoicings(chord.withoutBass())
+            for (adapted in adaptBassVoicings(baseVoicings, bass)) {
+                if (result.none { it.frets.contentEquals(adapted.frets) }) {
+                    result.add(adapted)
+                }
+            }
+            for (base in baseVoicings) {
+                if (result.none { it.frets.contentEquals(base.frets) }) {
+                    result.add(base)
+                }
+            }
+            return result
+        }
+        return buildBaseVoicings(chord)
+    }
+
+    /**
+     * 오픈 사전에 없는 슬래시 코드는 기본 보이싱의 6현·5현에 베이스 음을 자연스럽게 배치할 수 있을 때만
+     * (프렛 폭 ≤ 4, 손가락 수 ≤ 4, 프렛 오름차순 손가락 배치) 슬래시 보이싱을 생성한다.
+     */
+    private fun adaptBassVoicings(baseVoicings: List<GuitarVoicing>, bass: Int): List<GuitarVoicing> {
+        val adapted = ArrayList<GuitarVoicing>()
+        for (base in baseVoicings) {
+            if (base.barreFret != null) continue // 바레 보이싱은 임의 변형 시 운지 충돌 위험이 크므로 제외
+            val firstSounded = base.frets.indexOfFirst { it >= 0 }
+            if (firstSounded < 0) continue
+            val existingLowestPitch = PitchNames.normalize(OPEN_STRING_PITCHES[firstSounded] + base.frets[firstSounded])
+            if (existingLowestPitch == bass) {
+                adapted.add(base)
+                continue
+            }
+            // 기존 보이싱 위쪽(더 낮은 번호의 현, 즉 6현 또는 5현)에 베이스 음을 개방현 또는 자연스러운 운지로 추가
+            for (bassString in 0 until minOf(firstSounded, 2)) {
+                val fret = PitchNames.normalize(bass - OPEN_STRING_PITCHES[bassString])
+                if (fret > 4) continue
+                val newFrets = base.frets.copyOf()
+                newFrets[bassString] = fret
+                if (fret == 0) {
+                    adapted.add(GuitarVoicing(newFrets, base.fingers.copyOf()))
+                    break
+                }
+                val pressed = (0 until 6).filter { newFrets[it] > 0 }
+                if (pressed.size > 4) continue
+                val minFret = pressed.minOf { newFrets[it] }
+                val maxFret = pressed.maxOf { newFrets[it] }
+                if (maxFret - minFret > 3) continue
+                // 베이스 현과 멀리 떨어진 고음 현이 같은 프렛을 공유하면 손가락이 꼬이므로 제외한다(예: 6현 1프렛 + 2현 1프렛).
+                if (pressed.any { it != bassString && newFrets[it] == fret && kotlin.math.abs(it - bassString) > 1 }) {
+                    continue
+                }
+                // 낮은 프렛부터 1..4번 손가락을 단조 배치해 해부학적으로 불가능한 역순 운지를 방지한다.
+                val newFingers = IntArray(6)
+                val ordered = pressed.sortedWith(compareBy<Int> { newFrets[it] }.thenBy { it })
+                ordered.forEachIndexed { idx, s -> newFingers[s] = idx + 1 }
+                adapted.add(GuitarVoicing(newFrets, newFingers))
+                break
+            }
+        }
+        return adapted
+    }
+
+    private fun buildBaseVoicings(chord: ChordSymbol): List<GuitarVoicing> {
         val result = ArrayList<GuitarVoicing>()
         OPEN_LIBRARY[chord.root to chord.quality]?.let { result.addAll(it) }
 

@@ -7,6 +7,7 @@ import com.bandmr.app.audio.InvalidInputWavException
 import com.bandmr.app.audio.MixCache
 import com.bandmr.app.data.AppDatabase
 import com.bandmr.app.data.ChordSegmentsCodec
+import com.bandmr.app.data.SettingsStore
 import com.bandmr.app.data.Song
 import com.bandmr.app.data.SongChords
 import kotlinx.coroutines.CancellationException
@@ -16,6 +17,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,6 +48,7 @@ internal class ChordCommit(
 internal class ChordAnalysis(
     private val context: Context,
     private val database: AppDatabase,
+    private val settings: SettingsStore,
     private val models: ChordModelManager,
 ) {
     private val mutableStatus = MutableStateFlow<Map<Long, ChordStatus>>(emptyMap())
@@ -82,18 +85,20 @@ internal class ChordAnalysis(
         val songId = song.id
         val dao = database.songChordsDao()
         var failure: ChordStatus? = null
-        val model = ChordModel.BTC_LARGE
+        var model: ChordModel? = null
         try {
-            mutableStatus.update { it + (songId to ChordStatus.Analyzing(model, 0f)) }
-            val modelFile = models.requireFile(model)
+            val selectedModel = settings.chordModel.first()
+            model = selectedModel
+            mutableStatus.update { it + (songId to ChordStatus.Analyzing(selectedModel, 0f)) }
+            val files = models.requireFiles(selectedModel)
             val result = withContext(Dispatchers.IO) {
                 val job = currentCoroutineContext()
                 val wav = MixCache.prepare(context, songId, song.uri.toUri()) { job.ensureActive() }
-                if (!models.reconcileDownloadState(model)) throw ChordModelUnavailable(model)
-                ChordAnalyzer(modelFile).analyze(
+                if (!models.reconcileDownloadState(selectedModel)) throw ChordModelUnavailable(selectedModel)
+                ChordAnalyzer(files.btc, files.cnnLstm).analyze(
                     file = wav,
                     onProgress = { p ->
-                        mutableStatus.update { it + (songId to ChordStatus.Analyzing(model, p)) }
+                        mutableStatus.update { it + (songId to ChordStatus.Analyzing(selectedModel, p)) }
                         onProgress(p)
                     },
                     checkCancelled = { job.ensureActive() },
@@ -114,9 +119,9 @@ internal class ChordAnalysis(
                             segmentsBlob = blob,
                             keyTonic = keyTonic,
                             keyIsMinor = keyIsMinor,
-                            analyzedModel = model.id,
+                            analyzedModel = selectedModel.id,
                         )
-                        val commit = ChordCommit(blob, keyTonic, keyIsMinor, model.id)
+                        val commit = ChordCommit(blob, keyTonic, keyIsMinor, selectedModel.id)
                         mutableLastCommit.update { it + (songId to commit) }
                     }
                 }
@@ -130,8 +135,9 @@ internal class ChordAnalysis(
             failure = ChordStatus.Failed("오디오 캐시가 손상되어 정리했어요. 다시 분석해 주세요.")
             Log.w("ChordAnalysis", "손상된 입력 WAV 정리", invalid)
         } catch (error: Exception) {
-            if (!models.reconcileDownloadState(model)) {
-                failure = ChordStatus.ModelUnavailable(model)
+            val activeModel = model
+            if (activeModel != null && !models.reconcileDownloadState(activeModel)) {
+                failure = ChordStatus.ModelUnavailable(activeModel)
             } else {
                 failure = ChordStatus.Failed("코드 분석에 실패했어요. 다시 시도해 주세요.")
                 Log.w("ChordAnalysis", "코드 분석 실패", error)
