@@ -44,7 +44,7 @@ internal enum class ChordModel(
         id = "chord_ensemble_v1",
         label = "BTC + CNN-LSTM 앙상블 (슬래시 코드)",
         shortLabel = "앙상블",
-        description = "BTC 170종과 CNN-LSTM 5-Fold를 함께 사용해 슬래시 코드(G/B, D/F♯ 등)와 코드 정확도를 높여요",
+        description = "BTC 170종과 CNN-LSTM 5-Fold를 함께 사용해 슬래시 코드(G/B, D/F♯ 등)와 코드 정확도를 높여요. 슬래시 코드는 베이스 추정이라 참고용으로 봐 주세요.",
         approxSizeMb = 22,
     );
 
