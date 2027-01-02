@@ -369,11 +369,28 @@ internal class ChordAnalyzer(
                 }
                 val lseCnn = maxCnn + ln(sumExpCnn.coerceAtLeast(1e-30)).toFloat()
 
-                // 3) Product-of-Experts 가중 결합
+                // 3) Product-of-Experts 가중 결합 (169개 공통 사건 공간: 0..167 + {X∪N})
+                // BTC는 비코드를 X(168)·N(169)로 나눠 출력하지만 앱과 CNN-LSTM은 모두 NO_CHORD(169) 하나로 다루므로,
+                // X·N 확률을 logSumExp로 합산해 비화성 구간에서 X 확률이 소실되며 거짓 코드가 우승하는 현상을 막는다.
+                val btcLpX = btcLogits[btcBase + ChordSymbol.UNKNOWN_CHORD_ID] - lseBtc
+                val btcLpN = btcLogits[btcBase + ChordSymbol.NO_CHORD_ID] - lseBtc
+                val maxXN = maxOf(btcLpX, btcLpN)
+                val btcLpNoChord = maxXN + ln(
+                    exp((btcLpX - maxXN).toDouble()) + exp((btcLpN - maxXN).toDouble()),
+                ).toFloat()
+
+                // UNKNOWN_CHORD_ID 슬롯은 항상 양수 가중치(chunkWindowWeight >= 0.1f, 이동평균 0.25/0.50/0.25)만
+                // 곱해지므로 -Infinity가 NaN을 만들지 않으며 argmax 후보에서 완전히 제외된다.
                 for (c in 0 until NUM_CLASSES) {
-                    val btcLp = btcLogits[btcBase + c] - lseBtc
-                    val cnnLp = if (c == ChordSymbol.UNKNOWN_CHORD_ID) -30f else cnnRaw[c] - lseCnn
-                    out[btcBase + c] = BTC_ENSEMBLE_WEIGHT * btcLp + CNN_ENSEMBLE_WEIGHT * cnnLp
+                    out[btcBase + c] = when (c) {
+                        ChordSymbol.UNKNOWN_CHORD_ID -> Float.NEGATIVE_INFINITY
+                        ChordSymbol.NO_CHORD_ID ->
+                            BTC_ENSEMBLE_WEIGHT * btcLpNoChord + CNN_ENSEMBLE_WEIGHT * (cnnRaw[c] - lseCnn)
+                        else -> {
+                            val btcLp = btcLogits[btcBase + c] - lseBtc
+                            BTC_ENSEMBLE_WEIGHT * btcLp + CNN_ENSEMBLE_WEIGHT * (cnnRaw[c] - lseCnn)
+                        }
+                    }
                 }
             }
             return out

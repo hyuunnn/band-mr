@@ -617,4 +617,78 @@ class ChordAlignmentAndCodecTest {
         val sustained5 = runCase(amFrameCount = 5, slashFrames = setOf(2, 3, 4))
         assertEquals(listOf(cId, amOverGId, fId), sustained5.map { it.chordId })
     }
+
+    @Test
+    fun `앙상블 융합은 BTC의 UNKNOWN과 NO_CHORD 확률을 합산해 비화성 구간 오탐을 막고 확실한 코드는 보존한다`() {
+        val cId = ChordSymbol(0, ChordQuality.MAJ).btcId
+
+        fun btcLogitsFromProbs(probs: Map<Int, Double>): FloatArray {
+            val remainder = (1.0 - probs.values.sum()).coerceAtLeast(1e-9)
+            val otherCount = ChordAnalyzer.NUM_CLASSES - probs.size
+            val otherProb = remainder / otherCount
+            return FloatArray(ChordAnalyzer.NUM_CLASSES) { c ->
+                kotlin.math.ln(probs[c] ?: otherProb).toFloat()
+            }
+        }
+
+        fun cnnProbs(noChord: Float, cMajTriad: Float): FloatArray {
+            val out = FloatArray(ChordAnalyzer.CNN_OUT_DIM) { 1e-4f }
+            out[ChordAnalyzer.CNN_TRIAD_OFFSET] = noChord
+            // triad group 1 (MAJ), root 0 (C) -> (1-1)*12 + 1 + 0 = 1
+            out[ChordAnalyzer.CNN_TRIAD_OFFSET + 1] = cMajTriad
+            out[ChordAnalyzer.CNN_SEVENTH_OFFSET + 0] = 0.96f
+            out[ChordAnalyzer.CNN_THIRTEENTH_OFFSET + 0] = 0.96f
+            return out
+        }
+
+        // 1) 양쪽 모두 비화성 확신(BTC: X=0.90, N=0.01, C=0.04 / CNN: N=0.60, C=0.15) -> NO_CHORD 우승
+        val nonHarmonicBtc = btcLogitsFromProbs(
+            mapOf(
+                ChordSymbol.UNKNOWN_CHORD_ID to 0.90,
+                ChordSymbol.NO_CHORD_ID to 0.01,
+                cId to 0.04,
+            ),
+        )
+        val nonHarmonicCnn = cnnProbs(noChord = 0.60f, cMajTriad = 0.15f)
+        val fusedNonHarmonic = ChordAnalyzer.fuseChunkBtcAndCnn(nonHarmonicBtc, nonHarmonicCnn, frameCount = 1)
+        assertTrue(fusedNonHarmonic[ChordSymbol.UNKNOWN_CHORD_ID] == Float.NEGATIVE_INFINITY)
+        assertTrue(fusedNonHarmonic[ChordSymbol.NO_CHORD_ID] > fusedNonHarmonic[cId])
+
+        // 2) 프레임마다 BTC가 X와 N 사이를 교차해도 3프레임 이동평균·디코딩에서 NO_CHORD 유지(NaN 없음)
+        val frames = 6
+        val alternatingBtc = FloatArray(frames * ChordAnalyzer.NUM_CLASSES)
+        val alternatingCnn = FloatArray(frames * ChordAnalyzer.CNN_OUT_DIM)
+        val bassSeq = FloatArray(frames * ChordAnalyzer.CNN_BASS_CLASSES) { 0.01f }
+        for (f in 0 until frames) {
+            val frameBtc = if (f % 2 == 0) {
+                btcLogitsFromProbs(mapOf(ChordSymbol.UNKNOWN_CHORD_ID to 0.90, ChordSymbol.NO_CHORD_ID to 0.001, cId to 0.08))
+            } else {
+                btcLogitsFromProbs(mapOf(ChordSymbol.UNKNOWN_CHORD_ID to 0.001, ChordSymbol.NO_CHORD_ID to 0.90, cId to 0.08))
+            }
+            val frameCnn = cnnProbs(noChord = 0.70f, cMajTriad = 0.20f)
+            frameBtc.copyInto(alternatingBtc, f * ChordAnalyzer.NUM_CLASSES)
+            frameCnn.copyInto(alternatingCnn, f * ChordAnalyzer.CNN_OUT_DIM)
+            bassSeq[f * ChordAnalyzer.CNN_BASS_CLASSES] = 0.85f
+        }
+        val fusedAlternating = ChordAnalyzer.fuseChunkBtcAndCnn(alternatingBtc, alternatingCnn, frameCount = frames)
+        val segs = ChordAnalyzer.decodeEnsembleSegments(
+            fusedAlternating,
+            bassSeq,
+            frames,
+            frames * ChordAnalyzer.HOP_44K,
+        )
+        assertEquals(listOf(ChordSymbol.NO_CHORD_ID), segs.map { it.chordId })
+
+        // 3) 파워코드 등 애매한 화음에서 BTC가 X=0.60, C=0.30, N=0.01이어도 CNN이 C=0.80, N=0.02로 확신하면 C 채택
+        val ambiguousBtc = btcLogitsFromProbs(
+            mapOf(
+                ChordSymbol.UNKNOWN_CHORD_ID to 0.60,
+                ChordSymbol.NO_CHORD_ID to 0.01,
+                cId to 0.30,
+            ),
+        )
+        val confidentCnn = cnnProbs(noChord = 0.02f, cMajTriad = 0.80f)
+        val fusedConfident = ChordAnalyzer.fuseChunkBtcAndCnn(ambiguousBtc, confidentCnn, frameCount = 1)
+        assertTrue(fusedConfident[cId] > fusedConfident[ChordSymbol.NO_CHORD_ID])
+    }
 }

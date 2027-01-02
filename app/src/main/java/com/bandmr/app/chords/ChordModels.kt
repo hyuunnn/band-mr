@@ -254,7 +254,10 @@ internal class ChordModelManager internal constructor(
             } else if (model != ChordModel.BTC_LARGE && !btcFile.isFile) {
                 reconcileDownloadState(ChordModel.BTC_LARGE)
             }
-            setState(model, ModelState.Failed(failure.message ?: "코드 분석 모델을 다운로드하지 못했어요."))
+            setState(
+                model,
+                if (promoted) ModelState.Ready else ModelState.Failed(failure.message ?: "코드 분석 모델을 다운로드하지 못했어요."),
+            )
             throw failure
         } finally {
             if (job != null) activeDownloads.remove(model, job)
